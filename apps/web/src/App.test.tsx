@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 } from "@testing-library/react";
+import type { DesktopBridge } from "@waw/api-contract/connect";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import App from "./App.tsx";
 
@@ -37,6 +38,7 @@ function openAsFileBuild() {
 beforeEach(openAsFileBuild);
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.unstubAllEnvs();
 	window.location.hash = "";
@@ -351,6 +353,95 @@ test("REQ-001 AC-03 App: a file: location renders the shell without calling fetc
 	expect(levelOneHeading()).toBe("WAW Tasks");
 	expect(screen.queryByRole("button")).toBeNull();
 	expect(fetch).not.toHaveBeenCalled();
+});
+
+const desktopOrigin = "https://tasks.example.com";
+
+function desktopView(capabilities: string[], limitedAccepted = false) {
+	return {
+		ok: true,
+		value: {
+			serverUrl: desktopOrigin,
+			health: { apiVersion: 1, capabilities },
+			persisted: true,
+			limitedAccepted,
+		},
+	} as const;
+}
+
+/** What the preload exposes, with no saved connection and an old server. */
+function stubDesktopBridge() {
+	const connect = {
+		load: vi.fn(async () => ({ ok: true, value: null }) as const),
+		submit: vi.fn(async () => desktopView([])),
+		recheck: vi.fn(async () => desktopView([])),
+		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
+		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
+		probe: vi.fn(async () => desktopView(["connect"])),
+	} satisfies DesktopBridge["connect"];
+	vi.stubGlobal("wawDesktop", { connect });
+	return connect;
+}
+
+test("REQ-007 AC-28 App: with the desktop bridge the window shows Connect and calls only the bridge", async () => {
+	vi.useFakeTimers();
+	const fetch = vi.fn();
+	vi.stubGlobal("fetch", fetch);
+	const bridge = stubDesktopBridge();
+
+	await act(async () => {
+		render(<App />);
+	});
+
+	expect(levelOneHeading()).toBe("Connect to your server");
+	fireEvent.change(screen.getByLabelText("Server URL or pairing link"), {
+		target: { value: desktopOrigin },
+	});
+	await act(() => vi.advanceTimersByTimeAsync(400));
+	expect(screen.getByRole("status").textContent).toBe(
+		"Server reachable · API v1",
+	);
+	expect(bridge.load.mock.calls).toEqual([[]]);
+	expect(bridge.probe.mock.calls).toEqual([[desktopOrigin]]);
+	expect(fetch).not.toHaveBeenCalled();
+});
+
+test("REQ-007 AC-28 desktop flow writes nothing to renderer storage", async () => {
+	stubDesktopBridge();
+	const expectNothingStored = () => {
+		expect(localStorage.length).toBe(0);
+		expect(sessionStorage.length).toBe(0);
+		expect(document.cookie).toBe("");
+	};
+	const press = (name: string) =>
+		act(async () => {
+			fireEvent.click(screen.getByRole("button", { name }));
+		});
+	expectNothingStored();
+
+	await act(async () => {
+		render(<App />);
+	});
+	expectNothingStored();
+	fireEvent.change(screen.getByLabelText("Server URL or pairing link"), {
+		target: { value: desktopOrigin },
+	});
+	fireEvent.change(screen.getByLabelText("Access token"), {
+		target: { value: `waw_dev_${"o".repeat(43)}` },
+	});
+	expectNothingStored();
+
+	await press("Connect");
+	expect(levelOneHeading()).toBe("Your server needs an update");
+	expectNothingStored();
+
+	await press("Continue with limited features");
+	expect(levelOneHeading()).toBe("WAW Tasks");
+	expectNothingStored();
+
+	await press("Sign out");
+	expect(levelOneHeading()).toBe("Connect to your server");
+	expectNothingStored();
 });
 
 test("REQ-007 AC-28 App: a web location signs in against its own origin", async () => {
