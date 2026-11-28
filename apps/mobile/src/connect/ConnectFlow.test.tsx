@@ -162,6 +162,8 @@ function world({ item }: Options = {}) {
 	const server = fakeServer();
 	/** The operations of the connection that reject while named here. */
 	const rejecting = new Set<Rejecting>();
+	/** Every operation of the connection, in the order it was called. */
+	const called: Rejecting[] = [];
 	const start = jest.fn((): Startup => {
 		const startup = createStartup({
 			secureStore: keychain.api,
@@ -173,6 +175,7 @@ function world({ item }: Options = {}) {
 			operation: (...args: A) => Promise<T>,
 		) => {
 			return async (...args: A): Promise<T> => {
+				called.push(name);
 				if (rejecting.has(name)) throw new Error(SECRET_ERROR);
 				return operation(...args);
 			};
@@ -192,7 +195,7 @@ function world({ item }: Options = {}) {
 			},
 		};
 	});
-	return { keychain, server, rejecting, start };
+	return { keychain, server, rejecting, called, start };
 }
 
 async function open(options: Options = {}, given = world(options)) {
@@ -679,6 +682,45 @@ describe("ConnectFlow in the app", () => {
 		},
 	);
 
+	it("REQ-010 AC-35 Continue is disabled and ignored while Check again is pending; a delayed 401 ends on Connect", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { server, keychain, called, control, drive } = await open({}, given);
+		const answer = server.hold("GET /tokens/current");
+		const proceed = "Continue with limited features";
+
+		await press("Check again");
+
+		expect(button(proceed)).toBeDisabled();
+		await press(proceed);
+		await drive((c) => c.continueLimited());
+		expect(control.current?.screen).toBe("update");
+		expect(called).toEqual(["load", "recheck"]);
+
+		await answer(json(401, { error: "unauthorized" }));
+
+		expectConnect();
+		expect(called).toEqual(["load", "recheck"]);
+		expect([...keychain.items]).toEqual([]);
+	});
+
+	it("REQ-010 AC-35 Continue in the same tick as Check again is ignored", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { server, called, control, drive } = await open({}, given);
+		server.routes["GET /tokens/current"] = json(401, {
+			error: "unauthorized",
+		});
+
+		await drive((c) => {
+			c.checkAgain();
+			c.continueLimited();
+		});
+
+		expect(control.current?.screen).toBe("connect");
+		expect(called).toEqual(["load", "recheck"]);
+	});
+
 	it("REQ-007 AC-28 Sign out revokes the token and shows Connect", async () => {
 		const { server, keychain } = await open({ item: SAVED_ITEM });
 
@@ -790,17 +832,23 @@ describe("ConnectFlow when a call rejects", () => {
 		).toBeOnTheScreen();
 	});
 
-	it("REQ-010 AC-35 a rejected Continue still opens the limited app", async () => {
+	it("REQ-010 AC-35 a rejected Continue shows the generic failure, never the app", async () => {
 		const given = world({ item: SAVED_ITEM });
 		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
-		const { view, rejecting } = await open({}, given);
+		const { view, rejecting, control } = await open({}, given);
 		rejecting.add("acknowledgeLimited");
 
 		await press("Continue with limited features");
 
-		expectShell();
-		expect(button("Check again")).toBeOnTheScreen();
+		expect(control.current?.screen).toBe("retry");
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
 		expectNoErrorText(view);
+
+		await press("Try again");
+		expect(
+			screen.getByRole("header", { name: UPDATE_TITLE }),
+		).toBeOnTheScreen();
 	});
 
 	it("REQ-007 AC-28 a rejected sign-out keeps a usable app with the sign-out message", async () => {

@@ -98,6 +98,7 @@ export function ConnectFlow({
 	const startup = useRef<Startup | null>(null);
 	// A ref: a second code or press can come before the next render.
 	const submitting = useRef(false);
+	const checking = useRef(false);
 	const busy = pending !== null || blocked;
 
 	const screenFor = useCallback(
@@ -233,9 +234,13 @@ export function ConnectFlow({
 			(screen.name === "shell" &&
 				evaluateServerCompatibility(screen.view.health, appApiVersion));
 		if (!offered || pending !== null || !active) return;
+		checking.current = true;
 		run(
 			"recheck",
-			() => answered(() => active.recheck()),
+			() =>
+				answered(() => active.recheck()).finally(() => {
+					checking.current = false;
+				}),
 			(result) => {
 				if (result.ok) setScreen(screenFor(result.value));
 				else if ("rejected" in result) {
@@ -249,14 +254,18 @@ export function ConnectFlow({
 
 	function continueLimited() {
 		const active = connection();
-		if (screen.name !== "update" || pending === "continue" || !active) return;
-		const { view } = screen;
-		// The saved choice is only a convenience: its failure does not keep the user out.
+		// A pending check is never superseded: it may find the token refused.
+		if (screen.name !== "update" || pending !== null || !active) return;
+		if (checking.current) return;
 		run(
 			"continue",
 			() => answered(() => active.acknowledgeLimited()),
 			(result) =>
-				setScreen({ name: "shell", view: result.ok ? result.value : view }),
+				setScreen(
+					result.ok
+						? { name: "shell", view: result.value }
+						: { name: "retry", error: result.error },
+				),
 		);
 	}
 

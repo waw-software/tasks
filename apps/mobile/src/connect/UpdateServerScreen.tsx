@@ -97,6 +97,7 @@ export function UpdateServerScreen({
 					variant="secondary"
 					fullWidth
 					label="Continue with limited features"
+					disabled={pending}
 					onPress={onContinue}
 				/>
 			</View>
