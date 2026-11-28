@@ -167,10 +167,16 @@ export async function openDesktop(
 		profile: string;
 		guard: Guard;
 		mode: StoreMode;
+		/** The TLS front's key hash, under the name pairing-electron.spec.ts uses. */
 		pinFingerprint?: string;
 	},
 ): Promise<Desktop> {
-	const desktop = await launchDesktop({ repoRoot, ...o });
+	const { pinFingerprint: trustSpki, ...options } = o;
+	const desktop = await launchDesktop({
+		repoRoot,
+		...options,
+		...(trustSpki !== undefined && { trustSpki }),
+	});
 	defer(() => desktop.close());
 	return desktop;
 }

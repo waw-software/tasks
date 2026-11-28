@@ -254,11 +254,6 @@ function fakeGuard(refused: string[] = []): Guard {
 	};
 }
 
-type VerifyProc = (
-	request: { hostname: string; certificate: { fingerprint: string } },
-	callback: (result: number) => void,
-) => void;
-
 /**
  * An isolated app as Playwright shows it. `evaluate` runs the function against
  * a fake of Electron's main-process modules, and `state` is what a test changes.
@@ -275,7 +270,6 @@ async function isolatedApp() {
 		backend: "gnome_libsecret",
 		encryption: true,
 		windowUrl: index,
-		verify: null as VerifyProc | null,
 		events: [] as string[],
 	};
 	const main = {
@@ -288,10 +282,6 @@ async function isolatedApp() {
 		session: {
 			defaultSession: {
 				resolveProxy: async (url: string) => state.proxy(url),
-				setCertificateVerifyProc: (proc: VerifyProc) => {
-					state.events.push("pin");
-					state.verify = proc;
-				},
 			},
 		},
 		safeStorage: {
@@ -409,7 +399,7 @@ describe("launchDesktop", () => {
 		expect(desktop.app).toBe(app);
 		expect(desktop.win).toBe(win);
 		expect(desktop.profile).toBe(profile);
-		// No pin was asked for, so none is set.
+		// Nothing reloads the page.
 		expect(state.events).toEqual([]);
 	});
 
@@ -498,11 +488,10 @@ describe("launchDesktop", () => {
 				profile,
 				guard: fakeGuard(),
 				mode: "secure",
-				pinFingerprint: "sha256/pin",
 			}),
 		).rejects.toThrow(message);
 		expect(app.close).toHaveBeenCalledTimes(1);
-		// Nothing was pinned or reloaded.
+		// Nothing was reloaded.
 		expect(state.events).toEqual(["close"]);
 	});
 
@@ -600,26 +589,66 @@ describe("launchDesktop", () => {
 		expect(message).toBe("spawn failed: <credential>");
 	});
 
-	it("E8 pins one certificate for localhost, then reloads", async () => {
+	/** The arguments of the one launch that name certificate errors. */
+	const certificateArgs = (): string[] => {
+		const [options] = launch.mock.calls[0] as [{ args: string[] }];
+		return options.args.filter((arg) =>
+			arg.includes("ignore-certificate-errors"),
+		);
+	};
+
+	// The shape of a SHA-256 in base64: 43 characters and one "=".
+	const SPKI = "GmaCBqA1EVLOQqPRKtQaN3lFTbxzUusfK5+fTea3UeI=";
+
+	it("E8 trusts the one given key from the start, without a reload", async () => {
 		const { repoRoot, profile, state } = await isolatedApp();
 		await launchDesktop({
 			repoRoot,
 			profile,
 			guard: fakeGuard(),
 			mode: "secure",
-			pinFingerprint: "sha256/pin",
+			trustSpki: SPKI,
 		});
-		expect(state.events).toEqual(["pin", "reload"]);
-		const verdict = (hostname: string, fingerprint: string) => {
-			let result: number | undefined;
-			state.verify?.({ hostname, certificate: { fingerprint } }, (value) => {
-				result = value;
-			});
-			return result;
-		};
-		expect(verdict("localhost", "sha256/pin")).toBe(0);
-		expect(verdict("localhost", "sha256/other")).toBe(-2);
-		expect(verdict("example.com", "sha256/pin")).toBe(-2);
+		// The list form alone: the bare switch would accept any certificate.
+		expect(certificateArgs()).toEqual([
+			`--ignore-certificate-errors-spki-list=${SPKI}`,
+		]);
+		expect(state.events).toEqual([]);
+	});
+
+	it("E8 leaves certificate checks alone without a key to trust", async () => {
+		const { repoRoot, profile } = await isolatedApp();
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(certificateArgs()).toEqual([]);
+	});
+
+	it.each([
+		["nothing", ""],
+		["a fingerprint with its prefix", `sha256/${SPKI}`],
+		["a second key after a comma", `${SPKI},${SPKI}`],
+		["42 characters and the padding", `${SPKI.slice(1)}`],
+		["no padding", `${SPKI.slice(0, -1)}A`],
+		["the URL-safe alphabet", `-${SPKI.slice(1)}`],
+		["a trailing newline", `${SPKI}\n`],
+	])("E8 spawns nothing for a key that is %s", async (_, trustSpki) => {
+		const { repoRoot, profile } = await isolatedApp();
+		await expect(
+			launchDesktop({
+				repoRoot,
+				profile,
+				guard: fakeGuard(),
+				mode: "secure",
+				trustSpki,
+			}),
+		).rejects.toThrow(
+			new Error("launch: trustSpki must be a SHA-256 hash in base64"),
+		);
+		expect(launch).not.toHaveBeenCalled();
 	});
 
 	it("E8 close() closes the app and then fails on a refused destination", async () => {

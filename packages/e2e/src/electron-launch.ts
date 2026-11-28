@@ -36,6 +36,8 @@ const NO_BACKGROUND_NETWORK = [
 	"--disable-sync",
 	"--metrics-recording-only",
 ];
+/** 32 bytes in base64. */
+const SPKI_HASH = /^[A-Za-z0-9+/]{43}=$/;
 const URL_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
 
@@ -112,7 +114,12 @@ export function launchArgs(o: {
 	guardUrl: string;
 	platform: NodeJS.Platform;
 	mode: StoreMode;
+	trustSpki?: string;
 }): string[] {
+	// One hash and nothing else: the switch takes a comma-separated list.
+	if (o.trustSpki !== undefined && !SPKI_HASH.test(o.trustSpki)) {
+		throw new Error("launch: trustSpki must be a SHA-256 hash in base64");
+	}
 	return [
 		o.desktopDir,
 		`--user-data-dir=${o.profile}`,
@@ -120,6 +127,11 @@ export function launchArgs(o: {
 		"--proxy-bypass-list=<-loopback>",
 		...storeSwitches(o.platform, o.mode),
 		...NO_BACKGROUND_NETWORK,
+		// From the first request on: a saved connection is checked as the page
+		// loads. It excuses certificate errors for the listed key alone.
+		...(o.trustSpki === undefined
+			? []
+			: [`--ignore-certificate-errors-spki-list=${o.trustSpki}`]),
 	];
 }
 
@@ -232,23 +244,6 @@ async function isolatedWindow(
 	return win;
 }
 
-/** Accepts this certificate for localhost and no other certificate. */
-async function pinCertificate(
-	app: ElectronApplication,
-	pinned: string,
-): Promise<void> {
-	await app.evaluate(({ session }, fingerprint) => {
-		session.defaultSession.setCertificateVerifyProc((request, callback) => {
-			callback(
-				request.hostname === "localhost" &&
-					request.certificate.fingerprint === fingerprint
-					? 0
-					: -2,
-			);
-		});
-	}, pinned);
-}
-
 /**
  * `close()` closes the app and fails if the guard refused anything. The guard
  * and the profile stay: whoever made them removes them.
@@ -258,9 +253,10 @@ export async function launchDesktop(opts: {
 	profile: string;
 	guard: Guard;
 	mode: StoreMode;
-	pinFingerprint?: string;
+	/** The base64 SHA-256 of the one public key to trust despite its certificate. */
+	trustSpki?: string;
 }): Promise<Desktop> {
-	const { guard, mode, pinFingerprint } = opts;
+	const { guard, mode, trustSpki } = opts;
 	if (process.platform === "linux" && mode === "secure") {
 		assertPrivateKeyring();
 	}
@@ -285,6 +281,7 @@ export async function launchDesktop(opts: {
 		guardUrl: guard.url,
 		platform: process.platform,
 		mode,
+		...(trustSpki !== undefined && { trustSpki }),
 	});
 
 	const app = await _electron
@@ -296,13 +293,6 @@ export async function launchDesktop(opts: {
 	try {
 		const url = pathToFileURL(webIndex).href;
 		const win = await isolatedWindow(app, { profile, guard, mode, url });
-		if (pinFingerprint !== undefined) {
-			await pinCertificate(app, pinFingerprint);
-			// A saved connection is checked as soon as the page loads, possibly
-			// before the pin. The reload makes the app check it with the pin set.
-			await win.reload();
-			await waitForUrl(win, url);
-		}
 		return {
 			app,
 			win,

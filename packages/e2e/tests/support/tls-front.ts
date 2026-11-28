@@ -19,6 +19,8 @@ export type FrontRequest = {
 export type TlsFront = {
 	origin: string;
 	port: number;
+	spki: string;
+	/** The same value as `spki`, under the name pairing-electron.spec.ts reads. */
 	fingerprint: string;
 	requests(): FrontRequest[];
 	target(origin: string): void;
@@ -57,12 +59,19 @@ async function createCertificate(certDir: string) {
 	return { cert, key };
 }
 
+/** The base64 SHA-256 of a certificate's SubjectPublicKeyInfo. */
+export function spkiHash(certificate: string | Buffer): string {
+	const publicKey = new X509Certificate(certificate).publicKey.export({
+		type: "spki",
+		format: "der",
+	});
+	return createHash("sha256").update(publicKey).digest("base64");
+}
+
 /** Writes the certificate into `certDir`, which the caller makes and removes. */
 export async function startTlsFront(certDir: string): Promise<TlsFront> {
 	const { cert, key } = await createCertificate(certDir);
-	const fingerprint = `sha256/${createHash("sha256")
-		.update(new X509Certificate(cert).raw)
-		.digest("base64")}`;
+	const spki = spkiHash(cert);
 	const requests: FrontRequest[] = [];
 	const sockets = new Set<Socket>();
 	let target: URL | null = null;
@@ -110,7 +119,8 @@ export async function startTlsFront(certDir: string): Promise<TlsFront> {
 	return {
 		origin: `https://localhost:${port}`,
 		port,
-		fingerprint,
+		spki,
+		fingerprint: spki,
 		requests: () => [...requests],
 		target(origin) {
 			target = new URL(origin);
