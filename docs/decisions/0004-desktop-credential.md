@@ -49,9 +49,11 @@ keeps.
   `net.fetch`, which uses the system's proxy and trust store. Requests use `credentials: "omit"` and
   refuse redirects. The renderer holds what the user types only while they type it, and never
   receives a minted, redeemed or stored token. The preload bridge passes its calls to the main
-  process. IPC is accepted only from the app window's main frame on the app URL. A following pull
-  request wires the connection into Electron, with `net.fetch`, the quit step, the bridge and this
-  IPC check.
+  process. IPC is accepted only from the app window's main frame on the app URL. The window's
+  navigations and redirects stay on the web client, and webviews are off. Popups never open in the
+  app, and only https links go to the system browser. Permission requests are denied. One instance
+  runs per profile. From the first quit request, connect calls are refused while the app tries, for
+  at most 3 s, to revoke an unsaved credential.
 
 Rejected: B, as the server's own web client would never show the update screen for an old server,
 nothing would load offline, and a later privileged preload would be exposed to remote content; C, as
@@ -88,6 +90,20 @@ A one-time host check on Electron 44, whose script is not committed, passed: `ne
 redirect without contacting the target, an abort ended the read of a stalled body, and a request
 with `credentials: "omit"` sent no cookie. It did not check the proxy or the trust store.
 
-Not checked yet: which IPC senders are accepted, by `ipc.test.ts`, and where the window may
-navigate, by new cases in `web-target.test.ts`, both in the pull request that wires the bridge; the
-desktop journeys in Electron, by tests in the pull request after that.
+`apps/desktop/src/main/ipc.test.ts` checks which IPC senders and inputs are accepted.
+`apps/desktop/src/main/web-target.test.ts` checks where the window may navigate or be redirected
+and which links open outside. `apps/desktop/src/main/lifecycle.test.ts` and
+`apps/desktop/src/main/shutdown.test.ts` check the bounded quit, the refusal of calls during it and
+one instance per profile. `apps/desktop/src/preload/bridge.test.ts` checks that the bridge has
+exactly the six calls.
+
+A second one-time host check, on Electron 44 on macOS, whose script is not committed either, passed
+for the bridge's shape and a first load on a fresh profile, a refused malformed call, no bridge in
+a subframe, cancelled https and file navigations with hash changes still working, a denied
+notification permission, file and https popups (neither opened a window, and only the https link was
+sent outside), one instance per profile with another profile running beside it, and the revocation
+of a memory-only credential at quit. Two points rest on unit tests and code only. IPC from a
+subframe could not be sent, because the preload runs only in the main frame. Redirects could not be
+produced, because the built app loads a `file:` URL and cancels every http(s) navigation first.
+
+Not checked yet: the desktop journeys in Electron, by tests in a following pull request.
