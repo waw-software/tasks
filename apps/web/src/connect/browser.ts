@@ -128,6 +128,9 @@ export function createBrowserConnectAdapter(
 			return await exchange(controller.signal);
 		} finally {
 			clearTimeout(timer);
+			// Cancelling a body does not end the request everywhere; an abort does.
+			// The result is decided by now, so this cannot change it.
+			controller.abort();
 		}
 	}
 
@@ -244,7 +247,8 @@ export function createBrowserConnectAdapter(
 			if (exchange === "created") return accept(probe.value);
 			if (exchange !== "active") return exchange;
 			const active = await load();
-			return active.ok && active.value !== null
+			if (!active.ok) return active;
+			return active.value !== null
 				? { ok: true, value: active.value }
 				: failure("unauthorized");
 		},

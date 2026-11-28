@@ -341,10 +341,14 @@ describe("browser connect adapter", () => {
 			]);
 		});
 
-		it.each<[string, Answer]>([
-			["is gone", { status: 401 }],
-			["cannot be read", offline],
-		])("is unauthorized on 409 when the session %s", async (_name, answer) => {
+		it.each<[string, Answer, string]>([
+			[
+				"unauthorized when the session is gone",
+				{ status: 401 },
+				"unauthorized",
+			],
+			["unreachable when the session cannot be read", offline, "unreachable"],
+		])("on 409 is %s", async (_name, answer, error) => {
 			const { fetcher } = fakeFetcher(
 				healthWith("connect"),
 				{ status: 409 },
@@ -354,7 +358,38 @@ describe("browser connect adapter", () => {
 
 			expect(
 				await adapter.submit({ kind: "manual", serverUrl: origin, token }),
-			).toEqual({ ok: false, error: "unauthorized" });
+			).toEqual({ ok: false, error });
+		});
+
+		it("REQ-007 AC-28 after a 409, an oversized identity reply is invalid-response", async () => {
+			const { fetcher } = fakeFetcher(
+				healthWith("connect"),
+				{ status: 409 },
+				{ status: 200, body: { id, pad } },
+				healthWith("connect"),
+			);
+			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
+
+			expect(
+				await adapter.submit({ kind: "manual", serverUrl: origin, token }),
+			).toEqual({ ok: false, error: "invalid-response" });
+		});
+
+		it("REQ-007 AC-28 a settled exchange aborts its signal, so the browser ends the request", async () => {
+			const { calls, fetcher } = fakeFetcher(identity, healthWith("connect"));
+			const abortedAtCall: (boolean | undefined)[] = [];
+			const recording = (url: string, init: RequestInit) => {
+				abortedAtCall.push(init.signal?.aborted);
+				return fetcher(url, init);
+			};
+			const adapter = createBrowserConnectAdapter(origin, recording, null);
+
+			expect(await adapter.recheck()).toEqual(viewWith(["connect"]));
+			expect(abortedAtCall).toEqual([false, false]);
+			expect(calls.map(({ init }) => init.signal?.aborted)).toEqual([
+				true,
+				true,
+			]);
 		});
 
 		it("is unauthorized when a recheck finds no session", async () => {
