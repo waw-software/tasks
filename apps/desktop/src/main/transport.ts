@@ -1,3 +1,4 @@
+import { discardReplyBody } from "@waw/api-contract/connect";
 import type { DesktopFetch, Failure, RequestFn, Transport } from "./types";
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
@@ -8,30 +9,52 @@ export function createTransport(
 	fetch: DesktopFetch,
 	timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Transport {
-	const request: RequestFn = (url, init) =>
-		fetch(url, {
-			...init,
-			redirect: "error",
-			credentials: "omit",
-			cache: "no-store",
-		});
+	/** The request function of one run, closed once the run's signal aborts. */
+	const requestFor =
+		(run: AbortSignal): RequestFn =>
+		async (url, init) => {
+			run.throwIfAborted();
+			const reply = await fetch(url, {
+				...init,
+				redirect: "error",
+				credentials: "omit",
+				cache: "no-store",
+			});
+			if (run.aborted) {
+				discardReplyBody(reply);
+				run.throwIfAborted();
+			}
+			return reply;
+		};
 
 	return {
 		async run(exchange, options) {
+			const cancel = options?.cancel;
+			if (cancel?.aborted) return unreachable();
 			const controller = new AbortController();
-			const timer = setTimeout(
-				() => controller.abort(),
-				options?.timeoutMs ?? timeoutMs,
-			);
+			const { signal } = controller;
+			const abort = () => controller.abort();
+			const timer = setTimeout(abort, options?.timeoutMs ?? timeoutMs);
+			cancel?.addEventListener("abort", abort, { once: true });
+			// An exchange that waits for something deaf to the signal must not hold the run.
+			const aborted = new Promise<Failure>((resolve) => {
+				signal.addEventListener("abort", () => resolve(unreachable()), {
+					once: true,
+				});
+			});
 			try {
-				const result = await exchange(request, controller.signal);
-				// A body read cut by the timeout can look like an invalid response.
-				return controller.signal.aborted ? unreachable() : result;
+				const result = await Promise.race([
+					exchange(requestFor(signal), signal),
+					aborted,
+				]);
+				// A body read cut by the abort can look like an invalid response.
+				return signal.aborted ? unreachable() : result;
 			} catch {
 				// The thrown error is dropped: it can name the URL or a header.
 				return unreachable();
 			} finally {
 				clearTimeout(timer);
+				cancel?.removeEventListener("abort", abort);
 			}
 		},
 	};

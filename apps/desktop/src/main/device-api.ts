@@ -1,6 +1,8 @@
 import {
 	decodeDeviceCredential,
 	decodeDeviceIdentity,
+	discardReplyBody,
+	readReplyJson,
 } from "@waw/api-contract/connect";
 import type { Failure, HttpReply, RequestFn, RequestInitLike } from "./types";
 
@@ -17,7 +19,7 @@ function authorization(token: string): Record<string, string> {
 /** A 401 of a proxy says nothing about the token; only the server's body does. */
 async function isRefusal(response: HttpReply): Promise<boolean> {
 	try {
-		const body: unknown = await response.json();
+		const body = await readBody(response);
 		return (
 			typeof body === "object" &&
 			body !== null &&
@@ -30,10 +32,17 @@ async function isRefusal(response: HttpReply): Promise<boolean> {
 	}
 }
 
+/** The reply's JSON within the size limit; undefined when it has none. */
+async function readBody(response: HttpReply): Promise<unknown> {
+	const read = await readReplyJson(response);
+	return read.kind === "json" ? read.value : undefined;
+}
+
 /**
- * One authorized request. The body is read only on `bodyStatus` and on 401. Null
- * when the request or a `bodyStatus` read throws; the error is dropped, it can
- * name the URL or a header.
+ * One authorized request. The body is read only on `bodyStatus` and on 401,
+ * within the reply size limit, and disposed of otherwise. Null when the request
+ * or a `bodyStatus` read throws; the error is dropped, it can name the URL or a
+ * header.
  */
 async function send(
 	request: RequestFn,
@@ -48,7 +57,8 @@ async function send(
 		});
 		const { status } = response;
 		const refused = status === 401 && (await isRefusal(response));
-		const body = status === bodyStatus ? await response.json() : undefined;
+		const body = status === bodyStatus ? await readBody(response) : undefined;
+		discardReplyBody(response);
 		return { status, body, refused };
 	} catch {
 		return null;

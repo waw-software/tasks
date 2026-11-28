@@ -1,6 +1,7 @@
 import type * as fsPromises from "node:fs/promises";
 import type {
 	ConnectError,
+	ConnectReply,
 	DesktopBridge,
 	HealthResponse,
 	LimitedAck,
@@ -52,7 +53,7 @@ export type RequestInitLike = {
 	redirect: "error";
 	signal: AbortSignal;
 };
-export type HttpReply = { status: number; json(): Promise<unknown> };
+export type HttpReply = ConnectReply;
 /** What exchanges call; assignable to ConnectFetch<AbortSignal>. */
 export type RequestFn = (
 	url: string,
@@ -64,10 +65,16 @@ export type DesktopFetch = (
 	init: RequestInitLike & { credentials: "omit"; cache: "no-store" },
 ) => Promise<HttpReply>;
 export type Transport = {
-	/** One exchange under one timeout (default from createTransport; override per call). */
+	/**
+	 * One exchange under one timeout (default from createTransport; override per
+	 * call). `cancel` already aborted: unreachable, no request. Aborted later, or
+	 * the timeout: unreachable at once. The run's request function then refuses
+	 * every request before dispatch, and refuses (disposing of its body) a reply
+	 * that arrives after the abort.
+	 */
 	run<T>(
 		exchange: (request: RequestFn, signal: AbortSignal) => Promise<T>,
-		options?: { timeoutMs?: number },
+		options?: { timeoutMs?: number; cancel?: AbortSignal },
 	): Promise<T | Failure>;
 };
 export type DesktopConnection = DesktopBridge["connect"] & {
