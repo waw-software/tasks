@@ -67,6 +67,21 @@ function submitForm() {
 	fireEvent.submit(form);
 }
 
+/**
+ * Enter in a field, which jsdom does not turn into a submission. This is the
+ * browser's implicit submission: it clicks the form's submit button (a disabled
+ * one does nothing); without one, only a form with a single field is submitted.
+ */
+function pressEnter(label: string) {
+	const input = field(label);
+	if (!fireEvent.keyDown(input, { key: "Enter" })) return;
+	const { form } = input;
+	if (!form) throw new Error("the field is in no form");
+	const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+	if (button) fireEvent.click(button);
+	else if (form.querySelectorAll("input").length === 1) fireEvent.submit(form);
+}
+
 /** The error a field shows, or null when the field is valid. */
 function errorOf(label: string): string | null {
 	const input = field(label);
@@ -129,6 +144,91 @@ describe("DesktopConnectView", () => {
 		expect(screen.queryByLabelText(tokenLabel)).toBeNull();
 		fireEvent.click(connectButton());
 		expect(onSubmit.mock.calls).toEqual([[{ kind: "pairing", link }]]);
+	});
+
+	it("REQ-007 AC-28 Enter in the token field submits the manual input", () => {
+		const onSubmit = vi.fn();
+		render(view({ onSubmit }));
+		enter(addressLabel, origin);
+		enter(tokenLabel, OWNER);
+
+		pressEnter(tokenLabel);
+
+		expect(onSubmit.mock.calls).toEqual([
+			[{ kind: "manual", serverUrl: origin, token: OWNER }],
+		]);
+	});
+
+	it("REQ-007 AC-28 Enter in a pasted pairing link submits the pairing input", () => {
+		const onSubmit = vi.fn();
+		render(view({ onSubmit }));
+		enter(addressLabel, link);
+
+		pressEnter(addressLabel);
+
+		expect(onSubmit.mock.calls).toEqual([[{ kind: "pairing", link }]]);
+	});
+
+	it("REQ-007 AC-28 Enter submits nothing while Connect is disabled", () => {
+		const onSubmit = vi.fn();
+		const { rerender } = render(view({ onSubmit }));
+		enter(addressLabel, origin);
+		pressEnter(addressLabel);
+		enter(tokenLabel, OWNER);
+		rerender(view({ onSubmit, pending: true }));
+		pressEnter(tokenLabel);
+
+		expect(onSubmit.mock.calls).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 the token is cleared when the address becomes a pairing link", () => {
+		render(view());
+		enter(tokenLabel, OWNER);
+
+		enter(addressLabel, link);
+		enter(addressLabel, origin);
+
+		expect(field(tokenLabel).value).toBe("");
+		expect(connectButton().disabled).toBe(true);
+	});
+
+	it("REQ-007 AC-28 the token is cleared when the server origin changes", () => {
+		render(view());
+		enter(addressLabel, "https://a.example.com");
+		enter(tokenLabel, OWNER);
+		// The same server, and text that names none, keep the token.
+		enter(addressLabel, "https://a.example.com/");
+		enter(addressLabel, "https://");
+		expect(field(tokenLabel).value).toBe(OWNER);
+
+		enter(addressLabel, "https://b.example.com");
+
+		expect(field(tokenLabel).value).toBe("");
+		expect(connectButton().disabled).toBe(true);
+	});
+
+	it("REQ-007 AC-28 a token typed before any valid address is kept", () => {
+		render(view());
+		enter(tokenLabel, OWNER);
+
+		enter(addressLabel, "https://t");
+		enter(addressLabel, origin);
+
+		expect(field(tokenLabel).value).toBe(OWNER);
+	});
+
+	it("REQ-007 AC-28 a token submitted to one server is cleared when the address changes to another", () => {
+		const onSubmit = vi.fn();
+		render(view({ onSubmit }));
+		enter(tokenLabel, OWNER);
+		enter(addressLabel, "https://a.example.com");
+		fireEvent.click(connectButton());
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+
+		enter(addressLabel, "https://b.example.com");
+
+		expect(field(tokenLabel).value).toBe("");
+		expect(connectButton().disabled).toBe(true);
 	});
 
 	it("REQ-007 AC-28 Connect is disabled while pending, with an empty address, or with an address and no token", () => {

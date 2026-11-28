@@ -5,7 +5,7 @@ import { Banner, type BannerProps } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { TextInput } from "../ui/TextInput.tsx";
 import { Brand } from "./ConnectView.tsx";
-import { isPairingText } from "./connect-text.ts";
+import { isPairingText, probeTarget } from "./connect-text.ts";
 import type { ProbeReply } from "./desktop.ts";
 import { NoServerPanel } from "./NoServerPanel.tsx";
 import { type ProbeState, useServerProbe } from "./useServerProbe.ts";
@@ -82,6 +82,8 @@ export function DesktopConnectView({
 	// What is typed, the token and the pairing link included, lives in this state only.
 	const [address, setAddress] = useState("");
 	const [token, setToken] = useState("");
+	// The server the address named at the last token edit, if it named one.
+	const [tokenOrigin, setTokenOrigin] = useState<string | null>(null);
 	const status = probeBanner(useServerProbe(address, probe, probeDelayMs));
 
 	const pairing = isPairingText(address);
@@ -100,7 +102,25 @@ export function DesktopConnectView({
 
 	const submit = () => {
 		if (blocked) return;
+		if (input.kind === "manual") setTokenOrigin(probeTarget(address));
 		onSubmit(input);
+	};
+
+	const editToken = (value: string) => {
+		setToken(value);
+		setTokenOrigin(probeTarget(address));
+	};
+
+	// A token typed for one server is never offered to another.
+	const editAddress = (value: string) => {
+		setAddress(value);
+		const target = probeTarget(value);
+		const otherServer =
+			tokenOrigin !== null && target !== null && target !== tokenOrigin;
+		if (isPairingText(value) || otherServer) {
+			setToken("");
+			setTokenOrigin(null);
+		}
 	};
 
 	return (
@@ -154,7 +174,7 @@ export function DesktopConnectView({
 						label="Server URL or pairing link"
 						kind="url"
 						value={address}
-						onValueChange={setAddress}
+						onValueChange={editAddress}
 						{...(errorText && !underToken ? { errorText } : {})}
 					/>
 					{pairing ? null : (
@@ -162,17 +182,19 @@ export function DesktopConnectView({
 							label="Access token"
 							kind="token"
 							value={token}
-							onValueChange={setToken}
+							onValueChange={editToken}
 							{...(errorText && underToken ? { errorText } : {})}
 						/>
 					)}
 					{status ? <Banner {...status} /> : null}
+					{/* The form submits, on a click and on Enter alike. */}
 					<Button
+						type="submit"
 						variant="primary"
 						fullWidth
 						label="Connect"
 						disabled={blocked}
-						onPress={submit}
+						onPress={() => {}}
 					/>
 				</form>
 			</div>

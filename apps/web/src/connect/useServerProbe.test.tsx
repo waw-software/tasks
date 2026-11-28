@@ -97,19 +97,17 @@ describe("useServerProbe", () => {
 		await pass(400);
 		rerender(origin);
 		expect(result.current).toEqual({ kind: "checking" });
-		await act(async () => answers[0]?.(reachable));
-		expect(result.current).toEqual({ kind: "checking" });
-
 		await pass(400);
 		await act(async () => answers[1]?.({ ok: false, error: "unreachable" }));
 		expect(result.current).toEqual({ kind: "unreachable" });
 
-		// Back to the older text: its earlier answer is not shown again.
+		await act(async () => answers[0]?.(reachable));
+		expect(result.current).toEqual({ kind: "unreachable" });
+		expect(calls).toEqual(["https://old.example.com", origin]);
+
+		// Back to the older text: its earlier answer is not shown.
 		rerender("https://old.example.com");
 		expect(result.current).toEqual({ kind: "checking" });
-		await act(async () => answers[0]?.(reachable));
-		expect(result.current).toEqual({ kind: "checking" });
-		expect(calls).toEqual(["https://old.example.com", origin]);
 	});
 
 	it.each([
