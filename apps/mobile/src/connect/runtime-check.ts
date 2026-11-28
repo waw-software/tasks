@@ -1,10 +1,115 @@
 // Dev-only proof, on the app's JavaScript engine, of what jest proves on Node.
 import {
+	type ConnectReply,
 	isLoopbackHost,
 	normalizeServerOrigin,
 	parsePairingLink,
+	probeHealth,
 } from "@waw/api-contract/connect";
+import { createTransport } from "@waw/api-contract/connection";
+import { fetch as expoFetch } from "expo/fetch";
+import {
+	type ExpoFetchLike,
+	mobileFetch,
+	type ReplyPath,
+	replyPath,
+} from "./reply-fetch";
 import type { CredentialStore, StoredConnection } from "./types";
+
+export const METRO_STATUS_URL = "http://127.0.0.1:8081/status";
+
+const SMALL_REPLY = '{"apiVersion":1,"capabilities":["connect"]}';
+// Valid health JSON, so only its size can refuse it.
+const OVERSIZED_REPLY = JSON.stringify({
+	apiVersion: 1,
+	capabilities: ["connect"],
+	pad: "x".repeat(70_000),
+});
+
+/** A reply with a stream and text() over `json`, which is ASCII; no Content-Length. */
+function memoryReply(json: string): ConnectReply {
+	const bytes = Uint8Array.from(json, (character) => character.charCodeAt(0));
+	return {
+		status: 200,
+		headers: { get: () => null },
+		body: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			},
+		}),
+		text: async () => json,
+	};
+}
+
+// Names only: the in-memory fetch answers by them, and nothing leaves the app.
+const SMALL_SERVER = "https://small.check.example";
+const OVERSIZED_SERVER = "https://oversized.check.example";
+
+/** The reply size limit, through the production wrapper on the path its selector picks. */
+export async function runReplyCheck(): Promise<
+	| { ok: true; path: ReplyPath }
+	| { ok: false; path: ReplyPath; step: "small" | "oversized" }
+> {
+	const path = replyPath();
+	const wrapped = mobileFetch(
+		async (url) =>
+			memoryReply(
+				url.startsWith(OVERSIZED_SERVER) ? OVERSIZED_REPLY : SMALL_REPLY,
+			),
+		path,
+	);
+	const transport = createTransport(wrapped, () => new AbortController());
+	const probe = (serverUrl: string) =>
+		transport.run((request, signal) => probeHealth(serverUrl, request, signal));
+	const small = await probe(SMALL_SERVER);
+	if (!small.ok) return { ok: false, path, step: "small" };
+	const oversized = await probe(OVERSIZED_SERVER);
+	return !oversized.ok && oversized.error === "invalid-response"
+		? { ok: true, path }
+		: { ok: false, path, step: "oversized" };
+}
+
+type FetchCheck =
+	| { ok: true }
+	| { ok: false; step: "fetch" | "status" | "body" | "timeout" };
+
+/** One expo/fetch request to Metro on loopback that must stream some bytes. */
+export async function runFetchCheck(
+	fetch: ExpoFetchLike = expoFetch,
+	deadlineMs = 5_000,
+): Promise<FetchCheck> {
+	const controller = new AbortController();
+	const { signal } = controller;
+	const timedOut: FetchCheck = { ok: false, step: "timeout" };
+	// The deadline holds even for a fetch or a read that ignores the signal.
+	const deadline = new Promise<FetchCheck>((resolve) => {
+		signal.addEventListener("abort", () => resolve(timedOut), { once: true });
+	});
+	const timer = setTimeout(() => controller.abort(), deadlineMs);
+	const attempt = async (): Promise<FetchCheck> => {
+		const reply = await fetch(METRO_STATUS_URL, {
+			method: "GET",
+			credentials: "omit",
+			redirect: "error",
+			signal,
+		});
+		if (reply.status < 200 || reply.status > 299) {
+			return { ok: false, step: "status" };
+		}
+		const read = await reply.body?.getReader().read();
+		return read?.value?.byteLength ? { ok: true } : { ok: false, step: "body" };
+	};
+	try {
+		return await Promise.race([attempt(), deadline]);
+	} catch {
+		// The error is dropped; only the step is shown.
+		return { ok: false, step: "fetch" };
+	} finally {
+		clearTimeout(timer);
+		controller.abort();
+	}
+}
 
 export type UrlCase = { name: string; run: () => unknown; expected: unknown };
 

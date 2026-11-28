@@ -19,6 +19,22 @@ jest.mock("expo-secure-store", () => {
 	};
 });
 
+// Metro's status reply: 200 with a body that has bytes.
+jest.mock("expo/fetch", () => ({
+	fetch: async () => ({
+		status: 200,
+		headers: { get: () => null },
+		body: {
+			getReader: () => ({
+				read: async () => ({ done: false, value: new Uint8Array([1]) }),
+				cancel: async () => {},
+				releaseLock: () => {},
+			}),
+		},
+		text: async () => "",
+	}),
+}));
+
 jest.mock("./src/fonts", () => ({
 	...jest.requireActual("./src/fonts"),
 	useAppFonts: () => mockUseAppFonts(),
@@ -524,6 +540,10 @@ describe("App", () => {
 		expect(
 			await screen.findByText("Secure store round trip: passed"),
 		).toBeOnTheScreen();
+		expect(
+			await screen.findByText("Reply limit check: passed (stream)"),
+		).toBeOnTheScreen();
+		expect(await screen.findByText("Fetch check: passed")).toBeOnTheScreen();
 		expect(screen.getByText("Engine: other")).toBeOnTheScreen();
 
 		await dev.unmount();
