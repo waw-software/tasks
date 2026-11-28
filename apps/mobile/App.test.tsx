@@ -1,8 +1,23 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking } from "react-native";
-import App, { galleryRoute } from "./App";
+import App, { galleryRoute, runtimeCheckRoute } from "./App";
+import { URL_CASES } from "./src/connect/runtime-check";
 
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
+
+jest.mock("expo-secure-store", () => {
+	const items = new Map<string, string>();
+	return {
+		AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+		getItemAsync: async (key: string) => items.get(key) ?? null,
+		setItemAsync: async (key: string, value: string) => {
+			items.set(key, value);
+		},
+		deleteItemAsync: async (key: string) => {
+			items.delete(key);
+		},
+	};
+});
 
 jest.mock("./src/fonts", () => ({
 	...jest.requireActual("./src/fonts"),
@@ -16,6 +31,7 @@ const pickersUrl = "exp://127.0.0.1:8081/--/gallery/pickers";
 const navigationUrl = "exp://127.0.0.1:8081/--/gallery/navigation";
 const overlaysUrl = "exp://127.0.0.1:8081/--/gallery/overlays";
 const quickAddUrl = "exp://127.0.0.1:8081/--/gallery/overlays/quick-add";
+const runtimeCheckUrl = "exp://127.0.0.1:8081/--/dev/runtime-check";
 
 describe("App", () => {
 	beforeEach(() => {
@@ -476,6 +492,55 @@ describe("App", () => {
 			"exp://127.0.0.1:8081/?next=/--/gallery/overlays/quick-add",
 		]) {
 			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it("REQ-007 AC-28: runtimeCheckRoute matches only the dev runtime-check link", () => {
+		expect(runtimeCheckRoute(runtimeCheckUrl)).toBe(true);
+		for (const url of [
+			galleryUrl,
+			`${runtimeCheckUrl}x`,
+			`${runtimeCheckUrl}/more`,
+			"exp://127.0.0.1:8081/?next=/--/dev/runtime-check",
+			"not a url",
+			null,
+		]) {
+			expect(runtimeCheckRoute(url)).toBe(false);
+		}
+	});
+
+	it("REQ-007 AC-28: a dev build opens the runtime check from its link; without __DEV__ it is ignored", async () => {
+		jest.spyOn(Linking, "getInitialURL").mockResolvedValue(runtimeCheckUrl);
+		const dev = await render(<App />);
+
+		expect(
+			await screen.findByRole("header", { name: "Runtime check" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByText(
+				`URL check: ${URL_CASES.length}/${URL_CASES.length} passed`,
+			),
+		).toBeOnTheScreen();
+		expect(
+			await screen.findByText("Secure store round trip: passed"),
+		).toBeOnTheScreen();
+		expect(screen.getByText("Engine: other")).toBeOnTheScreen();
+
+		await dev.unmount();
+		const globals = globalThis as unknown as { __DEV__: boolean };
+		const wasDev = globals.__DEV__;
+		globals.__DEV__ = false;
+		try {
+			await render(<App />);
+
+			expect(
+				screen.getByRole("header", { name: "WAW Tasks" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.queryByRole("header", { name: "Runtime check" }),
+			).toBeNull();
+		} finally {
+			globals.__DEV__ = wasDev;
 		}
 	});
 

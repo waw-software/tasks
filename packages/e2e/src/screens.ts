@@ -60,6 +60,7 @@ export const screens: readonly Screen[] = [
 		mockup: null,
 	},
 	{ id: "gallery.ios", surface: "ios", mockup: null },
+	{ id: "runtime-check.ios", surface: "ios", mockup: null },
 	{
 		id: "gallery-rows.web-390",
 		surface: "web",
