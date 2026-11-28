@@ -56,6 +56,7 @@ beforeEach(() => {
 afterEach(async () => {
 	Object.defineProperty(process, "platform", platform);
 	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
 	for (const path of made.splice(0)) {
 		await rm(path, { recursive: true, force: true });
 	}
@@ -331,6 +332,59 @@ async function isolatedApp() {
 describe("launchDesktop", () => {
 	beforeEach(() => {
 		usePlatform("darwin");
+		// As inside CI's private keyring session, whatever this machine has.
+		vi.stubEnv("WAW_E2E_PRIVATE_KEYRING", "1");
+		vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/private-bus");
+	});
+
+	it.each<[string, string | undefined, string | undefined]>([
+		["without the marker", undefined, "unix:path=/tmp/desktop-bus"],
+		["with another marker value", "true", "unix:path=/tmp/desktop-bus"],
+		["without a D-Bus session", "1", undefined],
+		["with an empty D-Bus address", "1", ""],
+	])("E8 on linux secure mode spawns nothing %s", async (_, marker, bus) => {
+		usePlatform("linux");
+		vi.stubEnv("WAW_E2E_PRIVATE_KEYRING", marker);
+		vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", bus);
+		const { repoRoot, profile } = await isolatedApp();
+		await expect(
+			launchDesktop({
+				repoRoot,
+				profile,
+				guard: fakeGuard(),
+				mode: "secure",
+			}),
+		).rejects.toThrow(
+			new Error(
+				'launch: a secure launch on Linux needs the private keyring session of the "electron e2e" step in .github/workflows/e2e.yml',
+			),
+		);
+		expect(launch).not.toHaveBeenCalled();
+	});
+
+	it("E8 on linux secure mode launches inside the private keyring session", async () => {
+		usePlatform("linux");
+		const { repoRoot, profile } = await isolatedApp();
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(launch).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[NodeJS.Platform, "secure" | "basic"]>([
+		["darwin", "secure"],
+		["linux", "basic"],
+	])("E8 %s %s mode needs no private keyring session", async (os, mode) => {
+		usePlatform(os);
+		vi.stubEnv("WAW_E2E_PRIVATE_KEYRING", undefined);
+		vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", undefined);
+		const { repoRoot, profile, state } = await isolatedApp();
+		state.backend = "basic_text";
+		await launchDesktop({ repoRoot, profile, guard: fakeGuard(), mode });
+		expect(launch).toHaveBeenCalledTimes(1);
 	});
 
 	it("E8 launches sandboxed on the profile, behind the guard", async () => {

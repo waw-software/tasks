@@ -33,10 +33,15 @@ async function postForString(
 	field: string,
 	init: { headers: Record<string, string>; body?: string },
 ): Promise<string> {
-	const { pathname } = new URL(url);
+	const { hostname, pathname } = new URL(url);
+	// These requests carry live credentials: to the fixture on this machine only.
+	if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+		throw new Error(`POST ${pathname}: the server must be on loopback`);
+	}
 	const response = await fetch(url, {
 		method: "POST",
 		...init,
+		redirect: "error",
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	});
 	if (response.status !== 201) {

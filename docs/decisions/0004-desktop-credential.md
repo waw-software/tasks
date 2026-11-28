@@ -106,4 +106,6 @@ of a memory-only credential at quit. Two points rest on unit tests and code only
 subframe could not be sent, because the preload runs only in the main frame. Redirects could not be
 produced, because the built app loads a `file:` URL and cancels every http(s) navigation first.
 
-Not checked yet: the desktop journeys in Electron, by tests in a following pull request.
+`packages/e2e/tests/connect-electron.spec.ts`, `packages/e2e/tests/pairing-electron.spec.ts` and
+`packages/e2e/tests/update-electron.spec.ts` check the desktop journeys in Electron. The CI `e2e`
+job (`.github/workflows/e2e.yml`) runs them.

@@ -123,6 +123,22 @@ export function launchArgs(o: {
 	];
 }
 
+/**
+ * A secure launch on Linux writes to whatever keyring the D-Bus session offers.
+ * CI sets the marker only inside the session it made for the run, so a direct
+ * run on someone's desktop never reaches their keyring.
+ */
+function assertPrivateKeyring(): void {
+	if (
+		process.env.WAW_E2E_PRIVATE_KEYRING !== "1" ||
+		!process.env.DBUS_SESSION_BUS_ADDRESS
+	) {
+		throw new Error(
+			'launch: a secure launch on Linux needs the private keyring session of the "electron e2e" step in .github/workflows/e2e.yml',
+		);
+	}
+}
+
 function redacted(error: unknown): Error {
 	return new Error(
 		redact(error instanceof Error ? error.message : String(error)),
@@ -258,6 +274,9 @@ export async function launchDesktop(opts: {
 	pinFingerprint?: string;
 }): Promise<Desktop> {
 	const { guard, mode, pinFingerprint } = opts;
+	if (process.platform === "linux" && mode === "secure") {
+		assertPrivateKeyring();
+	}
 	const desktopDir = join(opts.repoRoot, "apps/desktop");
 	const mainFile = join(desktopDir, "out/main/index.js");
 	if (!existsSync(mainFile)) {

@@ -28,19 +28,25 @@ export function routeFor(
 	return routes.find((route) => route.authority === authority)?.port ?? null;
 }
 
+const ABSOLUTE_FORM = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(.*)$/i;
+
 /**
- * host:port and origin-form path of an absolute-form request target. A target
- * in any other form names no destination; no header is read for one.
+ * The parts of an absolute-form request target, each as sent: a URL parser would
+ * turn another spelling into an allowed authority. A target in any other form
+ * names no destination; no header is read for one.
  */
 function parseTarget(raw: string) {
-	const url = URL.parse(raw);
-	if (url === null || url.hostname === "") return null;
-	const port = url.port || (url.protocol === "https:" ? "443" : "80");
-	// The path as sent: URL would normalise it.
-	const rest = raw.replace(/^[^:]+:\/\/[^/?#]*/, "");
+	const match = ABSOLUTE_FORM.exec(raw);
+	if (match === null) return null;
+	const [, scheme = "", authority = "", rest = ""] = match;
+	const protocol = `${scheme.toLowerCase()}:`;
 	return {
-		protocol: url.protocol,
-		authority: `${url.hostname}:${port}`,
+		protocol,
+		authority,
+		/** host:port for the record, with the scheme's port if none was sent. */
+		destination: /:\d+$/.test(authority)
+			? authority
+			: `${authority}:${protocol === "https:" ? 443 : 80}`,
 		path: rest.startsWith("/") ? rest : `/${rest}`,
 	};
 }
@@ -63,7 +69,7 @@ export async function startGuard(routes: readonly Route[]): Promise<Guard> {
 		const port =
 			target?.protocol === "http:" ? routeFor(target.authority, routes) : null;
 		if (target === null || port === null) {
-			refuse(target?.authority ?? "");
+			refuse(target?.destination ?? "");
 			res.writeHead(403, { connection: "close" }).end();
 			return;
 		}
@@ -113,7 +119,7 @@ export async function startGuard(routes: readonly Route[]): Promise<Guard> {
 	});
 
 	server.on("upgrade", (req, socket) => {
-		refuse(parseTarget(req.url ?? "")?.authority ?? "");
+		refuse(parseTarget(req.url ?? "")?.destination ?? "");
 		socket.end(FORBIDDEN);
 	});
 

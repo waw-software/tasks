@@ -230,6 +230,46 @@ describe("startGuard", () => {
 		expect(reached).toBe(0);
 	});
 
+	it("E8 refuses another spelling of an allowed authority, as it was sent", async () => {
+		let reached = 0;
+		const echo = net.createServer((socket) => {
+			reached += 1;
+			socket.destroy();
+		});
+		const port = await listen(echo);
+		const guard = await guarded([
+			{ authority: `localhost:${port}`, port },
+			{ authority: `127.0.0.1:${port}`, port },
+		]);
+
+		// A URL parser reads most of these as one of the allowed two.
+		const spellings = [
+			`LOCALHOST:${port}`,
+			`localhost.:${port}`,
+			`localhost:0${port}`,
+			`0x7f.0.0.1:${port}`,
+			`someone@localhost:${port}`,
+		];
+		for (const authority of spellings) {
+			expect(
+				await statusOf(
+					guard,
+					`GET http://${authority}/ HTTP/1.1\r\nHost: localhost:${port}\r\n\r\n`,
+				),
+				authority,
+			).toBe(FORBIDDEN);
+		}
+
+		expect(guard.refused()).toEqual([
+			`LOCALHOST:${port}`,
+			`localhost.:${port}`,
+			`localhost:0${port}`,
+			`0x7f.0.0.1:${port}`,
+			"<invalid>",
+		]);
+		expect(reached).toBe(0);
+	});
+
 	it("E8 records a CONNECT authority with a newline as <invalid>", async () => {
 		const guard = await guarded([]);
 		expect(
