@@ -1,8 +1,6 @@
-import { existsSync } from "node:fs";
 import {
 	mkdir,
 	mkdtemp,
-	readFile,
 	realpath,
 	rm,
 	symlink,
@@ -279,13 +277,9 @@ async function isolatedApp() {
 		windowUrl: index,
 		verify: null as VerifyProc | null,
 		events: [] as string[],
-		spellcheck: [] as string[],
 	};
 	const main = {
 		app: {
-			whenReady: async () => {
-				state.spellcheck.push("ready");
-			},
 			getPath: (name: string) => (name === "userData" ? state.userData : ""),
 			commandLine: {
 				hasSwitch: (name: string) => state.switches.includes(name),
@@ -294,12 +288,6 @@ async function isolatedApp() {
 		session: {
 			defaultSession: {
 				resolveProxy: async (url: string) => state.proxy(url),
-				setSpellCheckerEnabled: (enable: boolean) => {
-					state.spellcheck.push(`enabled ${enable}`);
-				},
-				setSpellCheckerLanguages: (languages: string[]) => {
-					state.spellcheck.push(`languages ${JSON.stringify(languages)}`);
-				},
 				setCertificateVerifyProc: (proc: VerifyProc) => {
 					state.events.push("pin");
 					state.verify = proc;
@@ -565,38 +553,6 @@ describe("launchDesktop", () => {
 		expect(app.close).not.toHaveBeenCalled();
 	});
 
-	it("E8 on linux turns the spellchecker, and its dictionary download, off before it waits for the window", async () => {
-		usePlatform("linux");
-		const { repoRoot, profile, state, app, win } = await isolatedApp();
-		app.firstWindow.mockImplementation(async () => {
-			state.spellcheck.push("first window");
-			return win;
-		});
-		await launchDesktop({
-			repoRoot,
-			profile,
-			guard: fakeGuard(),
-			mode: "secure",
-		});
-		expect(state.spellcheck).toEqual([
-			"ready",
-			"enabled false",
-			"languages []",
-			"first window",
-		]);
-	});
-
-	it("E8 on darwin leaves the system's spellchecker alone", async () => {
-		const { repoRoot, profile, state } = await isolatedApp();
-		await launchDesktop({
-			repoRoot,
-			profile,
-			guard: fakeGuard(),
-			mode: "secure",
-		});
-		expect(state.spellcheck).toEqual([]);
-	});
-
 	it("E8 closes the app when the guard already refused a destination", async () => {
 		const { repoRoot, profile, app } = await isolatedApp();
 		await expect(
@@ -642,55 +598,6 @@ describe("launchDesktop", () => {
 			mode: "secure",
 		}).catch((error: Error) => error.message);
 		expect(message).toBe("spawn failed: <credential>");
-	});
-
-	it("E8 turns spellchecking off in a fresh profile's preferences", async () => {
-		const { repoRoot, profile } = await isolatedApp();
-		await launchDesktop({
-			repoRoot,
-			profile,
-			guard: fakeGuard(),
-			mode: "secure",
-		});
-		expect(
-			JSON.parse(await readFile(join(profile, "Preferences"), "utf8")),
-		).toStrictEqual({
-			browser: { enable_spellchecking: false },
-			spellcheck: {
-				dictionaries: [],
-				dictionary: "",
-				use_spelling_service: false,
-			},
-		});
-	});
-
-	it("E8 keeps the preferences a profile already has, as on a relaunch", async () => {
-		const { repoRoot, profile } = await isolatedApp();
-		const saved = '{"saved":"by the first run"}';
-		await writeFile(join(profile, "Preferences"), saved);
-		await launchDesktop({
-			repoRoot,
-			profile,
-			guard: fakeGuard(),
-			mode: "secure",
-		});
-		expect(await readFile(join(profile, "Preferences"), "utf8")).toBe(saved);
-	});
-
-	it("E8 has the preferences in place before Electron starts", async () => {
-		const { repoRoot, profile, app } = await isolatedApp();
-		let atSpawn: boolean | undefined;
-		launch.mockImplementation(async () => {
-			atSpawn = existsSync(join(profile, "Preferences"));
-			return app;
-		});
-		await launchDesktop({
-			repoRoot,
-			profile,
-			guard: fakeGuard(),
-			mode: "secure",
-		});
-		expect(atSpawn).toBe(true);
 	});
 
 	it("E8 pins one certificate for localhost, then reloads", async () => {

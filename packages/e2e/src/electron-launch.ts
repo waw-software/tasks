@@ -2,7 +2,7 @@
 // allows, on a temporary profile and never on the real keychain. Every check
 // fails closed.
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -36,16 +36,6 @@ const NO_BACKGROUND_NETWORK = [
 	"--disable-sync",
 	"--metrics-recording-only",
 ];
-// Off macOS, a dictionary download starts while Electron does, before any call
-// to the app can stop it. Chromium reads these before that.
-const NO_SPELLCHECK_PREFERENCES = {
-	browser: { enable_spellchecking: false },
-	spellcheck: {
-		dictionaries: [],
-		dictionary: "",
-		use_spelling_service: false,
-	},
-};
 const URL_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
 
@@ -149,14 +139,6 @@ function assertPrivateKeyring(): void {
 	}
 }
 
-/** A relaunch keeps what the app saved: only a new profile gets the file. */
-async function seedPreferences(profile: string): Promise<void> {
-	const file = join(profile, "Preferences");
-	if (!existsSync(file)) {
-		await writeFile(file, JSON.stringify(NO_SPELLCHECK_PREFERENCES));
-	}
-}
-
 function redacted(error: unknown): Error {
 	return new Error(
 		redact(error instanceof Error ? error.message : String(error)),
@@ -182,19 +164,6 @@ function assertNothingRefused(guard: Guard): void {
 			`launch: guard refused ${refused.length} destination(s): ${refused.join(", ")}`,
 		);
 	}
-}
-
-/**
- * Off macOS, Electron downloads spellchecker dictionaries from Chromium's
- * servers, which the guard refuses. macOS uses the system's spellchecker.
- */
-async function disableSpellchecker(app: ElectronApplication): Promise<void> {
-	await app.evaluate(async ({ app, session }) => {
-		// There is no default session before the app is ready.
-		await app.whenReady();
-		session.defaultSession.setSpellCheckerEnabled(false);
-		session.defaultSession.setSpellCheckerLanguages([]);
-	});
 }
 
 /** The first window, once the app has proved to be cut off as asked. */
@@ -317,7 +286,6 @@ export async function launchDesktop(opts: {
 		platform: process.platform,
 		mode,
 	});
-	await seedPreferences(profile);
 
 	const app = await _electron
 		// Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
@@ -326,8 +294,6 @@ export async function launchDesktop(opts: {
 			throw redacted(error);
 		});
 	try {
-		// First of all: a download may start as soon as the session exists.
-		if (process.platform === "linux") await disableSpellchecker(app);
 		const url = pathToFileURL(webIndex).href;
 		const win = await isolatedWindow(app, { profile, guard, mode, url });
 		if (pinFingerprint !== undefined) {
