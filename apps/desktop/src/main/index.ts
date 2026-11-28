@@ -7,12 +7,14 @@ import {
 	net,
 	type Session,
 	safeStorage,
+	session,
 	shell,
 } from "electron";
 import { createDesktopConnection } from "./connection";
 import { createCredentialStore, secureBox } from "./credential-store";
 import { isTrustedSender } from "./ipc";
 import { claimSingleInstance, type WindowLike } from "./lifecycle";
+import { keepSpellcheckLocal } from "./spellcheck";
 import { createTransport } from "./transport";
 import {
 	appUrlOf,
@@ -105,6 +107,11 @@ function currentWindow(): WindowLike | null {
 
 function start(): void {
 	app.whenReady().then(() => {
+		keepSpellcheckLocal(
+			session.defaultSession,
+			process.platform,
+			join(app.getPath("userData"), "dictionaries"),
+		);
 		electronApp.setAppUserModelId("software.waw.tasks");
 
 		app.on("browser-window-created", (_, window) => {
