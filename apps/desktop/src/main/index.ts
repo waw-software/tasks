@@ -17,10 +17,10 @@ import { createTransport } from "./transport";
 import {
 	appUrlOf,
 	externalLinkTarget,
-	isAppUrl,
 	resolveWebTarget,
 	type WebTarget,
 } from "./web-target";
+import { guardNavigation } from "./window-guard";
 import { wireConnection } from "./wiring";
 
 let mainWindow: BrowserWindow | null = null;
@@ -66,15 +66,7 @@ function createWindow(target: WebTarget, appUrl: string): void {
 	});
 
 	const { webContents } = window;
-	const stayOnApp = (event: { url: string; preventDefault(): void }) => {
-		if (!isAppUrl(event.url, appUrl)) event.preventDefault();
-	};
-	webContents.on("will-navigate", stayOnApp);
-	webContents.on("will-frame-navigate", stayOnApp);
-	webContents.on("will-redirect", stayOnApp);
-	webContents.on("will-attach-webview", (event) => {
-		event.preventDefault();
-	});
+	guardNavigation(webContents, appUrl);
 
 	webContents.setWindowOpenHandler((details) => {
 		const link = externalLinkTarget(details.url);
