@@ -1,3 +1,6 @@
+import * as realFs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDesktopConnection } from "./connection";
 import {
@@ -11,6 +14,7 @@ import {
 	OWNER_TOKEN,
 	REFUSED,
 } from "./connection.fakes";
+import { createCredentialStore } from "./credential-store";
 import type { CredentialStore, Transport } from "./types";
 
 const DEVICE_ID = "22222222-2222-4222-8222-222222222222";
@@ -81,6 +85,17 @@ function track(promise: Promise<unknown>): () => string {
 	return () => outcome;
 }
 
+/** A promise the test settles when it chooses. */
+function gate() {
+	let open: () => void = () => undefined;
+	let fail: (error: Error) => void = () => undefined;
+	const passed = new Promise<void>((resolve, reject) => {
+		open = resolve;
+		fail = reject;
+	});
+	return { passed, open, fail };
+}
+
 /** Each request with the secret it carried. */
 function calls(
 	requests: {
@@ -100,8 +115,13 @@ const REVOKE_CALLS = [
 ];
 
 describe("createDesktopConnection: session", () => {
-	afterEach(() => {
+	const tempDirs: string[] = [];
+
+	afterEach(async () => {
 		vi.useRealTimers();
+		for (const dir of tempDirs.splice(0)) {
+			await realFs.rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("REQ-007 AC-28: load restores a saved connection", async () => {
@@ -547,5 +567,141 @@ describe("createDesktopConnection: session", () => {
 		server.requests.length = 0;
 		expect(await connection.recheck()).toEqual(NO_CREDENTIAL);
 		expect(server.requests).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 a health check in flight at quit is cancelled, the step queued behind it sends nothing, and the unsaved token is revoked", async () => {
+		const { connection, routes, server } = await memoryOnly();
+		routes["GET /health"] = "hang";
+		vi.useFakeTimers();
+		const first = connection.recheck();
+		// The submit made the first health request.
+		const health = await server.observed("GET /health", 2);
+
+		const second = connection.recheck();
+		const outcome = track(connection.discard(3000));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(health.aborted).toBe(true);
+		expect(await first).toEqual(UNREACHABLE);
+		expect(await second).toMatchObject({ ok: false });
+		expect(outcome()).toBe("resolved");
+		expect(calls(server.requests)).toEqual([
+			`GET ${ORIGIN}/tokens/current Bearer ${MINTED.token}`,
+			`GET ${ORIGIN}/health undefined`,
+			...REVOKE_CALLS,
+		]);
+	});
+
+	it("REQ-007 AC-28 a save that fails after the quit starts is revoked at once, and the quit waits for its cleanup up to the deadline", async () => {
+		const { connect, server, store } = setup(memoryStore());
+		const writing = gate();
+		const written = gate();
+		const clearing = gate();
+		let clears = 0;
+		const connection = connect({
+			read: () => store.read(),
+			write: () => {
+				writing.open();
+				return written.passed;
+			},
+			clear: () => {
+				clears += 1;
+				return clearing.passed;
+			},
+		});
+		vi.useFakeTimers();
+		const submitted = connection.submit(MANUAL);
+		await writing.passed;
+
+		const outcome = track(connection.discard(3000));
+		written.fail(new Error("write failed"));
+		await vi.advanceTimersByTimeAsync(10);
+
+		expect(server.requests).toHaveLength(5);
+		expect(calls(server.requests).slice(3)).toEqual(REVOKE_CALLS);
+		expect(clears).toBe(1);
+		expect(outcome()).toBe("pending");
+		await vi.advanceTimersByTimeAsync(2990);
+		expect(outcome()).toBe("resolved");
+
+		clearing.open();
+		expect(await submitted).toMatchObject({
+			ok: true,
+			value: { persisted: false },
+		});
+		expect(await connection.recheck()).toEqual(NO_CREDENTIAL);
+	});
+
+	it("REQ-007 AC-28 a save that commits after the quit starts is kept and nothing waits for later writes", async () => {
+		const { connect, server, store } = setup(memoryStore());
+		const writing = gate();
+		const written = gate();
+		let writes = 0;
+		const connection = connect({
+			read: () => store.read(),
+			write: async (record) => {
+				writes += 1;
+				// A later write never settles.
+				if (writes > 1) return new Promise<never>(() => {});
+				writing.open();
+				await written.passed;
+				await store.write(record);
+			},
+			clear: () => store.clear(),
+		});
+		vi.useFakeTimers();
+		void connection.submit(MANUAL);
+		await writing.passed;
+		void connection.acknowledgeLimited();
+
+		const outcome = track(connection.discard(3000));
+		written.open();
+		await vi.advanceTimersByTimeAsync(10);
+
+		expect(outcome()).toBe("resolved");
+		expect(server.requests).toHaveLength(3);
+		expect(store.file()).toEqual(STORED);
+		expect(store.clears).toBe(0);
+	});
+
+	it("REQ-007 AC-28 with the real store, a failed replacement whose temp removal stalls is revoked within the budget", async () => {
+		const dir = await realFs.mkdtemp(join(tmpdir(), "waw-session-"));
+		tempDirs.push(dir);
+		const renamed = gate();
+		const store = createCredentialStore({
+			dir,
+			box: {
+				isSecure: () => true,
+				encryptString: (plain) => Buffer.from(plain),
+				decryptString: (encrypted) => encrypted.toString(),
+			},
+			fs: {
+				readFile: realFs.readFile,
+				open: realFs.open,
+				rename: () => {
+					renamed.open();
+					return Promise.reject(new Error("interrupted"));
+				},
+				rm: (path, options) =>
+					String(path).endsWith(".tmp")
+						? new Promise<never>(() => {})
+						: realFs.rm(path, options),
+			},
+		});
+		const { connect, server } = setup();
+		const connection = connect(store);
+		vi.useFakeTimers();
+		void connection.submit(MANUAL);
+		await renamed.passed;
+
+		const outcome = track(connection.discard(3000));
+
+		// The cleanup is real file work; the clock stays well short of the budget.
+		await vi.waitFor(() => expect(outcome()).toBe("resolved"), {
+			interval: 1,
+			timeout: 1000,
+		});
+		expect(server.requests).toHaveLength(5);
+		expect(calls(server.requests).slice(3)).toEqual(REVOKE_CALLS);
 	});
 });

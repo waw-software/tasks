@@ -25,6 +25,8 @@ type Active = {
 	token: string;
 	limitedAck: LimitedAck | null;
 	persisted: boolean;
+	/** The first save while it is in progress; true when it committed. */
+	saving: Promise<boolean> | null;
 	health: HealthResponse | null; // the last fresh /health of this run
 };
 
@@ -41,7 +43,12 @@ export function createDesktopConnection(opts: {
 	let storeRead = false;
 	/** A removal failed, so the disk may still hold an older record. */
 	let removalPending = false;
+	/** The removals in flight, which a quit waits for. */
+	const removals = new Set<Promise<boolean>>();
 	let tail: Promise<unknown> = Promise.resolve();
+	/** Aborted once the quit starts: it cancels every run and refuses later ones. */
+	const quit = new AbortController();
+	const live = { cancel: quit.signal } as const;
 
 	/** Runs the steps one at a time, so writes and clears happen in call order. */
 	function queued<T>(step: () => Promise<T>): Promise<T> {
@@ -60,7 +67,17 @@ export function createDesktopConnection(opts: {
 	}
 
 	/** False when the removal failed. */
-	async function removeRecord(): Promise<boolean> {
+	function removeRecord(): Promise<boolean> {
+		const removal = clearRecord();
+		removals.add(removal);
+		const done = () => {
+			removals.delete(removal);
+		};
+		removal.then(done, done);
+		return removal;
+	}
+
+	async function clearRecord(): Promise<boolean> {
 		try {
 			await store.clear();
 			removalPending = false;
@@ -86,7 +103,10 @@ export function createDesktopConnection(opts: {
 	}
 
 	async function saveNew(credential: Active): Promise<void> {
-		credential.persisted = await writeRecord(credential);
+		const write = writeRecord(credential);
+		credential.saving = write;
+		credential.persisted = await write;
+		credential.saving = null;
 		// A relaunch must never restore an older connection.
 		if (!credential.persisted) await removeRecord();
 	}
@@ -132,15 +152,17 @@ export function createDesktopConnection(opts: {
 		credential: Active,
 	): Promise<ConnectResult<ConnectionView>> {
 		const { serverUrl, token } = credential;
-		const device = await transport.run((request, signal) =>
-			currentDevice(request, signal, serverUrl, token),
+		const device = await transport.run(
+			(request, signal) => currentDevice(request, signal, serverUrl, token),
+			live,
 		);
 		if (!device.ok) {
 			if (device.error === "unauthorized") await forget(credential);
 			return device;
 		}
-		const health = await transport.run((request, signal) =>
-			probeHealth(serverUrl, request, signal),
+		const health = await transport.run(
+			(request, signal) => probeHealth(serverUrl, request, signal),
+			live,
 		);
 		if (!health.ok) return health;
 		credential.health = health.value;
@@ -154,7 +176,12 @@ export function createDesktopConnection(opts: {
 					storeRead = true;
 					const record = await readStore();
 					if (record.kind === "found") {
-						active = { ...record.connection, persisted: true, health: null };
+						active = {
+							...record.connection,
+							persisted: true,
+							saving: null,
+							health: null,
+						};
 					}
 				}
 				if (active === null) return signedOut();
@@ -172,18 +199,25 @@ export function createDesktopConnection(opts: {
 
 		submit: (input) =>
 			queued(async () => {
-				const connected = await transport.run((request, signal) =>
-					connect(input, request, signal),
+				// A run can resolve just before the quit: no state changes after it.
+				const quitting = { ok: false, error: "unreachable" } as const;
+				const connected = await transport.run(
+					(request, signal) => connect(input, request, signal),
+					live,
 				);
+				if (quit.signal.aborted) return quitting;
 				if (!connected.ok) return connected;
 				const { serverUrl, health } = connected.value;
 				let { token } = connected.value;
 				if (input.kind === "manual") {
 					// The owner's token is never kept: the desktop gets its own.
 					const ownerToken = token;
-					const minted = await transport.run((request, signal) =>
-						mintDevice(request, signal, serverUrl, ownerToken),
+					const minted = await transport.run(
+						(request, signal) =>
+							mintDevice(request, signal, serverUrl, ownerToken),
+						live,
 					);
+					if (quit.signal.aborted) return quitting;
 					if (!minted.ok) return minted;
 					token = minted.token;
 				}
@@ -192,6 +226,7 @@ export function createDesktopConnection(opts: {
 					token,
 					limitedAck: null,
 					persisted: false,
+					saving: null,
 					health,
 				};
 				active = credential;
@@ -226,12 +261,15 @@ export function createDesktopConnection(opts: {
 						: notRemoved;
 				}
 				const { serverUrl, token } = credential;
-				const device = await transport.run((request, signal) =>
-					currentDevice(request, signal, serverUrl, token),
+				const device = await transport.run(
+					(request, signal) => currentDevice(request, signal, serverUrl, token),
+					live,
 				);
 				const revoked = device.ok
-					? await transport.run((request, signal) =>
-							revokeDevice(request, signal, serverUrl, token, device.id),
+					? await transport.run(
+							(request, signal) =>
+								revokeDevice(request, signal, serverUrl, token, device.id),
+							live,
 						)
 					: device;
 				// A token the server already refuses needs no revoke.
@@ -246,16 +284,22 @@ export function createDesktopConnection(opts: {
 				: normalizeServerOrigin(text);
 			if (!origin.ok) return origin;
 			const serverUrl = origin.value;
-			const health = await transport.run((request, signal) =>
-				probeHealth(serverUrl, request, signal),
+			const health = await transport.run(
+				(request, signal) => probeHealth(serverUrl, request, signal),
+				live,
 			);
 			return health.ok
 				? { ok: true, value: { serverUrl, health: health.value } }
 				: health;
 		},
 
+		/**
+		 * Sets the quit barrier before it returns. It waits for no queued step: only
+		 * for the first save of the active credential, the revoke when that is not
+		 * saved, and the removals in flight.
+		 */
 		discard: (timeoutMs) => {
-			// The limit runs from this call, also while an earlier step is running.
+			// The limit runs from this call.
 			const calledAt = performance.now();
 			let expired = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -265,9 +309,16 @@ export function createDesktopConnection(opts: {
 					resolve();
 				}, timeoutMs);
 			});
-			const revoked = queued(async () => {
-				const credential = active;
-				if (credential === null || credential.persisted) return;
+			quit.abort();
+			const credential = active;
+			const revoke = async () => {
+				if (credential === null) return;
+				// A save in progress decides: a committed credential is kept.
+				const persisted =
+					credential.saving === null
+						? credential.persisted
+						: await credential.saving;
+				if (persisted) return;
 				const remainingMs = timeoutMs - (performance.now() - calledAt);
 				if (!expired && remainingMs > 0) {
 					const { serverUrl, token } = credential;
@@ -288,11 +339,15 @@ export function createDesktopConnection(opts: {
 					);
 				}
 				// With or without a revoke, the quit ends this credential.
-				active = null;
-			});
-			return Promise.race([revoked, deadline]).finally(() =>
-				clearTimeout(timer),
-			);
+				if (active === credential) active = null;
+			};
+			const removed = async () => {
+				// The cleanup of a failed save starts when the save settles.
+				if (credential?.saving) await credential.saving;
+				while (removals.size > 0) await Promise.all([...removals]);
+			};
+			const done = Promise.all([revoke(), removed()]).then(() => undefined);
+			return Promise.race([done, deadline]).finally(() => clearTimeout(timer));
 		},
 	};
 }
