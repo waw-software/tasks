@@ -27,10 +27,16 @@ export function createShutdown(opts: {
 				state = "done";
 				opts.quit();
 			};
+			// Called here, not in a later turn: discard sets its quit barrier before
+			// this handler returns, so no pending step sends a request first.
+			let discarding: Promise<void>;
+			try {
+				discarding = opts.discard(opts.timeoutMs ?? QUIT_REVOKE_TIMEOUT_MS);
+			} catch (error) {
+				discarding = Promise.reject(error);
+			}
 			// discard enforces the limit itself. A failed one must not block the quit.
-			void Promise.resolve()
-				.then(() => opts.discard(opts.timeoutMs ?? QUIT_REVOKE_TIMEOUT_MS))
-				.then(finish, finish);
+			void discarding.then(finish, finish);
 		},
 		isShuttingDown: () => state !== "running",
 	};

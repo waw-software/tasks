@@ -11,6 +11,7 @@ import {
 	OWNER_TOKEN,
 } from "./connection.fakes";
 import { type IpcEventLike, type IpcMainLike, isTrustedSender } from "./ipc";
+import type { CredentialStore } from "./types";
 import { wireConnection } from "./wiring";
 
 const APP_URL = "file:///x/apps/web/dist/index.html";
@@ -21,16 +22,54 @@ const MANUAL = {
 	token: OWNER_TOKEN,
 } as const;
 
-/** The real connection behind the wired handlers; nothing can be saved. */
-function wired() {
+const STORED = { serverUrl: ORIGIN, token: MINTED.token, limitedAck: null };
+
+/** A store in which nothing can be saved. */
+function readOnlyStore() {
 	const store = memoryStore();
 	store.failWrites = true;
-	const routes: Record<string, FakeRoute> = {
+	return store;
+}
+
+/** A saved record whose removal waits until the test releases it. */
+function gatedRemovalStore() {
+	const store = memoryStore({ kind: "found", connection: STORED });
+	const clear = store.clear;
+	let release: () => void = () => undefined;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let started: () => void = () => undefined;
+	const clearCalled = new Promise<void>((resolve) => {
+		started = resolve;
+	});
+	store.clear = async () => {
+		started();
+		await gate;
+		await clear();
+	};
+	return { store, clearCalled, release };
+}
+
+/** A server that answers everything, with the given routes replaced. */
+function healthyRoutes(
+	replaced: Record<string, FakeRoute> = {},
+): Record<string, FakeRoute> {
+	return {
 		"GET /health": { status: 200, body: HEALTH_FULL },
 		"GET /tokens/current": { status: 200, body: { id: DEVICE_ID } },
 		"POST /tokens": { status: 201, body: MINTED },
 		[`DELETE /tokens/${DEVICE_ID}`]: { status: 204 },
+		...replaced,
 	};
+}
+
+/** The real connection behind the wired handlers; by default nothing can be saved. */
+function wired(
+	store: CredentialStore = readOnlyStore(),
+	initialRoutes: Record<string, FakeRoute> = {},
+) {
+	const routes = healthyRoutes(initialRoutes);
 	const server = fakeServer(routes);
 	const handlers = new Map<string, Parameters<IpcMainLike["handle"]>[1]>();
 	const mainFrame = { url: APP_URL };
@@ -121,22 +160,88 @@ describe("wireConnection: shutdown", () => {
 		expect(quits()).toBe(1);
 	});
 
-	it("REQ-007 AC-28: a submit accepted before quit is left to the discard deadline", async () => {
-		const { routes, server, trusted, invoke, requestQuit, quits } = wired();
-		routes["POST /tokens"] = "hang";
+	it("REQ-007 AC-28 a call made just before the quit sends no request", async () => {
+		const { server, trusted, invoke, requestQuit, quits } = wired();
+		expect(await invoke("submit", trusted, MANUAL)).toMatchObject({
+			ok: true,
+			value: { persisted: false },
+		});
+
+		const rechecked = invoke("recheck", trusted);
+		requestQuit();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(calls(server.requests)).toEqual([
+			`GET ${ORIGIN}/health undefined`,
+			`GET ${ORIGIN}/tokens/current Bearer ${OWNER_TOKEN}`,
+			`POST ${ORIGIN}/tokens Bearer ${OWNER_TOKEN}`,
+			`GET ${ORIGIN}/tokens/current Bearer ${MINTED.token}`,
+			`DELETE ${ORIGIN}/tokens/${DEVICE_ID} Bearer ${MINTED.token}`,
+		]);
+		expect(await rechecked).toMatchObject({ ok: false });
+		expect(quits()).toBe(1);
+	});
+
+	it("REQ-007 AC-28 a submit whose mint is in flight at quit is cancelled at once", async () => {
+		const { server, trusted, invoke, requestQuit, quits } = wired(undefined, {
+			"POST /tokens": "hang",
+		});
 		const submitted = invoke("submit", trusted, MANUAL);
+		const mint = await server.observed("POST /tokens");
 
 		requestQuit();
-		await vi.advanceTimersByTimeAsync(2999);
-		expect(quits()).toBe(0);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(quits()).toBe(1);
+		await vi.advanceTimersByTimeAsync(0);
 
-		// Let the hanging mint reach its own timeout.
-		await vi.advanceTimersByTimeAsync(10_000);
+		expect(mint.aborted).toBe(true);
+		expect(quits()).toBe(1);
 		expect(await submitted).toEqual({ ok: false, error: "unreachable" });
-		expect(server.requests.map(({ method }) => method)).toContain("POST");
-		expect(server.requests.map(({ method }) => method)).not.toContain("DELETE");
+		expect(calls(server.requests)).toEqual([
+			`GET ${ORIGIN}/health undefined`,
+			`GET ${ORIGIN}/tokens/current Bearer ${OWNER_TOKEN}`,
+			`POST ${ORIGIN}/tokens Bearer ${OWNER_TOKEN}`,
+		]);
+	});
+
+	it("REQ-007 AC-28 a record removal in flight at quit gets the remaining budget and no more", async () => {
+		/** Signs out, queues an unrelated submit, and quits during the removal. */
+		async function quitDuringRemoval() {
+			const removal = gatedRemovalStore();
+			const app = wired(removal.store);
+			expect(await app.invoke("load", app.trusted)).toMatchObject({ ok: true });
+			const signedOut = app.invoke("signOut", app.trusted);
+			await removal.clearCalled;
+			app.routes["GET /health"] = "hang";
+			const submitted = app.invoke("submit", app.trusted, MANUAL);
+			app.requestQuit();
+			return { ...app, ...removal, signedOut, submitted };
+		}
+
+		const finishing = await quitDuringRemoval();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(finishing.quits()).toBe(0);
+		finishing.release();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(finishing.quits()).toBe(1);
+		expect(await finishing.signedOut).toEqual({ ok: true, value: null });
+		expect(finishing.store.file()).toBeNull();
+		const server = fakeServer(healthyRoutes());
+		const relaunched = createDesktopConnection({
+			store: finishing.store,
+			transport: server.transport,
+		});
+		expect(await relaunched.load()).toEqual({ ok: true, value: null });
+		expect(server.requests).toEqual([]);
+		expect(await finishing.submitted).toEqual({
+			ok: false,
+			error: "unreachable",
+		});
+
+		const stalled = await quitDuringRemoval();
+		await vi.advanceTimersByTimeAsync(2999);
+		expect(stalled.quits()).toBe(0);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(stalled.quits()).toBe(1);
 	});
 
 	it("REQ-007 AC-28: the sender check still applies while running", async () => {

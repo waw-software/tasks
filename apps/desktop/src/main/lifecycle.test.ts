@@ -17,11 +17,15 @@ function quitEvent() {
 }
 
 /** A discard that settles after delayMs, and a record of what was called. */
-function fakeShutdown(delayMs: number, outcome: "resolve" | "reject") {
+function fakeShutdown(
+	delayMs: number,
+	outcome: "resolve" | "reject" | "throw",
+) {
 	const calls = { discard: [] as number[], quit: 0 };
 	const shutdown = createShutdown({
 		discard: (timeoutMs) => {
 			calls.discard.push(timeoutMs);
+			if (outcome === "throw") throw new Error("discard threw");
 			return new Promise<void>((resolve, reject) => {
 				setTimeout(() => {
 					if (outcome === "resolve") resolve();
@@ -89,6 +93,22 @@ describe("createShutdown", () => {
 		expect(shutdown.isShuttingDown()).toBe(true);
 		expect(calls).toEqual({ discard: [3000], quit: 1 });
 	});
+
+	it.each(["resolve", "reject", "throw"] as const)(
+		"REQ-007 AC-28 the first quit request calls discard before it returns, and quits once whatever discard does (%s)",
+		async (outcome) => {
+			const { shutdown, calls } = fakeShutdown(50, outcome);
+
+			shutdown.onBeforeQuit(quitEvent());
+
+			expect(calls.discard).toEqual([3000]);
+			const second = quitEvent();
+			shutdown.onBeforeQuit(second);
+			expect(second.prevented).toBe(true);
+			await vi.advanceTimersByTimeAsync(50);
+			expect(calls).toEqual({ discard: [3000], quit: 1 });
+		},
+	);
 
 	it("REQ-007 AC-28: a failing discard still quits", async () => {
 		const { shutdown, calls } = fakeShutdown(50, "reject");
