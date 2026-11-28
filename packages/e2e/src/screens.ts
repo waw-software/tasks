@@ -32,6 +32,7 @@ export const screens: readonly Screen[] = [
 	{
 		id: "shell.electron",
 		surface: "electron",
+		hash: "#/gallery/shell",
 		readyHeading: "WAW Tasks",
 		mockup: null,
 	},
@@ -266,6 +267,20 @@ export const screens: readonly Screen[] = [
 		surface: "web",
 		route: "/#/gallery/update-server",
 		viewport: { width: 1440, height: 900 },
+		readyHeading: "Your server needs an update",
+		mockup: null,
+	},
+	// The desktop's own first screen: a fresh profile shows it without a hash.
+	{
+		id: "connect.electron",
+		surface: "electron",
+		readyHeading: "Connect to your server",
+		mockup: "docs/design/screens/desktop/Connect.png",
+	},
+	{
+		id: "update-server.electron",
+		surface: "electron",
+		hash: "#/gallery/update-server",
 		readyHeading: "Your server needs an update",
 		mockup: null,
 	},

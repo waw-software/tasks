@@ -160,10 +160,10 @@ describe("parseArgs", () => {
 				).screens,
 			);
 		expect(needs("shell.web-390")).toBe(true);
-		expect(needs("shell.electron")).toBe(false);
+		expect(needs("shell.electron")).toBe(true);
 		expect(needs("gallery.web-390")).toBe(true);
 		expect(needs("gallery.electron")).toBe(true);
-		expect(needs("shell.electron", "gallery.ios")).toBe(false);
+		expect(needs("shell.electron", "gallery.ios")).toBe(true);
 		expect(needs("gallery-rows.web-390")).toBe(true);
 		expect(needs("gallery-rows.electron")).toBe(true);
 		expect(needs("gallery-rows.ios")).toBe(false);
@@ -210,19 +210,27 @@ describe("parseArgs", () => {
 			"connect.web-1440",
 			"update-server.web-390",
 			"update-server.web-1440",
+			"shell.electron",
+			"update-server.electron",
 		]) {
 			expect(needs(id), id).toBe(true);
 		}
 		expect(needs("setup.web-390")).toBe(false);
+		// The real Connect screen, not a gallery one.
+		expect(needs("connect.electron")).toBe(false);
 	});
 });
 
 describe("manifest", () => {
-	it("every web entry with a mockup names an existing PNG", () => {
+	it("every web and electron entry with a mockup names an existing PNG", () => {
 		const repoRoot = resolve(import.meta.dirname, "../../..");
-		const mockups = realScreens.flatMap((s) =>
-			s.surface === "web" && s.mockup !== null ? [s.mockup] : [],
+		const paired = realScreens.filter(
+			(s) => s.surface !== "ios" && s.mockup !== null,
 		);
+		expect(
+			paired.filter((s) => s.surface === "electron").map((s) => s.id),
+		).toEqual(["connect.electron"]);
+		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
 		for (const mockup of mockups) {
 			expect(mockup).toMatch(/\.png$/);
@@ -273,8 +281,10 @@ describe("manifest", () => {
 			"connect.web-1440",
 			"update-server.web-390",
 			"update-server.web-1440",
+			"connect.electron",
+			"update-server.electron",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(41);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(43);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -312,7 +322,7 @@ describe("manifest", () => {
 		expect(pages).toEqual([
 			["shell.web-390", "/#/gallery/shell", "WAW Tasks"],
 			["shell.web-1440", "/#/gallery/shell", "WAW Tasks"],
-			["shell.electron", undefined, "WAW Tasks"],
+			["shell.electron", "#/gallery/shell", "WAW Tasks"],
 			["gallery.web-390", "/#/gallery", "Component gallery"],
 			["gallery.web-1440", "/#/gallery", "Component gallery"],
 			["gallery.electron", "#/gallery", "Component gallery"],
@@ -362,6 +372,12 @@ describe("manifest", () => {
 				"/#/gallery/update-server",
 				"Your server needs an update",
 			],
+			["connect.electron", undefined, "Connect to your server"],
+			[
+				"update-server.electron",
+				"#/gallery/update-server",
+				"Your server needs an update",
+			],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -369,6 +385,7 @@ describe("manifest", () => {
 			["connect.web-390", "docs/design/screens/mobile/Connect.png"],
 			["connect.web-1440", "docs/design/screens/desktop/Connect.png"],
 			["update-server.web-390", "docs/design/screens/mobile/UpdateServer.png"],
+			["connect.electron", "docs/design/screens/desktop/Connect.png"],
 		]);
 	});
 });
