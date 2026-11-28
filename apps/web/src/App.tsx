@@ -1,8 +1,13 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
+import type { DesktopBridge } from "@waw/api-contract/connect";
 import { useEffect, useState } from "react";
 import { defaultBrowserConnectAdapter } from "./connect/browser.ts";
 import { ConnectFlow } from "./connect/ConnectFlow.tsx";
 import { ConnectView } from "./connect/ConnectView.tsx";
+import {
+	createDesktopConnectAdapter,
+	findDesktopBridge,
+} from "./connect/desktop.ts";
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
@@ -30,6 +35,13 @@ function useHash() {
 function WebApp() {
 	const [adapter] = useState(defaultBrowserConnectAdapter);
 	return <ConnectFlow origin={window.location.origin} adapter={adapter} />;
+}
+
+function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
+	const [adapter] = useState(() => createDesktopConnectAdapter(bridge));
+	return (
+		<ConnectFlow adapter={adapter} probe={(origin) => adapter.probe(origin)} />
+	);
 }
 
 export default function App() {
@@ -86,8 +98,12 @@ export default function App() {
 	if (galleryEnabled && hash === "#/gallery/shell") {
 		return <Shell limited={false} />;
 	}
-	// The Electron build loads from a file and has no server session until its
-	// bridge exists.
+	// The desktop app's preload exposes the bridge; its main process keeps the session.
+	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });
+	if (bridge !== null) {
+		return <DesktopApp bridge={bridge} />;
+	}
+	// A file build without the bridge has no server session.
 	if (window.location.protocol === "file:") {
 		return <Shell limited={false} />;
 	}

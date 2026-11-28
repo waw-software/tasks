@@ -1,10 +1,18 @@
-import { theme } from "@waw/design-tokens";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Linking } from "react-native";
+import { ConnectFlow, type FlowControl } from "./src/connect/ConnectFlow";
+import { expoCamera } from "./src/connect/expo-camera-port";
 import RuntimeCheck from "./src/connect/RuntimeCheck";
-import { fontFamilies, useAppFonts } from "./src/fonts";
+import { createStartup } from "./src/connect/startup";
+import type { DevScreenName } from "./src/dev/dev-routes";
+import { useAppFonts } from "./src/fonts";
 import Gallery, { type GallerySection } from "./src/Gallery";
+
+// A require, not an import: a release build drops it, and the dev module with it.
+const dev: typeof import("./src/dev/dev-routes") | null = __DEV__
+	? require("./src/dev/dev-routes")
+	: null;
 
 function linkPath(url: string | null): string | null {
 	if (url === null) {
@@ -49,13 +57,22 @@ export function galleryRoute(url: string | null): GallerySection | null {
 
 export default function App() {
 	const [screen, setScreen] = useState<
-		| "shell"
+		| "home"
 		| "runtime-check"
 		| "gallery"
 		| Exclude<GallerySection, "components">
-	>("shell");
+		| { fixture: DevScreenName }
+	>("home");
 	const [linkCount, setLinkCount] = useState(0);
 	const [fontsLoaded, fontError] = useAppFonts();
+	// The newest handlers of the flow, for the dev actions; null while it is away.
+	const control = useRef<FlowControl | null>(null);
+
+	useEffect(() => {
+		if (screen !== "home") {
+			control.current = null;
+		}
+	}, [screen]);
 
 	useEffect(() => {
 		if (fontError) {
@@ -68,6 +85,15 @@ export default function App() {
 			return;
 		}
 		const open = (url: string | null) => {
+			const route = dev?.devRoute(url);
+			if (route?.kind === "screen") {
+				setScreen({ fixture: route.screen });
+				return;
+			}
+			if (route?.kind === "action") {
+				dev?.runDevAction(route.action, control.current);
+				return;
+			}
 			if (runtimeCheckRoute(url)) {
 				setScreen("runtime-check");
 				return;
@@ -101,14 +127,28 @@ export default function App() {
 		);
 	}
 
-	if (screen !== "shell") {
+	if (typeof screen === "object") {
+		// Only a dev link sets a fixture, so the dev module is there.
+		return dev ? (
+			<>
+				<dev.DevScreen
+					key={screen.fixture}
+					screen={screen.fixture}
+					onBack={() => setScreen("home")}
+				/>
+				<StatusBar style="auto" />
+			</>
+		) : null;
+	}
+
+	if (screen !== "home") {
 		const section = screen === "gallery" ? "components" : screen;
 		return (
 			<>
 				<Gallery
 					key={`${section}-${linkCount}`}
 					section={section}
-					onBack={() => setScreen(screen === "gallery" ? "shell" : "gallery")}
+					onBack={() => setScreen(screen === "gallery" ? "home" : "gallery")}
 					onOpenRows={() => setScreen("rows")}
 					onOpenControls={() => setScreen("controls")}
 					onOpenPickers={() => setScreen("pickers")}
@@ -121,35 +161,20 @@ export default function App() {
 	}
 
 	return (
-		<View style={styles.container}>
-			<Text accessibilityRole="header" style={fontsLoaded && styles.heading}>
-				WAW Tasks
-			</Text>
-			{__DEV__ && (
-				<Pressable
-					accessibilityRole="button"
-					onPress={() => setScreen("gallery")}
-					style={styles.galleryButton}
-				>
-					<Text>Component gallery</Text>
-				</Pressable>
-			)}
+		<>
+			<ConnectFlow
+				start={createStartup}
+				camera={expoCamera}
+				{...(dev
+					? {
+							onControl: (newest: FlowControl) => {
+								control.current = newest;
+							},
+						}
+					: {})}
+				{...(__DEV__ ? { onOpenGallery: () => setScreen("gallery") } : {})}
+			/>
 			<StatusBar style="auto" />
-		</View>
+		</>
 	);
 }
-
-const styles = StyleSheet.create({
-	container: {
-		flex: 1,
-		alignItems: "center",
-		justifyContent: "center",
-	},
-	heading: {
-		fontFamily: fontFamilies.headingSemibold,
-	},
-	galleryButton: {
-		justifyContent: "center",
-		minHeight: theme.size.touchTarget,
-	},
-});

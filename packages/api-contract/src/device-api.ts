@@ -1,8 +1,16 @@
+// The device calls of the connection core every app shares.
 import {
+	type ConnectReply,
 	decodeDeviceCredential,
 	decodeDeviceIdentity,
-} from "@waw/api-contract/connect";
-import type { Failure, HttpReply, RequestFn, RequestInitLike } from "./types";
+	discardReplyBody,
+	readReplyJson,
+} from "./connect.js";
+import type {
+	DeviceRequestInit,
+	Failure,
+	RequestFn,
+} from "./connection-types.js";
 
 type Reply = {
 	status: number;
@@ -15,9 +23,9 @@ function authorization(token: string): Record<string, string> {
 }
 
 /** A 401 of a proxy says nothing about the token; only the server's body does. */
-async function isRefusal(response: HttpReply): Promise<boolean> {
+async function isRefusal(response: ConnectReply): Promise<boolean> {
 	try {
-		const body: unknown = await response.json();
+		const body = await readBody(response);
 		return (
 			typeof body === "object" &&
 			body !== null &&
@@ -30,25 +38,33 @@ async function isRefusal(response: HttpReply): Promise<boolean> {
 	}
 }
 
+/** The reply's JSON within the size limit; undefined when it has none. */
+async function readBody(response: ConnectReply): Promise<unknown> {
+	const read = await readReplyJson(response);
+	return read.kind === "json" ? read.value : undefined;
+}
+
 /**
- * One authorized request. The body is read only on `bodyStatus` and on 401. Null
- * when the request or a `bodyStatus` read throws; the error is dropped, it can
- * name the URL or a header.
+ * One authorized request. The body is read only on `bodyStatus` and on 401,
+ * within the reply size limit, and disposed of otherwise. Null when the request
+ * or a `bodyStatus` read throws; the error is dropped, it can name the URL or a
+ * header.
  */
-async function send(
-	request: RequestFn,
+async function send<S>(
+	request: RequestFn<S>,
 	url: string,
-	init: Pick<RequestInitLike, "method" | "headers" | "signal">,
+	init: Pick<DeviceRequestInit<S>, "method" | "headers" | "signal">,
 	bodyStatus?: number,
 ): Promise<Reply | null> {
 	try {
-		const response: HttpReply = await request(url, {
+		const response: ConnectReply = await request(url, {
 			...init,
 			redirect: "error",
 		});
 		const { status } = response;
 		const refused = status === 401 && (await isRefusal(response));
-		const body = status === bodyStatus ? await response.json() : undefined;
+		const body = status === bodyStatus ? await readBody(response) : undefined;
+		discardReplyBody(response);
 		return { status, body, refused };
 	} catch {
 		return null;
@@ -64,9 +80,9 @@ function refusal(reply: Reply | null): Failure {
 	};
 }
 
-export async function currentDevice(
-	request: RequestFn,
-	signal: AbortSignal,
+export async function currentDevice<S>(
+	request: RequestFn<S>,
+	signal: S,
 	serverUrl: string,
 	token: string,
 ): Promise<{ ok: true; id: string } | Failure> {
@@ -85,9 +101,9 @@ export async function currentDevice(
 	return identity === null ? refusal(reply) : { ok: true, id: identity.id };
 }
 
-export async function mintDevice(
-	request: RequestFn,
-	signal: AbortSignal,
+export async function mintDevice<S>(
+	request: RequestFn<S>,
+	signal: S,
 	serverUrl: string,
 	token: string,
 ): Promise<{ ok: true; id: string; token: string } | Failure> {
@@ -107,9 +123,9 @@ export async function mintDevice(
 		: { ok: true, id: credential.id, token: credential.token };
 }
 
-export async function revokeDevice(
-	request: RequestFn,
-	signal: AbortSignal,
+export async function revokeDevice<S>(
+	request: RequestFn<S>,
+	signal: S,
 	serverUrl: string,
 	token: string,
 	id: string,

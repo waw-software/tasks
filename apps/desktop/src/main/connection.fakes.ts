@@ -1,9 +1,10 @@
 // Test support for the desktop connection tests: an in-memory credential store and
 // a scripted server behind a Transport.
 import type { HealthResponse } from "@waw/api-contract/connect";
+import { createTransport } from "./transport";
 import type {
 	CredentialStore,
-	RequestFn,
+	DesktopFetch,
 	StoredConnection,
 	StoreRead,
 	Transport,
@@ -92,6 +93,14 @@ export const REFUSED: FakeRoute = {
 	body: { error: "unauthorized" },
 };
 
+function deferredSignal() {
+	let resolve: (signal: AbortSignal) => void = () => undefined;
+	const promise = new Promise<AbortSignal>((settle) => {
+		resolve = settle;
+	});
+	return { promise, resolve };
+}
+
 /**
  * Routes are keyed "METHOD /path" and read on every request, so a test changes
  * the server by changing the object it passed. A missing route answers 404.
@@ -99,9 +108,22 @@ export const REFUSED: FakeRoute = {
 export function fakeServer(routes: Record<string, FakeRoute>): {
 	transport: Transport;
 	requests: FakeRequest[];
+	/**
+	 * The signal of the nth request matching "METHOD /path", counted from the
+	 * fake's creation, whatever is removed from `requests`.
+	 */
+	observed(route: string, nth?: number): Promise<AbortSignal>;
 } {
 	const requests: FakeRequest[] = [];
-	const request: RequestFn = async (url, init) => {
+	const counts = new Map<string, number>();
+	const arrivals = new Map<string, ReturnType<typeof deferredSignal>>();
+	const arrival = (route: string, nth: number) => {
+		const key = `${route} ${nth}`;
+		const known = arrivals.get(key) ?? deferredSignal();
+		arrivals.set(key, known);
+		return known;
+	};
+	const fetch: DesktopFetch = async (url, init) => {
 		const { method, body, signal } = init;
 		requests.push({
 			method,
@@ -109,10 +131,12 @@ export function fakeServer(routes: Record<string, FakeRoute>): {
 			headers: { ...init.headers },
 			...(body === undefined ? {} : { body }),
 		});
+		const key = `${method} ${new URL(url).pathname}`;
+		const count = (counts.get(key) ?? 0) + 1;
+		counts.set(key, count);
+		arrival(key, count).resolve(signal);
 		if (signal.aborted) throw new Error("aborted");
-		const route = routes[`${method} ${new URL(url).pathname}`] ?? {
-			status: 404,
-		};
+		const route = routes[key] ?? { status: 404 };
 		if (route === "throw") throw new Error("network failure");
 		if (route === "hang") {
 			return new Promise<never>((_resolve, reject) => {
@@ -121,25 +145,14 @@ export function fakeServer(routes: Record<string, FakeRoute>): {
 				});
 			});
 		}
-		return { status: route.status, json: async () => route.body };
+		return new Response(
+			route.body === undefined ? null : JSON.stringify(route.body),
+			{ status: route.status },
+		);
 	};
-	const transport: Transport = {
-		run: async (exchange, options) => {
-			const unreachable = { ok: false, error: "unreachable" } as const;
-			const controller = new AbortController();
-			const timer = setTimeout(
-				() => controller.abort(),
-				options?.timeoutMs ?? 10_000,
-			);
-			try {
-				const result = await exchange(request, controller.signal);
-				return controller.signal.aborted ? unreachable : result;
-			} catch {
-				return unreachable;
-			} finally {
-				clearTimeout(timer);
-			}
-		},
+	return {
+		transport: createTransport(fetch),
+		requests,
+		observed: (route, nth = 1) => arrival(route, nth).promise,
 	};
-	return { transport, requests };
 }

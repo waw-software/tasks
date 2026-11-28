@@ -26,13 +26,10 @@ function fakeFetcher(...answers: Answer[]) {
 		const answer = answers.shift();
 		if (answer === undefined) throw new Error("unexpected request");
 		if (answer instanceof Error) throw answer;
-		return {
-			status: answer.status,
-			json: async () => {
-				if (answer.body === undefined) throw new SyntaxError("no body");
-				return answer.body;
-			},
-		};
+		return new Response(
+			answer.body === undefined ? null : JSON.stringify(answer.body),
+			{ status: answer.status },
+		);
 	};
 	return { calls, answers, fetcher };
 }
@@ -257,6 +254,65 @@ describe("browser connect adapter", () => {
 			},
 		);
 
+		/** More than the reply limit of 64 KiB. */
+		const pad = "x".repeat(70_000);
+
+		it("REQ-007 AC-28 an oversized valid identity reply is invalid-response", async () => {
+			const { calls, fetcher } = fakeFetcher(
+				{ status: 200, body: { id, pad } },
+				healthWith("connect"),
+			);
+			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
+
+			expect(await adapter.recheck()).toEqual({
+				ok: false,
+				error: "invalid-response",
+			});
+			expect(requests(calls)).toEqual([`GET ${origin}/tokens/current`]);
+		});
+
+		it("REQ-007 AC-28 a 403 over the limit is invalid-response, a small unknown one stays csrf-forbidden", async () => {
+			const { fetcher } = fakeFetcher(
+				{ status: 403, body: { error: "https_required", pad } },
+				{ status: 403, body: { error: "other" } },
+				{ status: 403, body: { error: "https_required" } },
+			);
+			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
+
+			expect(await adapter.recheck()).toEqual({
+				ok: false,
+				error: "invalid-response",
+			});
+			expect(await adapter.recheck()).toEqual({
+				ok: false,
+				error: "csrf-forbidden",
+			});
+			expect(await adapter.recheck()).toEqual({
+				ok: false,
+				error: "https-required",
+			});
+		});
+
+		it("REQ-007 AC-28 a body skipped by its status is disposed", async () => {
+			let cancelled = false;
+			const failing = async () =>
+				new Response(
+					new ReadableStream({
+						cancel() {
+							cancelled = true;
+						},
+					}),
+					{ status: 500 },
+				);
+			const adapter = createBrowserConnectAdapter(origin, failing, null);
+
+			expect(await adapter.recheck()).toEqual({
+				ok: false,
+				error: "invalid-response",
+			});
+			expect(cancelled).toBe(true);
+		});
+
 		it("sends no secret when the health check fails", async () => {
 			const { calls, fetcher } = fakeFetcher(offline);
 			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
@@ -285,10 +341,14 @@ describe("browser connect adapter", () => {
 			]);
 		});
 
-		it.each<[string, Answer]>([
-			["is gone", { status: 401 }],
-			["cannot be read", offline],
-		])("is unauthorized on 409 when the session %s", async (_name, answer) => {
+		it.each<[string, Answer, string]>([
+			[
+				"unauthorized when the session is gone",
+				{ status: 401 },
+				"unauthorized",
+			],
+			["unreachable when the session cannot be read", offline, "unreachable"],
+		])("on 409 is %s", async (_name, answer, error) => {
 			const { fetcher } = fakeFetcher(
 				healthWith("connect"),
 				{ status: 409 },
@@ -298,7 +358,38 @@ describe("browser connect adapter", () => {
 
 			expect(
 				await adapter.submit({ kind: "manual", serverUrl: origin, token }),
-			).toEqual({ ok: false, error: "unauthorized" });
+			).toEqual({ ok: false, error });
+		});
+
+		it("REQ-007 AC-28 after a 409, an oversized identity reply is invalid-response", async () => {
+			const { fetcher } = fakeFetcher(
+				healthWith("connect"),
+				{ status: 409 },
+				{ status: 200, body: { id, pad } },
+				healthWith("connect"),
+			);
+			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
+
+			expect(
+				await adapter.submit({ kind: "manual", serverUrl: origin, token }),
+			).toEqual({ ok: false, error: "invalid-response" });
+		});
+
+		it("REQ-007 AC-28 a settled exchange aborts its signal, so the browser ends the request", async () => {
+			const { calls, fetcher } = fakeFetcher(identity, healthWith("connect"));
+			const abortedAtCall: (boolean | undefined)[] = [];
+			const recording = (url: string, init: RequestInit) => {
+				abortedAtCall.push(init.signal?.aborted);
+				return fetcher(url, init);
+			};
+			const adapter = createBrowserConnectAdapter(origin, recording, null);
+
+			expect(await adapter.recheck()).toEqual(viewWith(["connect"]));
+			expect(abortedAtCall).toEqual([false, false]);
+			expect(calls.map(({ init }) => init.signal?.aborted)).toEqual([
+				true,
+				true,
+			]);
 		});
 
 		it("is unauthorized when a recheck finds no session", async () => {
@@ -346,15 +437,17 @@ describe("browser connect adapter", () => {
 
 		it("aborts a reply body that never ends", async () => {
 			vi.useFakeTimers();
-			const stalled = async (_url: string, init: RequestInit) => ({
-				status: 200,
-				json: () =>
-					new Promise<never>((_resolve, reject) => {
-						init.signal?.addEventListener("abort", () =>
-							reject(new Error("aborted")),
-						);
+			const stalled = async (_url: string, init: RequestInit) =>
+				new Response(
+					new ReadableStream({
+						start(c) {
+							init.signal?.addEventListener("abort", () =>
+								c.error(new Error("aborted")),
+							);
+						},
 					}),
-			});
+					{ status: 200 },
+				);
 			const adapter = createBrowserConnectAdapter(origin, stalled, null, {
 				timeoutMs: 500,
 			});

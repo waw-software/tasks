@@ -11,6 +11,10 @@
 		"./connect": {
 			"types": "./dist/connect.d.ts",
 			"default": "./dist/connect.js"
+		},
+		"./connection": {
+			"types": "./dist/connection.d.ts",
+			"default": "./dist/connection.js"
 		}
 	},
 	"scripts": {

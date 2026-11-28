@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	type ConnectFetch,
 	type ConnectInput,
+	type ConnectReply,
 	connect,
 	isDeviceToken,
 	isLoopbackHost,
@@ -18,26 +19,65 @@ const LINK = `https://tasks.example.com/pair#token=${PAIRING}`;
 const HEALTH = { apiVersion: 1, capabilities: ["connect"] };
 const SIGNAL = { name: "caller signal" };
 
-type Reply = { status: number; body?: unknown; badJson?: true } | "throw";
+type Reply =
+	// `bytes` replaces what the stream carries; json() still gives `body`.
+	| { status: number; body?: unknown; badJson?: true; bytes?: Uint8Array }
+	| "throw";
 type Call = { url: string; init: Parameters<ConnectFetch<typeof SIGNAL>>[1] };
+
+/** One byte per character: only for ASCII text, or for chosen byte values. */
+function ascii(text: string): Uint8Array {
+	return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+/** `value` with an added string field, exactly 70,000 bytes as ASCII JSON. */
+function oversized(value: object) {
+	const bare = JSON.stringify({ ...value, pad: "" }).length;
+	return { ...value, pad: "a".repeat(70_000 - bare) };
+}
+
+function fakeReply(
+	reply: Exclude<Reply, "throw">,
+	onCancel: () => void,
+): ConnectReply & { json(): Promise<unknown> } {
+	const text = reply.badJson ? "{" : (JSON.stringify(reply.body) ?? "");
+	const bytes = reply.bytes ?? ascii(text);
+	const headers = new Map([["content-type", "application/json"]]);
+	let at = 0;
+	return {
+		status: reply.status,
+		headers: { get: (name) => headers.get(name.toLowerCase()) ?? null },
+		body: {
+			getReader: () => ({
+				read: async () => {
+					if (at >= bytes.length) return { done: true };
+					const value = bytes.slice(at, at + 16_384);
+					at += value.length;
+					return { done: false, value };
+				},
+				cancel: async () => onCancel(),
+				releaseLock: () => {},
+			}),
+		},
+		text: async () => text,
+		json: async () =>
+			reply.bytes === undefined ? JSON.parse(text) : reply.body,
+	};
+}
 
 function fakeFetch(...replies: Reply[]) {
 	const calls: Call[] = [];
+	/** The positions, in request order, of the replies whose body was cancelled. */
+	const cancelled: number[] = [];
 	const fetcher: ConnectFetch<typeof SIGNAL> = async (url, init) => {
-		calls.push({ url, init });
-		const reply = replies[calls.length - 1];
+		const index = calls.push({ url, init }) - 1;
+		const reply = replies[index];
 		if (reply === undefined || reply === "throw") {
 			throw new Error(`network failure for ${url} ${TOKEN}`);
 		}
-		return {
-			status: reply.status,
-			json: async () => {
-				if (reply.badJson) throw new Error(`bad JSON ${TOKEN}`);
-				return reply.body;
-			},
-		};
+		return fakeReply(reply, () => cancelled.push(index));
 	};
-	return { calls, fetcher };
+	return { calls, cancelled, fetcher };
 }
 
 const healthy: Reply = { status: 200, body: HEALTH };
@@ -364,6 +404,68 @@ describe("connect client", () => {
 			expect(calls).toHaveLength(2);
 		},
 	);
+
+	it("REQ-007 AC-28 an oversized valid health reply is invalid-response", async () => {
+		const { fetcher } = fakeFetch({ status: 200, body: oversized(HEALTH) });
+
+		expect(await probeHealth("https://x", fetcher, SIGNAL)).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+	});
+
+	it("REQ-007 AC-28 an oversized valid redeem reply is invalid-response, and no token is returned", async () => {
+		const { calls, fetcher } = fakeFetch(healthy, {
+			status: 201,
+			body: oversized({ id: ID, token: TOKEN }),
+		});
+
+		expect(await connect(pairing, fetcher, SIGNAL)).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+		expect(calls).toHaveLength(2);
+	});
+
+	it("REQ-007 AC-28 an oversized valid identity reply is invalid-response", async () => {
+		const { calls, fetcher } = fakeFetch(healthy, {
+			status: 200,
+			body: oversized({ id: ID }),
+		});
+
+		expect(await connect(manual("https://x"), fetcher, SIGNAL)).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+		expect(calls).toHaveLength(2);
+	});
+
+	it("REQ-007 AC-28 invalid UTF-8 inside a health reply is invalid-response", async () => {
+		const bytes = ascii(
+			'{"apiVersion":1,"capabilities":["connect"],"x":"\xff"}',
+		);
+		const { fetcher } = fakeFetch({
+			status: 200,
+			// What Response.json() gives: the bad byte becomes U+FFFD.
+			body: { ...HEALTH, x: "�" },
+			bytes,
+		});
+
+		expect(await probeHealth("https://x", fetcher, SIGNAL)).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+	});
+
+	it("REQ-007 AC-28 a body skipped by its status is disposed", async () => {
+		const { cancelled, fetcher } = fakeFetch({ status: 500, body: HEALTH });
+
+		expect(await probeHealth("https://x", fetcher, SIGNAL)).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+		expect(cancelled).toStrictEqual([0]);
+	});
 
 	it("REQ-010 AC-36 accepts added fields in replies", async () => {
 		const health: Reply = {

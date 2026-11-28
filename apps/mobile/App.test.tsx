@@ -19,6 +19,58 @@ jest.mock("expo-secure-store", () => {
 	};
 });
 
+// Metro's status reply: 200 with a body that has bytes.
+jest.mock("expo/fetch", () => ({
+	fetch: async () => ({
+		status: 200,
+		headers: { get: () => null },
+		body: {
+			getReader: () => ({
+				read: async () => ({ done: false, value: new Uint8Array([1]) }),
+				cancel: async () => {},
+				releaseLock: () => {},
+			}),
+		},
+		text: async () => "",
+	}),
+}));
+
+// The connection of a start of the app: a saved one, unless a case says otherwise.
+const mockLoad = jest.fn<Promise<unknown>, []>();
+const mockSignOut = jest.fn<Promise<unknown>, []>();
+
+jest.mock("./src/connect/startup", () => ({
+	createStartup: () => ({
+		connection: {
+			load: () => mockLoad(),
+			signOut: () => mockSignOut(),
+			probe: async () => ({ ok: false, error: "unreachable" }),
+		},
+		storeUnreadable: () => false,
+		endStartup: () => {},
+	}),
+}));
+
+jest.mock("expo-camera", () => {
+	const permission = [
+		{ status: "granted", canAskAgain: true },
+		async () => {},
+		async () => {},
+	];
+	return { CameraView: () => null, useCameraPermissions: () => permission };
+});
+
+const restored = {
+	ok: true,
+	value: {
+		serverUrl: "https://tasks.example",
+		health: { apiVersion: 1, capabilities: ["connect"] },
+		persisted: true,
+		limitedAccepted: false,
+	},
+};
+const signedOut = { ok: true, value: null };
+
 jest.mock("./src/fonts", () => ({
 	...jest.requireActual("./src/fonts"),
 	useAppFonts: () => mockUseAppFonts(),
@@ -36,6 +88,8 @@ const runtimeCheckUrl = "exp://127.0.0.1:8081/--/dev/runtime-check";
 describe("App", () => {
 	beforeEach(() => {
 		mockUseAppFonts.mockReturnValue([true, null]);
+		mockLoad.mockReset().mockResolvedValue(restored);
+		mockSignOut.mockReset().mockResolvedValue(signedOut);
 	});
 
 	afterEach(() => {
@@ -48,6 +102,117 @@ describe("App", () => {
 		await render(<App />);
 
 		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+	});
+
+	/** Renders the app and returns how a link reaches it while it is open. */
+	async function openApp() {
+		const listen = jest.spyOn(Linking, "addEventListener");
+		await render(<App />);
+		// The latest one: the app's own, whatever its screens listen for.
+		const onUrl = listen.mock.calls.findLast(([type]) => type === "url")?.[1];
+		if (!onUrl) {
+			throw new Error("the app does not listen for links");
+		}
+		return (url: string) => act(async () => onUrl({ url }));
+	}
+
+	const heading = (name: string) => screen.queryByRole("header", { name });
+
+	it("REQ-007 AC-28: starts on Connect when nothing is saved", async () => {
+		mockLoad.mockResolvedValue(signedOut);
+
+		await render(<App />);
+
+		expect(heading("Connect to your server")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+	});
+
+	it("REQ-007 AC-28: starts on the app when a connection is restored", async () => {
+		await render(<App />);
+
+		expect(screen.getByRole("button", { name: "Sign out" })).toBeOnTheScreen();
+		expect(heading("Connect to your server")).toBeNull();
+		expect(mockLoad).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["connect", "Connect to your server", "Scan QR code"],
+		["scan-qr", "Scan the QR code", "Back"],
+		["scan-qr-denied", "Scan the QR code", "Enter URL manually"],
+		["update-server", "Your server needs an update", "Check again"],
+	])(
+		"REQ-007 AC-28: the %s dev link opens its fixture screen, which leads back to the app",
+		async (name, title, leave) => {
+			const send = await openApp();
+
+			await send(`exp://127.0.0.1:8081/--/gallery/${name}`);
+
+			expect(heading(title)).toBeOnTheScreen();
+			expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+
+			await fireEvent.press(screen.getByRole("button", { name: leave }));
+
+			expect(
+				screen.getByRole("button", { name: "Sign out" }),
+			).toBeOnTheScreen();
+		},
+	);
+
+	it("REQ-007 AC-28: a dev screen link at start opens its fixture", async () => {
+		jest
+			.spyOn(Linking, "getInitialURL")
+			.mockResolvedValue("exp://127.0.0.1:8081/--/gallery/scan-qr-denied");
+
+		await render(<App />);
+
+		expect(await screen.findByText("Camera access is off")).toBeOnTheScreen();
+	});
+
+	describe("dev actions", () => {
+		const flag = process.env.EXPO_PUBLIC_WAW_DEV_ACTIONS;
+		const action = (name: string) => `exp://127.0.0.1:8081/--/dev/do/${name}`;
+
+		beforeEach(() => {
+			process.env.EXPO_PUBLIC_WAW_DEV_ACTIONS = "1";
+		});
+
+		afterEach(() => {
+			if (flag === undefined) delete process.env.EXPO_PUBLIC_WAW_DEV_ACTIONS;
+			else process.env.EXPO_PUBLIC_WAW_DEV_ACTIONS = flag;
+		});
+
+		it("REQ-007 AC-28: a dev action acts through the flow on the screen it shows", async () => {
+			mockLoad.mockResolvedValue(signedOut);
+			const send = await openApp();
+
+			await send(action("open-scan"));
+			expect(heading("Scan the QR code")).toBeOnTheScreen();
+
+			await send(action("back"));
+			expect(heading("Connect to your server")).toBeOnTheScreen();
+		});
+
+		it("REQ-007 AC-28: the sign-out action signs out; from another host it does nothing", async () => {
+			const send = await openApp();
+
+			await send("exp://192.168.1.5:8081/--/dev/do/sign-out");
+			expect(mockSignOut).not.toHaveBeenCalled();
+
+			await send(action("sign-out"));
+
+			expect(mockSignOut).toHaveBeenCalledTimes(1);
+			expect(heading("Connect to your server")).toBeOnTheScreen();
+		});
+
+		it("REQ-007 AC-28: a dev action does nothing while the flow is not shown", async () => {
+			const send = await openApp();
+			await send(galleryUrl);
+
+			await send(action("sign-out"));
+
+			expect(mockSignOut).not.toHaveBeenCalled();
+			expect(heading("Component gallery")).toBeOnTheScreen();
+		});
 	});
 
 	it("REQ-001 AC-04: the dev shell opens the gallery and Back returns", async () => {
@@ -524,6 +689,10 @@ describe("App", () => {
 		expect(
 			await screen.findByText("Secure store round trip: passed"),
 		).toBeOnTheScreen();
+		expect(
+			await screen.findByText("Reply limit check: passed (stream)"),
+		).toBeOnTheScreen();
+		expect(await screen.findByText("Fetch check: passed")).toBeOnTheScreen();
 		expect(screen.getByText("Engine: other")).toBeOnTheScreen();
 
 		await dev.unmount();

@@ -8,7 +8,10 @@ import {
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Banner } from "../ui/Banner.tsx";
+import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
+import { DesktopConnectView } from "./DesktopConnectView.tsx";
+import type { ProbeReply } from "./desktop.ts";
 import { Shell } from "./Shell.tsx";
 import { UpdateServer } from "./UpdateServer.tsx";
 
@@ -44,13 +47,24 @@ const pageStyle: React.CSSProperties = {
 	fontFamily: `${theme.font.body}, system-ui, sans-serif`,
 };
 
-export function ConnectFlow({
-	origin,
-	adapter,
-}: {
-	origin: string;
-	adapter: WebConnectAdapter;
-}): React.JSX.Element {
+const desktopRetryStyle: React.CSSProperties = {
+	...pageStyle,
+	display: "flex",
+	flexDirection: "column",
+	gap: theme.space.optionGap,
+};
+
+/** The web client knows its server; the desktop app asks for it and can probe it. */
+export type ConnectFlowProps =
+	| { origin: string; adapter: WebConnectAdapter }
+	| {
+			adapter: WebConnectAdapter;
+			probe(origin: string): Promise<ProbeReply>;
+	  };
+
+export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
+	const { adapter } = props;
+	const desktop = "probe" in props;
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
 	const [pending, setPending] = useState<Action | null>(null);
 	// The newest action. A ref: a second press can come before the next render.
@@ -113,6 +127,7 @@ export function ConnectFlow({
 	function checked(result: ConnectResult<ConnectionView>) {
 		if (result.ok) setScreen(screenFor(result.value));
 		else if (result.error === "unauthorized") setScreen({ name: "connect" });
+		else if (desktop) setScreen({ name: "retry", error: result.error });
 	}
 
 	function checkAgain() {
@@ -121,12 +136,18 @@ export function ConnectFlow({
 	}
 
 	function continueLimited() {
-		if (running() === "continue") return;
-		// The saved choice is only a convenience: its failure does not keep the user out.
+		// On the desktop a pending check is never superseded: the screen follows it.
+		if (desktop ? running() !== null : running() === "continue") return;
 		void run(
 			"continue",
 			() => adapter.acknowledgeLimited(),
-			() => setScreen({ name: "shell", limited: true }),
+			(result) => {
+				if (!desktop) {
+					// The saved choice is only a convenience: its failure does not keep the user out.
+					setScreen({ name: "shell", limited: true });
+				} else if (result.ok) setScreen(screenFor(result.value));
+				else setScreen({ name: "retry", error: result.error });
+			},
 		);
 	}
 
@@ -157,25 +178,41 @@ export function ConnectFlow({
 					<p>Connecting…</p>
 				</main>
 			);
-		case "retry":
+		case "retry": {
+			// The other load messages are about signing in on a web page.
+			const title =
+				desktop && screen.error !== "unreachable"
+					? failed
+					: (loadErrors[screen.error] ?? failed);
 			return (
-				<main style={pageStyle}>
+				<main style={desktop ? desktopRetryStyle : pageStyle}>
 					<Banner
 						tone="warning"
-						title={loadErrors[screen.error] ?? failed}
+						title={title}
 						action={{ label: "Try again", onPress: load }}
 					/>
+					{desktop ? (
+						<Button
+							variant="secondary"
+							label="Connect to another server"
+							onPress={() => setScreen({ name: "connect" })}
+						/>
+					) : null}
 				</main>
 			);
-		case "connect":
-			return (
-				<ConnectView
-					serverUrl={origin}
-					pending={pending === "submit"}
-					{...(screen.error ? { error: screen.error } : {})}
-					onSubmit={submit}
-				/>
+		}
+		case "connect": {
+			const form = {
+				pending: pending === "submit",
+				...(screen.error ? { error: screen.error } : {}),
+				onSubmit: submit,
+			};
+			return "probe" in props ? (
+				<DesktopConnectView {...form} probe={props.probe} />
+			) : (
+				<ConnectView {...form} serverUrl={props.origin} />
 			);
+		}
 		case "update":
 			return (
 				<UpdateServer

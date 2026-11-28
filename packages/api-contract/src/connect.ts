@@ -10,6 +10,7 @@ import {
 	PAIRING_TOKEN_PATTERN,
 } from "./credential-patterns.js";
 import type { HealthResponse } from "./health.js";
+import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
 
 export {
 	decodeDeviceCredential,
@@ -18,6 +19,8 @@ export {
 } from "./client-values.js";
 export * from "./compatibility.js";
 export type { HealthResponse } from "./health.js";
+export type { ConnectByteReader, ConnectReply, ReplyJson } from "./reply.js";
+export { discardReplyBody, MAX_REPLY_BYTES, readReplyJson } from "./reply.js";
 
 // The WHATWG URL that every client runtime has; the package compiles without its types.
 declare const URL: new (
@@ -53,6 +56,10 @@ export type ConnectResult<T> =
 	| { ok: true; value: T }
 	| { ok: false; error: ConnectError; health?: HealthResponse };
 
+/**
+ * The caller's signal must cover the body read and be aborted once the call has settled:
+ * cancelling a body does not end the request on every platform.
+ */
 export type ConnectFetch<Signal> = (
 	url: string,
 	init: {
@@ -62,7 +69,7 @@ export type ConnectFetch<Signal> = (
 		redirect: "error";
 		signal: Signal;
 	},
-) => Promise<{ status: number; json(): Promise<unknown> }>;
+) => Promise<ConnectReply>;
 
 export type ConnectAdapter = {
 	load(): Promise<ConnectResult<ConnectionView | null>>;
@@ -148,8 +155,10 @@ export function parsePairingLink(
 type Reply = { status: number; body: unknown };
 
 /**
- * One request that follows no redirect. The body is read only on `bodyStatus`;
- * it stays undefined when it is not JSON, which no decoder accepts.
+ * One request that follows no redirect. The body is read only on `bodyStatus`,
+ * within the reply size limit, and disposed of on any other status; it stays
+ * undefined when it is over the limit or not JSON, which no decoder accepts.
+ * The limit caps size, not time: the caller's signal must cover the body read.
  * The thrown error is dropped: it can name the URL or a header.
  */
 async function request<S>(
@@ -165,9 +174,13 @@ async function request<S>(
 		return null;
 	}
 	const { status } = response;
-	if (status !== bodyStatus) return { status, body: undefined };
+	if (status !== bodyStatus) {
+		discardReplyBody(response);
+		return { status, body: undefined };
+	}
 	try {
-		return { status, body: await response.json() };
+		const read = await readReplyJson(response);
+		return { status, body: read.kind === "json" ? read.value : undefined };
 	} catch {
 		return { status, body: undefined };
 	}
