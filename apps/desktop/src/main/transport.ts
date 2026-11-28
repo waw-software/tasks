@@ -1,64 +1,15 @@
-import { discardReplyBody } from "@waw/api-contract/connect";
-import type { DesktopFetch, Failure, RequestFn, Transport } from "./types";
+// The desktop's adapter over the shared transport: it adds the AbortController.
+import {
+	createTransport as createSharedTransport,
+	DEFAULT_TIMEOUT_MS,
+} from "@waw/api-contract/connection";
+import type { DesktopFetch, Transport } from "./types";
 
-export const DEFAULT_TIMEOUT_MS = 10_000;
-
-const unreachable = (): Failure => ({ ok: false, error: "unreachable" });
+export { DEFAULT_TIMEOUT_MS };
 
 export function createTransport(
 	fetch: DesktopFetch,
 	timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Transport {
-	/** The request function of one run, closed once the run's signal aborts. */
-	const requestFor =
-		(run: AbortSignal): RequestFn =>
-		async (url, init) => {
-			run.throwIfAborted();
-			const reply = await fetch(url, {
-				...init,
-				redirect: "error",
-				credentials: "omit",
-				cache: "no-store",
-			});
-			if (run.aborted) {
-				discardReplyBody(reply);
-				run.throwIfAborted();
-			}
-			return reply;
-		};
-
-	return {
-		async run(exchange, options) {
-			const cancel = options?.cancel;
-			if (cancel?.aborted) return unreachable();
-			const controller = new AbortController();
-			const { signal } = controller;
-			const abort = () => controller.abort();
-			const timer = setTimeout(abort, options?.timeoutMs ?? timeoutMs);
-			cancel?.addEventListener("abort", abort, { once: true });
-			// An exchange that waits for something deaf to the signal must not hold the run.
-			const aborted = new Promise<Failure>((resolve) => {
-				signal.addEventListener("abort", () => resolve(unreachable()), {
-					once: true,
-				});
-			});
-			try {
-				const result = await Promise.race([
-					exchange(requestFor(signal), signal),
-					aborted,
-				]);
-				// A body read cut by the abort can look like an invalid response.
-				return signal.aborted ? unreachable() : result;
-			} catch {
-				// The thrown error is dropped: it can name the URL or a header.
-				return unreachable();
-			} finally {
-				clearTimeout(timer);
-				cancel?.removeEventListener("abort", abort);
-				// Electron's net.fetch does not end a request when its body is
-				// cancelled; the abort does. The result is already decided.
-				controller.abort();
-			}
-		},
-	};
+	return createSharedTransport(fetch, () => new AbortController(), timeoutMs);
 }

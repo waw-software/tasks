@@ -1,6 +1,10 @@
 import { MAX_REPLY_BYTES } from "@waw/api-contract/connect";
+import {
+	currentDevice,
+	mintDevice,
+	revokeDevice,
+} from "@waw/api-contract/connection";
 import { describe, expect, it } from "vitest";
-import { currentDevice, mintDevice, revokeDevice } from "./device-api";
 import type { HttpReply, RequestFn, RequestInitLike } from "./types";
 
 const SERVER = "https://tasks.example";
