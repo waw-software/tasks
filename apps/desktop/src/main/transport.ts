@@ -55,6 +55,9 @@ export function createTransport(
 			} finally {
 				clearTimeout(timer);
 				cancel?.removeEventListener("abort", abort);
+				// Electron's net.fetch does not end a request when its body is
+				// cancelled; the abort does. The result is already decided.
+				controller.abort();
 			}
 		},
 	};

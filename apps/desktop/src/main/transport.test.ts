@@ -57,10 +57,12 @@ describe("createTransport", () => {
 			async () => new Response(null, { status: 204 }),
 		);
 		let exchangeSignal: AbortSignal | undefined;
+		let abortedInExchange: boolean | undefined;
 
 		const result = await createTransport(fetch).run(async (request, signal) => {
 			exchangeSignal = signal;
 			const reply = await get(request, signal);
+			abortedInExchange = signal.aborted;
 			return { ok: true as const, status: reply.status };
 		});
 
@@ -79,7 +81,7 @@ describe("createTransport", () => {
 			},
 		]);
 		expect(calls[0]?.init.signal).toBe(exchangeSignal);
-		expect(exchangeSignal?.aborted).toBe(false);
+		expect(abortedInExchange).toBe(false);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
@@ -238,6 +240,32 @@ describe("createTransport", () => {
 
 		expect(result).toEqual(UNREACHABLE);
 		expect(calls).toEqual([]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("REQ-007 AC-28 a settled run aborts its signal, so the platform ends every request", async () => {
+		const { fetch, calls } = fakeFetch(
+			async () => new Response("{}", { status: 200 }),
+		);
+		const transport = createTransport(fetch);
+		const abortedDuringExchange: boolean[] = [];
+		const exchange = async (request: RequestFn, signal: AbortSignal) => {
+			await get(request, signal);
+			abortedDuringExchange.push(signal.aborted);
+			return { ok: true as const };
+		};
+
+		expect(await transport.run(exchange)).toEqual({ ok: true });
+		expect(calls[0]?.init.signal.aborted).toBe(true);
+
+		const failed = await transport.run(async (request, signal) => {
+			await exchange(request, signal);
+			throw new Error("exchange failed");
+		});
+		expect(failed).toEqual(UNREACHABLE);
+		expect(calls[1]?.init.signal.aborted).toBe(true);
+
+		expect(abortedDuringExchange).toEqual([false, false]);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
