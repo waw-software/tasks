@@ -2,7 +2,7 @@
 // allows, on a temporary profile and never on the real keychain. Every check
 // fails closed.
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, realpath, stat } from "node:fs/promises";
+import { mkdtemp, realpath, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -36,6 +36,16 @@ const NO_BACKGROUND_NETWORK = [
 	"--disable-sync",
 	"--metrics-recording-only",
 ];
+// Off macOS, a dictionary download starts while Electron does, before any call
+// to the app can stop it. Chromium reads these before that.
+const NO_SPELLCHECK_PREFERENCES = {
+	browser: { enable_spellchecking: false },
+	spellcheck: {
+		dictionaries: [],
+		dictionary: "",
+		use_spelling_service: false,
+	},
+};
 const URL_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
 
@@ -136,6 +146,14 @@ function assertPrivateKeyring(): void {
 		throw new Error(
 			'launch: a secure launch on Linux needs the private keyring session of the "electron e2e" step in .github/workflows/e2e.yml',
 		);
+	}
+}
+
+/** A relaunch keeps what the app saved: only a new profile gets the file. */
+async function seedPreferences(profile: string): Promise<void> {
+	const file = join(profile, "Preferences");
+	if (!existsSync(file)) {
+		await writeFile(file, JSON.stringify(NO_SPELLCHECK_PREFERENCES));
 	}
 }
 
@@ -299,6 +317,7 @@ export async function launchDesktop(opts: {
 		platform: process.platform,
 		mode,
 	});
+	await seedPreferences(profile);
 
 	const app = await _electron
 		// Without chromiumSandbox, Playwright adds --no-sandbox on Linux.

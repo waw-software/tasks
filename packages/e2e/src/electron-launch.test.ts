@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import {
 	mkdir,
 	mkdtemp,
+	readFile,
 	realpath,
 	rm,
 	symlink,
@@ -640,6 +642,55 @@ describe("launchDesktop", () => {
 			mode: "secure",
 		}).catch((error: Error) => error.message);
 		expect(message).toBe("spawn failed: <credential>");
+	});
+
+	it("E8 turns spellchecking off in a fresh profile's preferences", async () => {
+		const { repoRoot, profile } = await isolatedApp();
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(
+			JSON.parse(await readFile(join(profile, "Preferences"), "utf8")),
+		).toStrictEqual({
+			browser: { enable_spellchecking: false },
+			spellcheck: {
+				dictionaries: [],
+				dictionary: "",
+				use_spelling_service: false,
+			},
+		});
+	});
+
+	it("E8 keeps the preferences a profile already has, as on a relaunch", async () => {
+		const { repoRoot, profile } = await isolatedApp();
+		const saved = '{"saved":"by the first run"}';
+		await writeFile(join(profile, "Preferences"), saved);
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(await readFile(join(profile, "Preferences"), "utf8")).toBe(saved);
+	});
+
+	it("E8 has the preferences in place before Electron starts", async () => {
+		const { repoRoot, profile, app } = await isolatedApp();
+		let atSpawn: boolean | undefined;
+		launch.mockImplementation(async () => {
+			atSpawn = existsSync(join(profile, "Preferences"));
+			return app;
+		});
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(atSpawn).toBe(true);
 	});
 
 	it("E8 pins one certificate for localhost, then reloads", async () => {
