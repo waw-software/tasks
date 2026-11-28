@@ -91,6 +91,17 @@ describe("expectedBackend", () => {
 	});
 });
 
+// Chromium's own requests, such as the component updater's, would reach the
+// guard and fail the run.
+const NO_BACKGROUND_NETWORK = [
+	"--disable-background-networking",
+	"--disable-component-update",
+	"--disable-domain-reliability",
+	"--no-pings",
+	"--disable-sync",
+	"--metrics-recording-only",
+];
+
 describe("launchArgs", () => {
 	const o = {
 		desktopDir: "/repo/apps/desktop",
@@ -105,8 +116,22 @@ describe("launchArgs", () => {
 			"--proxy-server=http://127.0.0.1:4000",
 			"--proxy-bypass-list=<-loopback>",
 			"--use-mock-keychain",
+			...NO_BACKGROUND_NETWORK,
 		]);
 	});
+
+	it.each([
+		["linux", "secure"],
+		["linux", "basic"],
+		["darwin", "secure"],
+	] as const)(
+		"E8 switches Chromium's background networking off on %s %s",
+		(platform, mode) => {
+			expect(launchArgs({ ...o, platform, mode })).toEqual(
+				expect.arrayContaining(NO_BACKGROUND_NETWORK),
+			);
+		},
+	);
 
 	it("E8 names the password store on linux", () => {
 		expect(launchArgs({ ...o, platform: "linux", mode: "basic" })).toEqual([
@@ -115,6 +140,7 @@ describe("launchArgs", () => {
 			"--proxy-server=http://127.0.0.1:4000",
 			"--proxy-bypass-list=<-loopback>",
 			"--password-store=basic",
+			...NO_BACKGROUND_NETWORK,
 		]);
 	});
 });
@@ -192,7 +218,20 @@ describe("resolveExecutable", () => {
 		);
 	});
 
-	it.each(["package.json", "path.txt", "dist/electron-bin"])(
+	// A deleted package.json would not do: Node would go on to NODE_PATH, which
+	// pnpm sets, and may find the repository's own installed Electron there.
+	it("E8 says how to install Electron when the package does not resolve", async () => {
+		const desktopDir = join(await fixtureRepo(), "apps/desktop");
+		await writeFile(
+			join(desktopDir, "node_modules/electron/package.json"),
+			'{"name":"electron","exports":{}}',
+		);
+		expect(() => resolveExecutable(desktopDir)).toThrow(
+			new Error(MISSING_BINARY),
+		);
+	});
+
+	it.each(["path.txt", "dist/electron-bin"])(
 		"E8 says how to install Electron when its %s is missing",
 		async (file) => {
 			const desktopDir = join(await fixtureRepo(), "apps/desktop");
@@ -237,9 +276,13 @@ async function isolatedApp() {
 		windowUrl: index,
 		verify: null as VerifyProc | null,
 		events: [] as string[],
+		spellcheck: [] as string[],
 	};
 	const main = {
 		app: {
+			whenReady: async () => {
+				state.spellcheck.push("ready");
+			},
 			getPath: (name: string) => (name === "userData" ? state.userData : ""),
 			commandLine: {
 				hasSwitch: (name: string) => state.switches.includes(name),
@@ -248,6 +291,12 @@ async function isolatedApp() {
 		session: {
 			defaultSession: {
 				resolveProxy: async (url: string) => state.proxy(url),
+				setSpellCheckerEnabled: (enable: boolean) => {
+					state.spellcheck.push(`enabled ${enable}`);
+				},
+				setSpellCheckerLanguages: (languages: string[]) => {
+					state.spellcheck.push(`languages ${JSON.stringify(languages)}`);
+				},
 				setCertificateVerifyProc: (proc: VerifyProc) => {
 					state.events.push("pin");
 					state.verify = proc;
@@ -308,6 +357,7 @@ describe("launchDesktop", () => {
 						`--proxy-server=http://127.0.0.1:${GUARD_PORT}`,
 						"--proxy-bypass-list=<-loopback>",
 						"--use-mock-keychain",
+						...NO_BACKGROUND_NETWORK,
 					],
 				},
 			],
@@ -457,6 +507,38 @@ describe("launchDesktop", () => {
 			mode: "basic",
 		});
 		expect(app.close).not.toHaveBeenCalled();
+	});
+
+	it("E8 on linux turns the spellchecker, and its dictionary download, off before it waits for the window", async () => {
+		usePlatform("linux");
+		const { repoRoot, profile, state, app, win } = await isolatedApp();
+		app.firstWindow.mockImplementation(async () => {
+			state.spellcheck.push("first window");
+			return win;
+		});
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(state.spellcheck).toEqual([
+			"ready",
+			"enabled false",
+			"languages []",
+			"first window",
+		]);
+	});
+
+	it("E8 on darwin leaves the system's spellchecker alone", async () => {
+		const { repoRoot, profile, state } = await isolatedApp();
+		await launchDesktop({
+			repoRoot,
+			profile,
+			guard: fakeGuard(),
+			mode: "secure",
+		});
+		expect(state.spellcheck).toEqual([]);
 	});
 
 	it("E8 closes the app when the guard already refused a destination", async () => {

@@ -26,6 +26,16 @@ const MISSING_BINARY =
 	"Electron binary missing: run pnpm --filter @waw/desktop exec install-electron";
 // Loopback too: without <-loopback> Chromium would go there directly.
 const PROXY_PROBES = ["https://example.com/", "http://127.0.0.1:1/"];
+// Chromium's own requests, such as the component updater's on Linux, are no part
+// of the app under test: the guard would refuse them and fail the run.
+const NO_BACKGROUND_NETWORK = [
+	"--disable-background-networking",
+	"--disable-component-update",
+	"--disable-domain-reliability",
+	"--no-pings",
+	"--disable-sync",
+	"--metrics-recording-only",
+];
 const URL_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
 
@@ -109,6 +119,7 @@ export function launchArgs(o: {
 		`--proxy-server=${o.guardUrl}`,
 		"--proxy-bypass-list=<-loopback>",
 		...storeSwitches(o.platform, o.mode),
+		...NO_BACKGROUND_NETWORK,
 	];
 }
 
@@ -137,6 +148,19 @@ function assertNothingRefused(guard: Guard): void {
 			`launch: guard refused ${refused.length} destination(s): ${refused.join(", ")}`,
 		);
 	}
+}
+
+/**
+ * Off macOS, Electron downloads spellchecker dictionaries from Chromium's
+ * servers, which the guard refuses. macOS uses the system's spellchecker.
+ */
+async function disableSpellchecker(app: ElectronApplication): Promise<void> {
+	await app.evaluate(async ({ app, session }) => {
+		// There is no default session before the app is ready.
+		await app.whenReady();
+		session.defaultSession.setSpellCheckerEnabled(false);
+		session.defaultSession.setSpellCheckerLanguages([]);
+	});
 }
 
 /** The first window, once the app has proved to be cut off as asked. */
@@ -264,6 +288,8 @@ export async function launchDesktop(opts: {
 			throw redacted(error);
 		});
 	try {
+		// First of all: a download may start as soon as the session exists.
+		if (process.platform === "linux") await disableSpellchecker(app);
 		const url = pathToFileURL(webIndex).href;
 		const win = await isolatedWindow(app, { profile, guard, mode, url });
 		if (pinFingerprint !== undefined) {
