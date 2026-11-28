@@ -238,7 +238,7 @@ describe("manifest", () => {
 		}
 	});
 
-	it("C3 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
+	it("C3 REQ-007 AC-28 REQ-010 AC-35 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
 		expect(realScreens.map((s) => s.id)).toEqual([
 			"shell.web-390",
 			"shell.web-1440",
@@ -283,8 +283,12 @@ describe("manifest", () => {
 			"update-server.web-1440",
 			"connect.electron",
 			"update-server.electron",
+			"connect.ios",
+			"scan-qr.ios",
+			"scan-qr-denied.ios",
+			"update-server.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(43);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(47);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -386,6 +390,9 @@ describe("manifest", () => {
 			["connect.web-1440", "docs/design/screens/desktop/Connect.png"],
 			["update-server.web-390", "docs/design/screens/mobile/UpdateServer.png"],
 			["connect.electron", "docs/design/screens/desktop/Connect.png"],
+			["connect.ios", "docs/design/screens/mobile/Connect.png"],
+			["scan-qr.ios", "docs/design/screens/mobile/ScanQR.png"],
+			["update-server.ios", "docs/design/screens/mobile/UpdateServer.png"],
 		]);
 	});
 });

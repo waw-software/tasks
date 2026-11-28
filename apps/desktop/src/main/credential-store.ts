@@ -148,7 +148,12 @@ export function createCredentialStore(opts: {
 				}
 				await fs.rename(temp, target);
 			} catch (error) {
-				await fs.rm(temp, { force: true });
+				// The failure is final: the temp file is removed in the background.
+				try {
+					fs.rm(temp, { force: true }).then(undefined, () => undefined);
+				} catch {
+					// Best effort: only the failure of the replacement is reported.
+				}
 				throw error;
 			}
 		},

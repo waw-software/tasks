@@ -6,6 +6,8 @@ import { createCredentialStore } from "./credential-store";
 import {
 	CHECK_KEY,
 	engineName,
+	runFetchCheck,
+	runReplyCheck,
 	runStoreCheck,
 	runUrlCheck,
 } from "./runtime-check";
@@ -18,11 +20,25 @@ export default function RuntimeCheck(props: { store?: CredentialStore }) {
 	const [urls] = useState(() => runUrlCheck());
 	const [roundTrip, setRoundTrip] = useState("checking…");
 
+	const [replyLimit, setReplyLimit] = useState("checking…");
+	const [metroFetch, setMetroFetch] = useState("checking…");
+
 	useEffect(() => {
 		runStoreCheck(store).then((result) =>
 			setRoundTrip(result.ok ? "passed" : `failed at ${result.step}`),
 		);
 	}, [store]);
+
+	useEffect(() => {
+		runReplyCheck().then((result) =>
+			setReplyLimit(
+				`${result.ok ? "passed" : `failed at ${result.step}`} (${result.path})`,
+			),
+		);
+		runFetchCheck().then((result) =>
+			setMetroFetch(result.ok ? "passed" : `failed at ${result.step}`),
+		);
+	}, []);
 
 	return (
 		<View style={styles.screen}>
@@ -36,6 +52,8 @@ export default function RuntimeCheck(props: { store?: CredentialStore }) {
 				<Text key={name} style={styles.line}>{`Failed: ${name}`}</Text>
 			))}
 			<Text style={styles.line}>{`Secure store round trip: ${roundTrip}`}</Text>
+			<Text style={styles.line}>{`Reply limit check: ${replyLimit}`}</Text>
+			<Text style={styles.line}>{`Fetch check: ${metroFetch}`}</Text>
 			<Text style={styles.line}>{`Engine: ${engineName()}`}</Text>
 		</View>
 	);

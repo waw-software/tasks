@@ -284,4 +284,20 @@ export const screens: readonly Screen[] = [
 		readyHeading: "Your server needs an update",
 		mockup: null,
 	},
+	{
+		id: "connect.ios",
+		surface: "ios",
+		mockup: "docs/design/screens/mobile/Connect.png",
+	},
+	{
+		id: "scan-qr.ios",
+		surface: "ios",
+		mockup: "docs/design/screens/mobile/ScanQR.png",
+	},
+	{ id: "scan-qr-denied.ios", surface: "ios", mockup: null },
+	{
+		id: "update-server.ios",
+		surface: "ios",
+		mockup: "docs/design/screens/mobile/UpdateServer.png",
+	},
 ];

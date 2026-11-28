@@ -1,0 +1,293 @@
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { createElement } from "react";
+import type { FlowControl, ScreenName } from "../connect/ConnectFlow";
+import { scannedInput } from "../connect/connect-text";
+import {
+	actionsEnabled,
+	type DevAction,
+	DevScreen,
+	devRoute,
+	localServer,
+	NOT_PAIRING_QR,
+	runDevAction,
+	simulatedCamera,
+	UNREACHABLE_PAIRING_QR,
+} from "./dev-routes";
+
+// The fixtures use no real camera: the native module is never reached.
+jest.mock("expo-camera", () => ({}));
+
+const ENV = [
+	"EXPO_PUBLIC_WAW_DEV_ACTIONS",
+	"EXPO_PUBLIC_WAW_DEV_SERVER_URL",
+	"EXPO_PUBLIC_WAW_DEV_SERVER_TOKEN",
+] as const;
+const saved = ENV.map((name) => [name, process.env[name]] as const);
+
+function setEnv(name: (typeof ENV)[number], value: string | undefined) {
+	if (value === undefined) delete process.env[name];
+	else process.env[name] = value;
+}
+
+beforeEach(() => {
+	for (const name of ENV) setEnv(name, undefined);
+});
+
+afterAll(() => {
+	for (const [name, value] of saved) setEnv(name, value);
+});
+
+// Synthetic: shaped like a device token, accepted by no server.
+const TOKEN = `waw_dev_${"t".repeat(43)}`;
+const LOCAL = "http://127.0.0.1:3100";
+const BASE = "exp://127.0.0.1:8081/--";
+
+const ACTIONS: DevAction[] = [
+	"connect-local",
+	"open-scan",
+	"sign-out",
+	"continue-limited",
+	"check-again",
+	"try-again",
+	"back",
+	"scan-not-pairing",
+	"scan-pairing-unreachable",
+];
+
+describe("devRoute", () => {
+	it.each(["connect", "scan-qr", "scan-qr-denied", "update-server"])(
+		"REQ-007 AC-28 opens the %s fixture screen from any dev host, with actions disabled",
+		(name) => {
+			expect(devRoute(`exp://192.168.1.5:8081/--/gallery/${name}`)).toEqual({
+				kind: "screen",
+				screen: name,
+			});
+		},
+	);
+
+	it.each(ACTIONS)(
+		"REQ-007 AC-28 gives the %s action for a loopback link while actions are enabled",
+		(action) => {
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(`${BASE}/dev/do/${action}`)).toEqual({
+				kind: "action",
+				action,
+			});
+		},
+	);
+
+	it.each([
+		["a LAN address", "exp://192.168.1.5:8081/--/dev/do/sign-out"],
+		["another port", "exp://127.0.0.1:8082/--/dev/do/sign-out"],
+		["no port", "exp://127.0.0.1/--/dev/do/sign-out"],
+		["localhost by name", "exp://localhost:8081/--/dev/do/sign-out"],
+		[
+			"a host that only starts alike",
+			"exp://127.0.0.1.example:8081/--/dev/do/sign-out",
+		],
+		[
+			"the loopback address as a user name",
+			"exp://127.0.0.1:8081@192.168.1.5:8081/--/dev/do/sign-out",
+		],
+		["a query string", `${BASE}/dev/do/sign-out?x=1`],
+		["an empty query string", `${BASE}/dev/do/sign-out?`],
+		["a query string on a screen", `${BASE}/gallery/connect?token=x`],
+		["an unknown action", `${BASE}/dev/do/erase`],
+		["an inherited name", `${BASE}/dev/do/constructor`],
+		["an unknown screen", `${BASE}/gallery/rows`],
+		["a longer path", `${BASE}/dev/do/sign-out/now`],
+		["a path without the marker", "exp://127.0.0.1:8081/dev/do/sign-out"],
+		["the runtime check", `${BASE}/dev/runtime-check`],
+		["text that is no URL", "dev/do/sign-out"],
+		["no link", null],
+	])("REQ-007 AC-28 refuses %s", (_name, url) => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+		expect(devRoute(url)).toBeNull();
+	});
+
+	it.each([undefined, "", "0", "true"])(
+		"REQ-007 AC-28 refuses actions while the flag is %j",
+		(flag) => {
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+
+			expect(actionsEnabled()).toBe(false);
+			expect(devRoute(`${BASE}/dev/do/sign-out`)).toBeNull();
+		},
+	);
+
+	it("REQ-007 AC-28 enables actions for the flag 1", () => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+		expect(actionsEnabled()).toBe(true);
+	});
+});
+
+/** A flow on one screen that records what is called on it. */
+function fakeControl(name: ScreenName) {
+	const calls: unknown[][] = [];
+	const record =
+		(handler: string) =>
+		(...args: unknown[]) => {
+			calls.push([handler, ...args]);
+		};
+	const control: FlowControl = {
+		screen: name,
+		submit: record("submit"),
+		scan: record("scan"),
+		openScan: record("openScan"),
+		back: record("back"),
+		signOut: record("signOut"),
+		continueLimited: record("continueLimited"),
+		checkAgain: record("checkAgain"),
+		tryAgain: record("tryAgain"),
+	};
+	return { control, calls };
+}
+
+const SCREENS: ScreenName[] = [
+	"loading",
+	"keychain",
+	"retry",
+	"connect",
+	"scan",
+	"update",
+	"shell",
+];
+
+describe("runDevAction", () => {
+	it.each<[DevAction, ScreenName[], unknown[]]>([
+		[
+			"connect-local",
+			["connect"],
+			["submit", { kind: "manual", serverUrl: LOCAL, token: TOKEN }],
+		],
+		["open-scan", ["connect"], ["openScan"]],
+		["sign-out", ["shell"], ["signOut"]],
+		["continue-limited", ["update"], ["continueLimited"]],
+		["check-again", ["update", "shell"], ["checkAgain"]],
+		["try-again", ["keychain", "retry"], ["tryAgain"]],
+		["back", ["scan"], ["back"]],
+		["scan-not-pairing", ["scan"], ["scan", "https://example.com/hello"]],
+		[
+			"scan-pairing-unreachable",
+			["scan"],
+			["scan", `https://localhost:1/pair#token=waw_pair_${"x".repeat(43)}`],
+		],
+	])(
+		"REQ-007 AC-28 %s acts only on a fitting screen",
+		(action, fitting, expected) => {
+			setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_URL", LOCAL);
+			setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_TOKEN", TOKEN);
+
+			for (const name of SCREENS) {
+				const { control, calls } = fakeControl(name);
+
+				runDevAction(action, control);
+
+				expect([name, calls]).toEqual([
+					name,
+					fitting.includes(name) ? [expected] : [],
+				]);
+			}
+		},
+	);
+
+	it("REQ-007 AC-28 connect-local sends nothing without a local server fixture", () => {
+		const { control, calls } = fakeControl("connect");
+
+		runDevAction("connect-local", control);
+
+		expect(calls).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 does nothing without a flow", () => {
+		for (const action of ACTIONS) {
+			expect(() => runDevAction(action, null)).not.toThrow();
+		}
+	});
+});
+
+describe("dev fixtures", () => {
+	it("REQ-007 AC-28 localServer gives the loopback server and its token", () => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_URL", LOCAL);
+		setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_TOKEN", TOKEN);
+
+		expect(localServer()).toEqual({ serverUrl: LOCAL, token: TOKEN });
+	});
+
+	it.each<[string, string | undefined, string | undefined]>([
+		["no address", undefined, TOKEN],
+		["no token", LOCAL, undefined],
+		["a trailing slash", `${LOCAL}/`, TOKEN],
+		["another port", "http://127.0.0.1:3101", TOKEN],
+		["another name", "http://localhost:3100", TOKEN],
+		["a LAN address", "http://192.168.1.5:3100", TOKEN],
+		["https", "https://127.0.0.1:3100", TOKEN],
+		["a longer host", `${LOCAL}.example.com`, TOKEN],
+		["a short token", LOCAL, TOKEN.slice(0, -1)],
+		["a long token", LOCAL, `${TOKEN}t`],
+		["a pairing token", LOCAL, `waw_pair_${"t".repeat(43)}`],
+		["a padded token", LOCAL, ` ${TOKEN}`],
+	])("REQ-007 AC-28 localServer refuses %s", (_name, url, token) => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_URL", url);
+		setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_TOKEN", token);
+
+		expect(localServer()).toBeNull();
+	});
+
+	it("REQ-007 AC-28 the QR fixtures are a non-pairing code and a pairing link to a closed loopback port", () => {
+		expect(scannedInput(NOT_PAIRING_QR)).toBeNull();
+		expect(scannedInput(UNREACHABLE_PAIRING_QR)).toEqual({
+			kind: "pairing",
+			link: UNREACHABLE_PAIRING_QR,
+			host: "localhost:1",
+		});
+	});
+
+	it.each(["granted", "denied"] as const)(
+		"REQ-007 AC-28 the simulated camera reports %s",
+		(status) => {
+			expect(simulatedCamera(status).usePermission()[0]).toEqual({
+				status,
+				canAskAgain: status === "granted",
+			});
+		},
+	);
+
+	it.each([
+		["connect", ["Connect to your server", "Server reachable · API v1"]],
+		["scan-qr", ["Scan the QR code", "Simulated camera"]],
+		["scan-qr-denied", ["Camera access is off", "Open Settings"]],
+		["update-server", ["Your server needs an update", "API v2"]],
+	] as const)(
+		"REQ-007 AC-28 DevScreen shows the %s fixture",
+		async (name, texts) => {
+			await render(
+				createElement(DevScreen, { screen: name, onBack: jest.fn() }),
+			);
+
+			for (const text of texts) {
+				expect(await screen.findByText(text)).toBeOnTheScreen();
+			}
+		},
+	);
+
+	it.each([
+		["scan-qr", "Back"],
+		["scan-qr-denied", "Enter URL manually"],
+		["update-server", "Continue with limited features"],
+		["connect", "Scan QR code"],
+	] as const)(
+		"REQ-007 AC-28 DevScreen leaves %s through %s",
+		async (name, button) => {
+			const onBack = jest.fn();
+			await render(createElement(DevScreen, { screen: name, onBack }));
+
+			await fireEvent.press(screen.getByRole("button", { name: button }));
+
+			expect(onBack).toHaveBeenCalledTimes(1);
+		},
+	);
+});

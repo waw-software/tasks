@@ -1,5 +1,10 @@
+import { MAX_REPLY_BYTES } from "@waw/api-contract/connect";
+import {
+	currentDevice,
+	mintDevice,
+	revokeDevice,
+} from "@waw/api-contract/connection";
 import { describe, expect, it } from "vitest";
-import { currentDevice, mintDevice, revokeDevice } from "./device-api";
 import type { HttpReply, RequestFn, RequestInitLike } from "./types";
 
 const SERVER = "https://tasks.example";
@@ -21,19 +26,31 @@ function fakeRequest(reply: () => Promise<HttpReply>) {
 }
 
 const answers = (status: number, body: unknown) =>
-	fakeRequest(async () => ({ status, json: async () => body }));
+	fakeRequest(async () => new Response(JSON.stringify(body), { status }));
 
 /** The WAW server's answer to a token it refuses. */
 const refused = () => answers(401, { error: "unauthorized" });
 
 /** A reply whose body cannot be read: reading it would end as unreachable. */
 const unreadable = (status: number) =>
-	fakeRequest(async () => ({
-		status,
-		json: async () => {
-			throw new Error("body not readable");
-		},
-	}));
+	fakeRequest(
+		async () =>
+			new Response(
+				new ReadableStream({
+					pull(controller) {
+						controller.error(new Error("body not readable"));
+					},
+				}),
+				{ status },
+			),
+	);
+
+/** A status such as 204, which has no body. */
+const noBody = (status: number) =>
+	fakeRequest(async () => new Response(null, { status }));
+
+/** Makes a valid body longer than the reply limit. */
+const padding = "x".repeat(MAX_REPLY_BYTES);
 
 const failing = () =>
 	fakeRequest(async () => {
@@ -127,7 +144,7 @@ describe("mintDevice", () => {
 describe("revokeDevice", () => {
 	it("REQ-007 AC-28: revoke deletes the device by id", async () => {
 		const { signal } = new AbortController();
-		const ok = unreadable(204);
+		const ok = noBody(204);
 
 		expect(await revokeDevice(ok.request, signal, SERVER, TOKEN, ID)).toEqual({
 			ok: true,
@@ -145,7 +162,7 @@ describe("revokeDevice", () => {
 		]);
 		expect(ok.calls[0]?.init.signal).toBe(signal);
 
-		const encoded = unreadable(204);
+		const encoded = noBody(204);
 		await revokeDevice(encoded.request, signal, SERVER, TOKEN, "a/b?c");
 		expect(encoded.calls.map((call) => call.url)).toEqual([
 			"https://tasks.example/tokens/a%2Fb%3Fc",
@@ -162,6 +179,47 @@ describe("revokeDevice", () => {
 				await revokeDevice(fake.request, signal, SERVER, TOKEN, ID),
 			).toEqual(expected);
 		}
+	});
+});
+
+describe("the reply limit", () => {
+	it("REQ-007 AC-28 an oversized valid mint reply is invalid-response", async () => {
+		const { signal } = new AbortController();
+		const fake = answers(201, { id: ID, token: MINTED_TOKEN, padding });
+
+		expect(await mintDevice(fake.request, signal, SERVER, TOKEN)).toEqual(
+			INVALID,
+		);
+	});
+
+	it("REQ-007 AC-28 an oversized valid refusal is not a refusal", async () => {
+		const { signal } = new AbortController();
+		const fake = answers(401, { error: "unauthorized", padding });
+
+		expect(await currentDevice(fake.request, signal, SERVER, TOKEN)).toEqual(
+			INVALID,
+		);
+	});
+
+	it("REQ-007 AC-28 a body skipped by its status is disposed", async () => {
+		const { signal } = new AbortController();
+		let disposed = false;
+		const fake = fakeRequest(
+			async () =>
+				new Response(
+					new ReadableStream({
+						cancel() {
+							disposed = true;
+						},
+					}),
+					{ status: 500 },
+				),
+		);
+
+		expect(await revokeDevice(fake.request, signal, SERVER, TOKEN, ID)).toEqual(
+			INVALID,
+		);
+		expect(disposed).toBe(true);
 	});
 });
 
