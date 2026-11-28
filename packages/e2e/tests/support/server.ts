@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
+import { redact } from "../../src/redact.ts";
 
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
 
@@ -156,7 +157,7 @@ export function spawnServer(
 		closed.then((code) => {
 			reject(
 				new Error(
-					`The server exited with code ${code} before listening:\n${output}`,
+					`The server exited with code ${code} before listening:\n${redact(output)}`,
 				),
 			);
 		}, reject);
@@ -170,13 +171,15 @@ export function spawnServer(
 			withDeadline(
 				listenUrl,
 				timeoutMs,
-				() => `The server did not listen within ${timeoutMs} ms:\n${output}`,
+				() =>
+					`The server did not listen within ${timeoutMs} ms:\n${redact(output)}`,
 			),
 		exited: (timeoutMs = 30_000) =>
 			withDeadline(
 				closed,
 				timeoutMs,
-				() => `The server did not exit within ${timeoutMs} ms:\n${output}`,
+				() =>
+					`The server did not exit within ${timeoutMs} ms:\n${redact(output)}`,
 			),
 		async stop() {
 			child.kill("SIGTERM");
