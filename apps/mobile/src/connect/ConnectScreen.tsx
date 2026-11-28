@@ -1,4 +1,8 @@
-import type { ConnectError, ConnectInput } from "@waw/api-contract/connect";
+import {
+	type ConnectError,
+	type ConnectInput,
+	normalizeServerOrigin,
+} from "@waw/api-contract/connect";
 import type { ClientConnection } from "@waw/api-contract/connection";
 import { theme } from "@waw/design-tokens";
 import { useState } from "react";
@@ -12,7 +16,6 @@ import {
 	holdsCredential,
 	isPairingText,
 	MAX_INPUT_LENGTH,
-	probeTarget,
 	TOKEN_ERRORS,
 } from "./connect-text";
 import { type ProbeState, useServerProbe } from "./useServerProbe";
@@ -45,6 +48,15 @@ function probeBanner(
 	}
 }
 
+/**
+ * The server `address` names, or null. Unlike a probe target, it is also given
+ * for an origin that is never probed.
+ */
+function canonicalOrigin(address: string): string | null {
+	const origin = normalizeServerOrigin(address);
+	return origin.ok ? origin.value : null;
+}
+
 /** The app mark and name above a connect screen. */
 export function Brand(): React.JSX.Element {
 	return (
@@ -73,7 +85,7 @@ export function ConnectScreen({
 	// What is typed, the token and the pairing link included, lives in this state only.
 	const [address, setAddress] = useState(initialServerUrl);
 	const [token, setToken] = useState("");
-	// The server the address named at the last token edit or submit, if it named one.
+	// The server the address last named at a token edit or submit, if it named one.
 	const [tokenOrigin, setTokenOrigin] = useState<string | null>(null);
 	const status = probeBanner(useServerProbe(address, probe, probeDelayMs));
 
@@ -91,22 +103,29 @@ export function ConnectScreen({
 	const errorText = error ? connectErrorText(error) : undefined;
 	const underToken = !pairing && error !== undefined && TOKEN_ERRORS.has(error);
 
+	// An address that names no server keeps the token bound to the earlier one.
+	const bindToken = () => {
+		const origin = canonicalOrigin(address);
+		if (origin !== null) setTokenOrigin(origin);
+	};
+
 	const submit = () => {
-		if (input.kind === "manual") setTokenOrigin(probeTarget(address));
+		if (input.kind === "manual") bindToken();
 		onSubmit(input);
 	};
 
 	const editToken = (value: string) => {
 		setToken(value);
-		setTokenOrigin(probeTarget(address));
+		if (value === "") setTokenOrigin(null);
+		else bindToken();
 	};
 
 	// A token typed for one server is never offered to another.
 	const editAddress = (value: string) => {
 		setAddress(value);
-		const target = probeTarget(value);
+		const origin = canonicalOrigin(value);
 		const otherServer =
-			tokenOrigin !== null && target !== null && target !== tokenOrigin;
+			tokenOrigin !== null && origin !== null && origin !== tokenOrigin;
 		if (isPairingText(value) || otherServer) {
 			setToken("");
 			setTokenOrigin(null);

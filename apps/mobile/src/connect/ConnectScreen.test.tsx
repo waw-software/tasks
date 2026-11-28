@@ -272,6 +272,33 @@ describe("ConnectScreen", () => {
 		expect(field(ACCESS_TOKEN).props.value).toBe("");
 	});
 
+	it("REQ-007 AC-28 the token is cleared when the address changes to another origin even when probing is suppressed", async () => {
+		const onSubmit = jest.fn();
+		await render(<ConnectScreen {...props({ onSubmit })} />);
+		await type(SERVER_URL, "https://a.example.com");
+		await type(ACCESS_TOKEN, TYPED_TOKEN);
+
+		await type(SERVER_URL, "https://waw_dev_x.example.com/");
+
+		expect(field(ACCESS_TOKEN).props.value).toBe("");
+		await fireEvent.press(connectButton());
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("REQ-007 AC-28 an address that names no server does not release the token to the next one", async () => {
+		await render(<ConnectScreen {...props()} />);
+		await type(SERVER_URL, SERVER);
+		await type(ACCESS_TOKEN, TYPED_TOKEN);
+
+		// Neither a submit nor a token edit here forgets which server it was for.
+		await type(SERVER_URL, "not an address");
+		await fireEvent.press(connectButton());
+		await type(ACCESS_TOKEN, `${TYPED_TOKEN}x`);
+		await type(SERVER_URL, "https://other.example.com");
+
+		expect(field(ACCESS_TOKEN).props.value).toBe("");
+	});
+
 	it("REQ-007 AC-28 clears a typed token when a pairing link is entered", async () => {
 		await render(<ConnectScreen {...props()} />);
 		await type(ACCESS_TOKEN, TYPED_TOKEN);
