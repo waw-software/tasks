@@ -664,6 +664,87 @@ describe("createDesktopConnection: session", () => {
 		expect(store.clears).toBe(0);
 	});
 
+	it("REQ-007 AC-28 a sign-out started before the quit still revokes and clears its record within the budget", async () => {
+		const { server, store } = setup();
+		const answered = gate();
+		// The reply to the revoke is held back until the test releases it.
+		const held: Transport = {
+			run: (exchange, options) =>
+				server.transport.run(
+					(request, signal) =>
+						exchange(async (url, init) => {
+							const reply = await request(url, init);
+							if (init.method === "DELETE") await answered.passed;
+							return reply;
+						}, signal),
+					options,
+				),
+		};
+		const connection = createDesktopConnection({ store, transport: held });
+		expect(await connection.load()).toMatchObject({ ok: true });
+		server.requests.length = 0;
+		vi.useFakeTimers();
+		const signingOut = connection.signOut();
+		const revoke = await server.observed(REVOKE_ROUTE);
+
+		const outcome = track(connection.discard(3000));
+		await vi.advanceTimersByTimeAsync(10);
+
+		expect(outcome()).toBe("pending");
+		expect(revoke.aborted).toBe(false);
+		answered.open();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(outcome()).toBe("resolved");
+		expect(await signingOut).toEqual(SIGNED_OUT);
+		expect(store.file()).toBeNull();
+		expect(calls(server.requests)).toEqual(REVOKE_CALLS);
+	});
+
+	it("REQ-007 AC-28 a sign-out that outlasts the quit budget does not hold the quit", async () => {
+		const { connection, routes, server, store } = setup();
+		expect(await connection.load()).toMatchObject({ ok: true });
+		server.requests.length = 0;
+		routes[REVOKE_ROUTE] = "hang";
+		vi.useFakeTimers();
+		const signingOut = connection.signOut();
+		await server.observed(REVOKE_ROUTE);
+
+		const outcome = track(connection.discard(3000));
+		await vi.advanceTimersByTimeAsync(2999);
+
+		expect(outcome()).toBe("pending");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(outcome()).toBe("resolved");
+		// Let the hanging revoke reach its own timeout.
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(await signingOut).toEqual(UNREACHABLE);
+		expect(store.file()).toEqual(STORED);
+	});
+
+	it("REQ-007 AC-28 a sign-out queued behind a check at quit sends nothing", async () => {
+		const { connection, routes, server, store } = setup();
+		expect(await connection.load()).toMatchObject({ ok: true });
+		server.requests.length = 0;
+		routes["GET /health"] = "hang";
+		vi.useFakeTimers();
+		const rechecked = connection.recheck();
+		// The load made the first health request.
+		await server.observed("GET /health", 2);
+		const signingOut = connection.signOut();
+
+		const outcome = track(connection.discard(3000));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(outcome()).toBe("resolved");
+		expect(await rechecked).toEqual(UNREACHABLE);
+		expect(await signingOut).toEqual(UNREACHABLE);
+		expect(calls(server.requests)).toEqual([
+			`GET ${ORIGIN}/tokens/current Bearer ${MINTED.token}`,
+			`GET ${ORIGIN}/health undefined`,
+		]);
+		expect(store.file()).toEqual(STORED);
+	});
+
 	it("REQ-007 AC-28 with the real store, a failed replacement whose temp removal stalls is revoked within the budget", async () => {
 		const dir = await realFs.mkdtemp(join(tmpdir(), "waw-session-"));
 		tempDirs.push(dir);

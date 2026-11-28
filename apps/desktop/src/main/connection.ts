@@ -45,6 +45,8 @@ export function createDesktopConnection(opts: {
 	let removalPending = false;
 	/** The removals in flight, which a quit waits for. */
 	const removals = new Set<Promise<boolean>>();
+	/** Settles with the sign-out that started before the quit; never rejects. */
+	let signingOut: Promise<void> | null = null;
 	let tail: Promise<unknown> = Promise.resolve();
 	/** Aborted once the quit starts: it cancels every run and refuses later ones. */
 	const quit = new AbortController();
@@ -169,6 +171,34 @@ export function createDesktopConnection(opts: {
 		return { ok: true, value: await view(credential, health.value) };
 	}
 
+	/** Revokes the device, then forgets the credential. */
+	async function endSession(options?: {
+		cancel: AbortSignal;
+	}): Promise<ConnectResult<null>> {
+		const credential = active;
+		const notRemoved = { ok: false, error: "storage" } as const;
+		if (credential === null) {
+			return !removalPending || (await removeRecord())
+				? signedOut()
+				: notRemoved;
+		}
+		const { serverUrl, token } = credential;
+		const device = await transport.run(
+			(request, signal) => currentDevice(request, signal, serverUrl, token),
+			options,
+		);
+		const revoked = device.ok
+			? await transport.run(
+					(request, signal) =>
+						revokeDevice(request, signal, serverUrl, token, device.id),
+					options,
+				)
+			: device;
+		// A token the server already refuses needs no revoke.
+		if (!revoked.ok && revoked.error !== "unauthorized") return revoked;
+		return (await forget(credential)) ? signedOut() : notRemoved;
+	}
+
 	return {
 		load: () =>
 			queued(async () => {
@@ -252,29 +282,18 @@ export function createDesktopConnection(opts: {
 			}),
 
 		signOut: () =>
-			queued(async () => {
-				const credential = active;
-				const notRemoved = { ok: false, error: "storage" } as const;
-				if (credential === null) {
-					return !removalPending || (await removeRecord())
-						? signedOut()
-						: notRemoved;
-				}
-				const { serverUrl, token } = credential;
-				const device = await transport.run(
-					(request, signal) => currentDevice(request, signal, serverUrl, token),
-					live,
-				);
-				const revoked = device.ok
-					? await transport.run(
-							(request, signal) =>
-								revokeDevice(request, signal, serverUrl, token, device.id),
-							live,
-						)
-					: device;
-				// A token the server already refuses needs no revoke.
-				if (!revoked.ok && revoked.error !== "unauthorized") return revoked;
-				return (await forget(credential)) ? signedOut() : notRemoved;
+			queued(() => {
+				// Queued but not started at the quit: its runs are refused.
+				if (quit.signal.aborted) return endSession(live);
+				// A sign-out the user started must not be undone by the quit, or the
+				// next launch signs them in again: its runs keep only their timeout,
+				// and the quit waits for it.
+				const step = endSession();
+				const done = () => {
+					signingOut = null;
+				};
+				signingOut = step.then(done, done);
+				return step;
 			}),
 
 		probe: async (text) => {
@@ -296,7 +315,7 @@ export function createDesktopConnection(opts: {
 		/**
 		 * Sets the quit barrier before it returns. It waits for no queued step: only
 		 * for the first save of the active credential, the revoke when that is not
-		 * saved, and the removals in flight.
+		 * saved, a sign-out already started, and the removals in flight.
 		 */
 		discard: (timeoutMs) => {
 			// The limit runs from this call.
@@ -344,6 +363,8 @@ export function createDesktopConnection(opts: {
 			const removed = async () => {
 				// The cleanup of a failed save starts when the save settles.
 				if (credential?.saving) await credential.saving;
+				// A started sign-out must finish: its removal begins only at its end.
+				if (signingOut) await signingOut;
 				while (removals.size > 0) await Promise.all([...removals]);
 			};
 			const done = Promise.all([revoke(), removed()]).then(() => undefined);
