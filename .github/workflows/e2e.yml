@@ -1,6 +1,7 @@
 # Builds and starts the real server, which serves the built web client, against the job's
-# Postgres service, then runs the Playwright end-to-end tests (scripts/env.sh e2e). The
-# failure artifact holds the Playwright output.
+# Postgres service, then runs the Playwright end-to-end tests (scripts/env.sh e2e) and the
+# Electron desktop journeys (playwright.electron.config.ts). The failure artifact holds the web
+# tests' Playwright output; the Electron run uploads nothing.
 name: e2e
 
 on:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   e2e:
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -39,6 +40,42 @@ jobs:
 
       - name: e2e
         run: scripts/env.sh e2e
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+      - name: electron prerequisites
+        # The setuid sandbox helper and the packages change the machine: disposable GitHub-hosted runners only.
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]; then
+            echo "The Electron journeys need a disposable GitHub-hosted runner." >&2
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11 libsecret-1-0 xvfb
+          scripts/project/pnpm.sh --filter @waw/desktop exec install-electron
+          helper=$(node -p "require('path').join(require('path').dirname(require.resolve('electron/package.json', { paths: ['apps/desktop'] })), 'dist', 'chrome-sandbox')")
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          scripts/project/pnpm.sh --filter @waw/api-contract --filter @waw/core-worker --filter @waw/core-server --filter @waw/web --filter @waw/desktop build
+
+      - name: electron e2e
+        run: |
+          keyring="$RUNNER_TEMP/waw-keyring"
+          log="$RUNNER_TEMP/waw-electron.log"
+          mkdir -m 700 -p "$keyring/data" "$keyring/run"
+          export XDG_DATA_HOME="$keyring/data" XDG_RUNTIME_DIR="$keyring/run"
+          status=0
+          dbus-run-session -- bash -c '
+            set -euo pipefail
+            openssl rand -hex 16 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            gnome-keyring-daemon --start --components=secrets >/dev/null
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+              scripts/project/pnpm.sh --filter @waw/e2e exec playwright test --config playwright.electron.config.ts
+          ' > "$log" 2>&1 || status=$?
+          sed -E 's/waw_[a-z]+_[A-Za-z0-9_-]+/<credential>/g' "$log"
+          rm -f "$log"
+          rm -rf "$keyring"
+          exit "$status"
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
