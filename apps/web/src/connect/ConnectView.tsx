@@ -33,7 +33,7 @@ const columnStyle: React.CSSProperties = {
 	gap: theme.space.dialogPadding,
 };
 
-function Brand() {
+export function Brand() {
 	return (
 		<div
 			style={{
