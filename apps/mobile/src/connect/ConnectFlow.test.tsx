@@ -1,0 +1,970 @@
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { Text } from "react-native";
+import { ConnectFlow, type FlowControl } from "./ConnectFlow";
+import type { CameraPort } from "./camera-port";
+import {
+	connectErrorText,
+	KEYCHAIN_UNREADABLE,
+	NOT_A_PAIRING_CODE,
+} from "./connect-text";
+import { type ExpoFetchLike, mobileFetch } from "./reply-fetch";
+import { createStartup, type Startup } from "./startup";
+import type { SecureStoreApi } from "./types";
+
+// Every case passes its own fetch: the native module is never reached.
+jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
+
+const KEY = "waw.connection.v1";
+const SERVER = "https://tasks.example";
+// Synthetic credentials: shaped like real ones, accepted by no server.
+const SAVED_TOKEN = `waw_dev_${"S".repeat(43)}`;
+const TYPED_TOKEN = `waw_dev_${"T".repeat(43)}`;
+const NEW_TOKEN = `waw_dev_${"N".repeat(43)}`;
+const PAIRING_TOKEN = `waw_pair_${"P".repeat(43)}`;
+const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
+const TOKENS = [SAVED_TOKEN, TYPED_TOKEN, NEW_TOKEN, PAIRING_TOKEN];
+const ID = "11111111-1111-4111-8111-111111111111";
+const HEALTH = { apiVersion: 1, capabilities: ["connect"] };
+const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
+const SAVED_ITEM = JSON.stringify({
+	v: 1,
+	serverUrl: SERVER,
+	token: SAVED_TOKEN,
+	limitedAck: null,
+});
+
+const FAILED = "Something went wrong. Try again.";
+const SIGN_OUT_FAILED = "Sign-out failed. Try again.";
+const UNREACHABLE = "Can't reach the server";
+const CONNECT_TITLE = "Connect to your server";
+const SCAN_TITLE = "Scan the QR code";
+const UPDATE_TITLE = "Your server needs an update";
+const NOT_SAVED = "This phone could not save the connection";
+const CONNECTING = "Connecting to tasks.example…";
+/** An error text that must never be shown: it names a credential. */
+const SECRET_ERROR = `refused ${SERVER} Bearer ${SAVED_TOKEN}`;
+
+/** The Keychain boundary; a case says which operations it refuses. */
+function fakeSecureStore(item?: string) {
+	const items = new Map<string, string>();
+	if (item !== undefined) items.set(KEY, item);
+	const refused = { get: false, set: false };
+	const api: SecureStoreApi = {
+		async getItemAsync(key) {
+			if (refused.get) throw new Error("get refused");
+			return items.get(key) ?? null;
+		},
+		async setItemAsync(key, value) {
+			if (refused.set) throw new Error("set refused");
+			items.set(key, value);
+		},
+		async deleteItemAsync(key) {
+			items.delete(key);
+		},
+	};
+	return { items, refused, api };
+}
+
+type Route = () => Response | Promise<Response>;
+
+const json = (status: number, body: unknown) => () =>
+	new Response(JSON.stringify(body), { status });
+const noContent: Route = () => new Response(null, { status: 204 });
+const down: Route = () => {
+	throw new Error("network down");
+};
+
+/** The server boundary: raw replies by request line; a case replaces some. */
+function fakeServer() {
+	const requests: string[] = [];
+	const routes: Record<string, Route> = {
+		"GET /health": json(200, HEALTH),
+		"GET /tokens/current": json(200, { id: ID }),
+		"POST /tokens": json(201, { id: ID, token: NEW_TOKEN }),
+		"POST /tokens/pairing/redeem": json(201, { id: ID, token: NEW_TOKEN }),
+		[`DELETE /tokens/${ID}`]: noContent,
+	};
+	const reply: ExpoFetchLike = async (url, init) => {
+		const line = `${init.method} ${url.slice(SERVER.length)}`;
+		requests.push(line);
+		const route = routes[line];
+		if (!route) throw new Error("no such route");
+		return route();
+	};
+	/** How often a request line was sent. */
+	const sent = (line: string) => requests.filter((r) => r === line).length;
+	/** Holds one route until the test answers it. */
+	function hold(line: string) {
+		let answer: (route: Route) => void = () => {};
+		const held = new Promise<Route>((resolve) => {
+			answer = resolve;
+		});
+		routes[line] = async () => (await held)();
+		return (route: Route) =>
+			act(async () => {
+				answer(route);
+				await settle();
+			});
+	}
+	return {
+		requests,
+		routes,
+		sent,
+		hold,
+		fetch: mobileFetch(reply, "stream"),
+	};
+}
+
+/** Lets every queued step of the connection finish. */
+async function settle() {
+	for (let turn = 0; turn < 5; turn += 1) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+}
+
+const REDEEM = "POST /tokens/pairing/redeem";
+const REVOKE = `DELETE /tokens/${ID}`;
+
+type PreviewProps = React.ComponentProps<CameraPort["Preview"]>;
+
+// The props of the preview rendered last, through which a test plays the camera.
+let preview: PreviewProps | undefined;
+
+function FakePreview(props: PreviewProps) {
+	preview = props;
+	return <Text>fake preview</Text>;
+}
+
+const camera: CameraPort = {
+	usePermission: () => [
+		{ status: "granted", canAskAgain: true },
+		async () => undefined,
+		async () => undefined,
+	],
+	Preview: FakePreview,
+};
+
+type Rejecting =
+	| "load"
+	| "submit"
+	| "recheck"
+	| "acknowledgeLimited"
+	| "signOut";
+
+type Options = {
+	item?: string;
+	appApiVersion?: number;
+	onOpenGallery?: () => void;
+};
+
+function world({ item }: Options = {}) {
+	const keychain = fakeSecureStore(item);
+	const server = fakeServer();
+	/** The operations of the connection that reject while named here. */
+	const rejecting = new Set<Rejecting>();
+	const start = jest.fn((): Startup => {
+		const startup = createStartup({
+			secureStore: keychain.api,
+			fetch: server.fetch,
+		});
+		const real = startup.connection;
+		const broken = <A extends unknown[], T>(
+			name: Rejecting,
+			operation: (...args: A) => Promise<T>,
+		) => {
+			return async (...args: A): Promise<T> => {
+				if (rejecting.has(name)) throw new Error(SECRET_ERROR);
+				return operation(...args);
+			};
+		};
+		return {
+			...startup,
+			connection: {
+				...real,
+				load: broken("load", real.load),
+				submit: broken("submit", real.submit),
+				recheck: broken("recheck", real.recheck),
+				acknowledgeLimited: broken(
+					"acknowledgeLimited",
+					real.acknowledgeLimited,
+				),
+				signOut: broken("signOut", real.signOut),
+			},
+		};
+	});
+	return { keychain, server, rejecting, start };
+}
+
+async function open(options: Options = {}, given = world(options)) {
+	const control: { current?: FlowControl } = {};
+	const { appApiVersion, onOpenGallery } = options;
+	const view = await render(
+		<ConnectFlow
+			start={given.start}
+			camera={camera}
+			onControl={(c) => {
+				control.current = c;
+			}}
+			{...(appApiVersion === undefined ? {} : { appApiVersion })}
+			{...(onOpenGallery === undefined ? {} : { onOpenGallery })}
+		/>,
+	);
+	await flush();
+	/** Calls handlers of the newest control, in one tick. */
+	async function drive(use: (c: FlowControl) => void) {
+		await act(async () => {
+			if (control.current) use(control.current);
+			await settle();
+		});
+	}
+	return { ...given, view, control, drive };
+}
+
+function flush() {
+	return act(settle);
+}
+
+function button(name: string) {
+	return screen.getByRole("button", { name });
+}
+
+async function press(name: string) {
+	await fireEvent.press(button(name));
+	await flush();
+}
+
+async function type(label: string, value: string) {
+	await fireEvent.changeText(screen.getByTestId(`input-${label}`), value);
+}
+
+async function scanCode(...codes: string[]) {
+	await act(async () => {
+		for (const code of codes) preview?.onScanned(code);
+		await settle();
+	});
+}
+
+async function fillManual() {
+	await type("Server URL", SERVER);
+	await type("Access token", TYPED_TOKEN);
+}
+
+function expectConnect() {
+	expect(screen.getByRole("header", { name: CONNECT_TITLE })).toBeOnTheScreen();
+}
+
+function expectShell() {
+	expect(button("Sign out")).toBeOnTheScreen();
+}
+
+/** Every string that is drawn or read out. A field's value is not part of it. */
+function exposedStrings(node: unknown): string[] {
+	if (typeof node === "string") return [node];
+	if (Array.isArray(node)) return node.flatMap(exposedStrings);
+	if (node === null || typeof node !== "object") return [];
+	const { props: own = {}, children } = node as {
+		props?: Record<string, unknown>;
+		children?: unknown;
+	};
+	const read = [
+		own.accessibilityLabel,
+		own.accessibilityHint,
+		own.accessibilityValue,
+		own.placeholder,
+	].flatMap((value) => (value === undefined ? [] : [JSON.stringify(value)]));
+	// Neighbouring strings are one line on screen.
+	const joined =
+		Array.isArray(children) &&
+		children.every((child) => typeof child === "string")
+			? [children.join("")]
+			: exposedStrings(children);
+	return [...read, ...joined];
+}
+
+const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
+let consoles: jest.SpyInstance[] = [];
+
+beforeEach(() => {
+	preview = undefined;
+	consoles = CONSOLE.map((name) => jest.spyOn(console, name));
+});
+
+afterEach(() => {
+	for (const spy of consoles) expect(spy).not.toHaveBeenCalled();
+	jest.restoreAllMocks();
+});
+
+describe("ConnectFlow at start", () => {
+	it("REQ-007 AC-28 restores a saved connection and opens the app", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+
+		expectShell();
+		expect(server.requests).toEqual(["GET /tokens/current", "GET /health"]);
+		expect(screen.queryByText(NOT_SAVED)).toBeNull();
+		expect(screen.queryByText(UPDATE_TITLE)).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Component gallery" }),
+		).toBeNull();
+	});
+
+	it("REQ-007 AC-28 passes the gallery button to the app only when given", async () => {
+		const onOpenGallery = jest.fn();
+		await open({ item: SAVED_ITEM, onOpenGallery });
+
+		await press("Component gallery");
+
+		expect(onOpenGallery).toHaveBeenCalledTimes(1);
+	});
+
+	it("REQ-007 AC-28 shows Connect when nothing is saved", async () => {
+		const { server } = await open();
+
+		expectConnect();
+		expect(server.requests).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 an unreadable Keychain shows its message, and Try again starts a fresh adapter", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.keychain.refused.get = true;
+		const { keychain, start, control } = await open({}, given);
+
+		expect(screen.getByText(KEYCHAIN_UNREADABLE)).toBeOnTheScreen();
+		expect(control.current?.screen).toBe("keychain");
+		expect(screen.queryByRole("header", { name: CONNECT_TITLE })).toBeNull();
+		expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
+		expect(start).toHaveBeenCalledTimes(1);
+
+		keychain.refused.get = false;
+		await press("Try again");
+
+		expect(start).toHaveBeenCalledTimes(2);
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 the server's own 401 at start forgets the connection and shows Connect", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /tokens/current"] = json(401, {
+			error: "unauthorized",
+		});
+		const { keychain } = await open({}, given);
+
+		expectConnect();
+		expect([...keychain.items]).toEqual([]);
+	});
+
+	it.each<[string, Route, string]>([
+		["an unreachable server", down, UNREACHABLE],
+		["a proxy 401", () => new Response("<html>", { status: 401 }), FAILED],
+	])(
+		"REQ-007 AC-28 %s at start offers Try again, which keeps and restores the connection",
+		async (_name, route, message) => {
+			const given = world({ item: SAVED_ITEM });
+			given.server.routes["GET /tokens/current"] = route;
+			const { keychain, server, start, control } = await open({}, given);
+
+			expect(screen.getByText(message)).toBeOnTheScreen();
+			expect(control.current?.screen).toBe("retry");
+			expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
+
+			server.routes["GET /tokens/current"] = json(200, { id: ID });
+			await press("Try again");
+
+			expectShell();
+			expect(start).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("REQ-007 AC-28 the retry screen offers Connect to another server", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /tokens/current"] = down;
+		await open({}, given);
+
+		await press("Connect to another server");
+
+		expectConnect();
+		expect(screen.queryByText(UNREACHABLE)).toBeNull();
+	});
+});
+
+describe("ConnectFlow connect and scan", () => {
+	it("REQ-007 AC-28 a manual submit connects and saves the phone's own token", async () => {
+		const { keychain, server } = await open();
+		await fillManual();
+
+		await press("Connect");
+
+		expectShell();
+		expect(server.sent("POST /tokens")).toBe(1);
+		expect(keychain.items.get(KEY)).toContain(NEW_TOKEN);
+	});
+
+	it("REQ-007 AC-28 a failed manual submit shows its error on Connect and keeps the typed values", async () => {
+		const { server } = await open();
+		server.routes["GET /tokens/current"] = json(401, {
+			error: "unauthorized",
+		});
+		await fillManual();
+
+		await press("Connect");
+
+		expectConnect();
+		expect(
+			screen.getByText(connectErrorText("unauthorized")),
+		).toBeOnTheScreen();
+		expect(screen.getByTestId("input-Access token").props.value).toBe(
+			TYPED_TOKEN,
+		);
+		expect(button("Connect")).toBeEnabled();
+	});
+
+	it("REQ-007 AC-28 Connect is disabled while the submit is pending", async () => {
+		const { server } = await open();
+		const answer = server.hold("POST /tokens");
+		await fillManual();
+
+		await press("Connect");
+
+		expect(button("Connect")).toBeDisabled();
+		expect(button("Scan QR code")).toBeDisabled();
+		await answer(json(201, { id: ID, token: NEW_TOKEN }));
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 a scan submits the pairing at once and shows the host", async () => {
+		const { server } = await open();
+		const answer = server.hold(REDEEM);
+		await press("Scan QR code");
+		expect(server.requests).toEqual([]);
+
+		await scanCode(PAIRING_LINK);
+
+		expect(screen.getByText(CONNECTING)).toBeOnTheScreen();
+		expect(server.sent(REDEEM)).toBe(1);
+		await answer(json(201, { id: ID, token: NEW_TOKEN }));
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 a QR that is no pairing code shows the message and submits nothing", async () => {
+		const { server } = await open();
+		await press("Scan QR code");
+
+		await scanCode("https://example.com/hello");
+
+		expect(screen.getByText(NOT_A_PAIRING_CODE)).toBeOnTheScreen();
+		expect(screen.getByRole("header", { name: SCAN_TITLE })).toBeOnTheScreen();
+		expect(server.requests).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 a failed pairing stays on Scan with its message, and a retry clears it", async () => {
+		const { server } = await open();
+		server.routes[REDEEM] = json(401, { error: "unauthorized" });
+		await press("Scan QR code");
+
+		await scanCode(PAIRING_LINK);
+
+		const message = connectErrorText("pairing-rejected");
+		expect(screen.getByText(message)).toBeOnTheScreen();
+		expect(screen.queryByText(CONNECTING)).toBeNull();
+		expect(screen.getByRole("header", { name: SCAN_TITLE })).toBeOnTheScreen();
+
+		const answer = server.hold(REDEEM);
+		await press("Scan again");
+		await scanCode(PAIRING_LINK);
+
+		expect(screen.queryByText(message)).toBeNull();
+		expect(screen.getByText(CONNECTING)).toBeOnTheScreen();
+		expect(server.sent(REDEEM)).toBe(2);
+		await answer(down);
+	});
+
+	it.each(["Back", "Enter URL manually"])(
+		"REQ-007 AC-28 %s with nothing pending returns to Connect",
+		async (name) => {
+			await open();
+			await press("Scan QR code");
+
+			await press(name);
+
+			expectConnect();
+			expect(button("Scan QR code")).toBeEnabled();
+		},
+	);
+});
+
+describe("ConnectFlow leaving Scan during a pending pairing", () => {
+	/** A scan whose redemption is held, left with `leave`. */
+	async function abandoned(leave = "Back") {
+		const flow = await open();
+		const answer = flow.server.hold(REDEEM);
+		await press("Scan QR code");
+		await scanCode(PAIRING_LINK);
+		await press(leave);
+		return { ...flow, answer };
+	}
+	const success = json(201, { id: ID, token: NEW_TOKEN });
+
+	it.each(["Back", "Enter URL manually"])(
+		"REQ-007 AC-28 %s during a pending scan shows Connect at once; Connect is disabled until it settles",
+		async (leave) => {
+			const { answer } = await abandoned(leave);
+
+			expectConnect();
+			await fillManual();
+			expect(button("Connect")).toBeDisabled();
+			expect(button("Scan QR code")).toBeDisabled();
+
+			await answer(json(401, { error: "unauthorized" }));
+
+			expect(button("Connect")).toBeEnabled();
+			expect(button("Scan QR code")).toBeEnabled();
+		},
+	);
+
+	it("REQ-007 AC-28 a deferred success after Back is signed out and Connect stays", async () => {
+		const { answer, server, keychain } = await abandoned();
+
+		await answer(success);
+
+		expectConnect();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+		expect(screen.queryByText(SIGN_OUT_FAILED)).toBeNull();
+		expect(server.sent(REVOKE)).toBe(1);
+		expect([...keychain.items]).toEqual([]);
+		await fillManual();
+		expect(button("Connect")).toBeEnabled();
+	});
+
+	it("REQ-007 AC-28 Connect stays disabled while the late sign-out runs", async () => {
+		const { answer, server } = await abandoned();
+		const revoke = server.hold(REVOKE);
+
+		await answer(success);
+
+		expectConnect();
+		await fillManual();
+		expect(button("Connect")).toBeDisabled();
+		expect(button("Scan QR code")).toBeDisabled();
+		await revoke(noContent);
+		expect(button("Connect")).toBeEnabled();
+	});
+
+	it("REQ-007 AC-28 a deferred success with a failing sign-out shows the shell with its message", async () => {
+		const { answer, server, keychain } = await abandoned();
+		server.routes[REVOKE] = json(500, {});
+
+		await answer(success);
+
+		expectShell();
+		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
+		expect(keychain.items.get(KEY)).toContain(NEW_TOKEN);
+
+		server.routes[REVOKE] = noContent;
+		await press("Sign out");
+		expectConnect();
+	});
+
+	it("REQ-007 AC-28 a deferred failure after Back leaves Connect without an error", async () => {
+		const { answer, server } = await abandoned();
+
+		await answer(json(401, { error: "unauthorized" }));
+
+		expectConnect();
+		expect(screen.queryByText(connectErrorText("pairing-rejected"))).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(
+			screen.getByTestId("input-Server URL").props.accessibilityHint,
+		).toBeUndefined();
+		expect(server.sent(REVOKE)).toBe(0);
+	});
+});
+
+describe("ConnectFlow in the app", () => {
+	it("REQ-007 AC-28 a connection that cannot be saved shows the not-saved warning", async () => {
+		const given = world();
+		given.keychain.refused.set = true;
+		await open({}, given);
+		await fillManual();
+
+		await press("Connect");
+
+		expectShell();
+		expect(screen.getByText(NOT_SAVED)).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-35 a server missing a capability shows the update screen", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+
+		await open({}, given);
+
+		expect(
+			screen.getByRole("header", { name: UPDATE_TITLE }),
+		).toBeOnTheScreen();
+		expect(screen.getByText("Connecting new devices")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+	});
+
+	it("REQ-010 AC-35 app version 2 with a version-1 server shows the update screen", async () => {
+		await open({ item: SAVED_ITEM, appApiVersion: 2 });
+
+		expect(
+			screen.getByRole("header", { name: UPDATE_TITLE }),
+		).toBeOnTheScreen();
+		expect(screen.getByLabelText("Your server: API v1")).toBeOnTheScreen();
+		expect(
+			screen.getByLabelText("This app supports: API v2"),
+		).toBeOnTheScreen();
+
+		await press("Continue with limited features");
+		expectShell();
+		expect(button("Check again")).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-35 Continue with limited features is remembered at the next start, and Check again on an updated server gives the full app", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const first = await open({}, given);
+
+		await press("Continue with limited features");
+		expectShell();
+		expect(button("Check again")).toBeOnTheScreen();
+		await first.view.unmount();
+
+		await open({}, given);
+		expectShell();
+		expect(
+			screen.queryByRole("button", {
+				name: "Continue with limited features",
+			}),
+		).toBeNull();
+
+		await press("Check again");
+		expect(button("Check again")).toBeOnTheScreen();
+
+		given.server.routes["GET /health"] = json(200, HEALTH);
+		await press("Check again");
+		expectShell();
+		expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+		expect(screen.queryByText(UPDATE_TITLE)).toBeNull();
+	});
+
+	it("REQ-010 AC-35 Check again on the update screen is disabled while pending and opens the full app once updated", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { server } = await open({}, given);
+		const answer = server.hold("GET /health");
+
+		await press("Check again");
+		expect(button("Check again")).toBeDisabled();
+		await answer(json(200, HEALTH));
+
+		expectShell();
+		expect(screen.queryByText(UPDATE_TITLE)).toBeNull();
+	});
+
+	it.each<[string, Route, string]>([
+		["the server's own 401", json(401, { error: "unauthorized" }), "connect"],
+		["an unreachable server", down, "update"],
+	])(
+		"REQ-010 AC-35 Check again answered by %s shows the %s screen",
+		async (_name, route, shown) => {
+			const given = world({ item: SAVED_ITEM });
+			given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+			const { server, control } = await open({}, given);
+			server.routes["GET /tokens/current"] = route;
+
+			await press("Check again");
+
+			expect(control.current?.screen).toBe(shown);
+		},
+	);
+
+	it("REQ-007 AC-28 Sign out revokes the token and shows Connect", async () => {
+		const { server, keychain } = await open({ item: SAVED_ITEM });
+
+		await press("Sign out");
+
+		expectConnect();
+		expect(server.sent(REVOKE)).toBe(1);
+		expect([...keychain.items]).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 a failed sign-out keeps the app with its message, which the next try clears", async () => {
+		const { server, keychain } = await open({ item: SAVED_ITEM });
+		server.routes[REVOKE] = json(500, {});
+
+		await press("Sign out");
+
+		expectShell();
+		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
+		expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
+
+		const revoke = server.hold(REVOKE);
+		await press("Sign out");
+		expect(screen.queryByText(SIGN_OUT_FAILED)).toBeNull();
+		expect(button("Sign out")).toBeDisabled();
+		await revoke(noContent);
+		expectConnect();
+	});
+});
+
+describe("ConnectFlow when a call rejects", () => {
+	/** The screen shows no part of the error that was thrown. */
+	function expectNoErrorText(view: { toJSON(): unknown }) {
+		const shown = exposedStrings(view.toJSON()).join("\n");
+		expect(shown).not.toContain("refused");
+		expect(shown).not.toContain(SAVED_TOKEN);
+	}
+
+	it("REQ-007 AC-28 a rejected load shows the generic failure with a working Try again", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.rejecting.add("load");
+		const { view, rejecting } = await open({}, given);
+
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expectNoErrorText(view);
+
+		rejecting.clear();
+		await press("Try again");
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 a rejected manual submit shows the generic failure and Connect works again", async () => {
+		const { view, rejecting } = await open();
+		rejecting.add("submit");
+		await fillManual();
+
+		await press("Connect");
+
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expectNoErrorText(view);
+		rejecting.clear();
+		await press("Connect");
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 a rejected scan submit stays on Scan with the generic failure", async () => {
+		const { view, rejecting } = await open();
+		rejecting.add("submit");
+		await press("Scan QR code");
+
+		await scanCode(PAIRING_LINK);
+
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expect(screen.queryByText(CONNECTING)).toBeNull();
+		expectNoErrorText(view);
+		rejecting.clear();
+		await press("Scan again");
+		await scanCode(PAIRING_LINK);
+		expectShell();
+	});
+
+	it("REQ-007 AC-28 a rejected abandoned submit leaves a usable Connect without an error", async () => {
+		const { server } = await open();
+		const answer = server.hold(REDEEM);
+		await press("Scan QR code");
+		await scanCode(PAIRING_LINK);
+		await press("Back");
+
+		await answer(down);
+
+		expectConnect();
+		await fillManual();
+		expect(button("Connect")).toBeEnabled();
+		expect(screen.queryByText(FAILED)).toBeNull();
+	});
+
+	it("REQ-010 AC-35 a rejected Check again shows the generic failure with a working Try again", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { view, rejecting } = await open({}, given);
+		rejecting.add("recheck");
+
+		await press("Check again");
+
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expectNoErrorText(view);
+		await press("Try again");
+		expect(
+			screen.getByRole("header", { name: UPDATE_TITLE }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-35 a rejected Continue still opens the limited app", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { view, rejecting } = await open({}, given);
+		rejecting.add("acknowledgeLimited");
+
+		await press("Continue with limited features");
+
+		expectShell();
+		expect(button("Check again")).toBeOnTheScreen();
+		expectNoErrorText(view);
+	});
+
+	it("REQ-007 AC-28 a rejected sign-out keeps a usable app with the sign-out message", async () => {
+		const { view, rejecting } = await open({ item: SAVED_ITEM });
+		rejecting.add("signOut");
+
+		await press("Sign out");
+
+		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
+		expect(button("Sign out")).toBeEnabled();
+		expectNoErrorText(view);
+	});
+});
+
+describe("ConnectFlow control", () => {
+	it("REQ-007 AC-28 the onControl handlers act like the buttons", async () => {
+		const { control, drive, server, keychain } = await open();
+		expect(control.current?.screen).toBe("connect");
+
+		await drive((c) => c.openScan());
+		expect(control.current?.screen).toBe("scan");
+
+		await drive((c) => c.back());
+		expect(control.current?.screen).toBe("connect");
+
+		await drive((c) => c.openScan());
+		await drive((c) => c.scan("https://example.com/hello"));
+		expect(screen.getByText(NOT_A_PAIRING_CODE)).toBeOnTheScreen();
+
+		server.routes["GET /health"] = json(200, OLD_HEALTH);
+		await drive((c) => c.scan(PAIRING_LINK));
+		expect(control.current?.screen).toBe("update");
+
+		await drive((c) => c.continueLimited());
+		expect(control.current?.screen).toBe("shell");
+
+		server.routes["GET /health"] = json(200, HEALTH);
+		await drive((c) => c.checkAgain());
+		expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+
+		await drive((c) => c.signOut());
+		expect(control.current?.screen).toBe("connect");
+		expect([...keychain.items]).toEqual([]);
+
+		await drive((c) =>
+			c.submit({ kind: "manual", serverUrl: SERVER, token: TYPED_TOKEN }),
+		);
+		expect(control.current?.screen).toBe("shell");
+	});
+
+	it("REQ-007 AC-28 the tryAgain handler acts like Try again", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.keychain.refused.get = true;
+		const { control, drive, keychain } = await open({}, given);
+		keychain.refused.get = false;
+
+		await drive((c) => c.tryAgain());
+
+		expect(control.current?.screen).toBe("shell");
+	});
+
+	it("REQ-007 AC-28 back during a pending scan abandons it, as the Back button does", async () => {
+		const { control, drive, server, keychain } = await open();
+		const answer = server.hold(REDEEM);
+		await drive((c) => c.openScan());
+		await drive((c) => c.scan(PAIRING_LINK));
+
+		await drive((c) => c.back());
+
+		expect(control.current?.screen).toBe("connect");
+		// A button that is disabled does nothing through its handler either.
+		await drive((c) => c.openScan());
+		await drive((c) =>
+			c.submit({ kind: "manual", serverUrl: SERVER, token: TYPED_TOKEN }),
+		);
+		expect(control.current?.screen).toBe("connect");
+		await answer(json(201, { id: ID, token: NEW_TOKEN }));
+		expect(control.current?.screen).toBe("connect");
+		expect(server.sent("POST /tokens")).toBe(0);
+		expect(server.sent(REVOKE)).toBe(1);
+		expect([...keychain.items]).toEqual([]);
+	});
+
+	it("REQ-007 AC-28 a handler for another screen does nothing", async () => {
+		const { control, drive, server, start } = await open({
+			item: SAVED_ITEM,
+		});
+		const before = [...server.requests];
+
+		for (const use of [
+			(c: FlowControl) => c.back(),
+			(c: FlowControl) => c.openScan(),
+			(c: FlowControl) => c.scan(PAIRING_LINK),
+			(c: FlowControl) => c.submit({ kind: "pairing", link: PAIRING_LINK }),
+			(c: FlowControl) => c.continueLimited(),
+			(c: FlowControl) => c.checkAgain(),
+			(c: FlowControl) => c.tryAgain(),
+		]) {
+			await drive(use);
+			expect(control.current?.screen).toBe("shell");
+		}
+
+		expect(server.requests).toEqual(before);
+		expect(start).toHaveBeenCalledTimes(1);
+
+		await drive((c) => c.signOut());
+		const after = server.requests.length;
+		await drive((c) => c.signOut());
+		expect(control.current?.screen).toBe("connect");
+		expect(server.requests).toHaveLength(after);
+	});
+
+	it("REQ-007 AC-28 a second submit or scan in the same tick sends nothing more", async () => {
+		const { drive, server } = await open();
+		const answer = server.hold(REDEEM);
+		await drive((c) => c.openScan());
+
+		await drive((c) => {
+			c.scan(PAIRING_LINK);
+			c.scan(PAIRING_LINK);
+		});
+
+		expect(server.sent(REDEEM)).toBe(1);
+		expect(server.sent("GET /health")).toBe(1);
+		await answer(down);
+	});
+});
+
+describe("ConnectFlow credentials", () => {
+	it("REQ-007 AC-28 the exact synthetic tokens are in no Text and no accessibility prop on any screen", async () => {
+		const { view, server } = await open();
+		const expectHidden = (mustShow: string) => {
+			const strings = exposedStrings(view.toJSON());
+			expect(strings).toContain(mustShow);
+			for (const token of TOKENS) {
+				expect(strings.filter((s) => s.includes(token))).toEqual([]);
+			}
+		};
+
+		server.routes["GET /tokens/current"] = json(401, {
+			error: "unauthorized",
+		});
+		await fillManual();
+		await press("Connect");
+		expectHidden(CONNECT_TITLE);
+		await type("Server URL", PAIRING_LINK);
+		expectHidden(CONNECT_TITLE);
+
+		await press("Scan QR code");
+		const answer = server.hold(REDEEM);
+		await scanCode(PAIRING_LINK);
+		expectHidden(CONNECTING);
+		await answer(json(401, { error: "unauthorized" }));
+		expectHidden(SCAN_TITLE);
+
+		server.routes[REDEEM] = json(201, { id: ID, token: NEW_TOKEN });
+		server.routes["GET /health"] = json(200, OLD_HEALTH);
+		await press("Scan again");
+		await scanCode(PAIRING_LINK);
+		expectHidden(UPDATE_TITLE);
+		await press("Continue with limited features");
+		expectHidden("WAW Tasks");
+		await press("Sign out");
+		expectHidden(CONNECT_TITLE);
+		// afterEach: no console method was called.
+	});
+});
