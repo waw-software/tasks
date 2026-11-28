@@ -113,6 +113,18 @@ describe("registerConnectHandlers", () => {
 		expect(result).toBe(answers.get("load"));
 	});
 
+	it.each<ConnectMethod>(["load", "recheck", "acknowledgeLimited", "signOut"])(
+		"REQ-007 AC-28: each argument-less call reaches its own connection method: %s",
+		async (method) => {
+			const { invoke, log, answers } = registered(true);
+
+			const result = await invoke(method, "extra");
+
+			expect(log).toStrictEqual([[method]]);
+			expect(result).toBe(answers.get(method));
+		},
+	);
+
 	it("REQ-007 AC-28: submit passes only the known fields", async () => {
 		const { invoke, log } = registered(true);
 		const known = { kind: "manual", serverUrl: "https://a.test", token: "t" };
