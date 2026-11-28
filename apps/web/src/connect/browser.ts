@@ -4,22 +4,22 @@ import {
 	type ConnectError,
 	type ConnectFetch,
 	type ConnectionView,
+	type ConnectReply,
 	type ConnectResult,
 	capabilityKey,
 	decodeDeviceIdentity,
+	discardReplyBody,
 	type HealthResponse,
 	isDeviceToken,
 	type LimitedAck,
 	normalizeServerOrigin,
 	probeHealth,
+	readReplyJson,
 	reconcileLimitedAck,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 
-type BrowserFetch = (
-	url: string,
-	init: RequestInit,
-) => Promise<{ status: number; json(): Promise<unknown> }>;
+type BrowserFetch = (url: string, init: RequestInit) => Promise<ConnectReply>;
 
 type AckStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -86,25 +86,25 @@ function ackStore(storage: AckStorage | null) {
 	};
 }
 
-async function refusal(response: {
-	json(): Promise<unknown>;
-}): Promise<ConnectError> {
+async function refusal(response: ConnectReply): Promise<ConnectError> {
 	try {
-		const body = (await response.json()) as { error?: unknown } | null;
-		if (body?.error === "https_required") return "https-required";
+		const read = await readReplyJson(response);
+		if (read.kind === "too-large") return "invalid-response";
+		if (read.kind === "json") {
+			const body = read.value as { error?: unknown } | null;
+			if (body?.error === "https_required") return "https-required";
+		}
 	} catch {
 		// A 403 without a readable body is a refused origin.
 	}
 	return "csrf-forbidden";
 }
 
-async function checkIdentity(response: {
-	json(): Promise<unknown>;
-}): Promise<Failure | null> {
-	const body = await response.json().catch(() => undefined);
-	return decodeDeviceIdentity(body) === null
-		? failure("invalid-response")
-		: null;
+async function checkIdentity(response: ConnectReply): Promise<Failure | null> {
+	const read = await readReplyJson(response).catch(() => undefined);
+	return read?.kind === "json" && decodeDeviceIdentity(read.value) !== null
+		? null
+		: failure("invalid-response");
 }
 
 export function createBrowserConnectAdapter(
@@ -139,7 +139,7 @@ export function createBrowserConnectAdapter(
 		path: string,
 		method: "GET" | "POST" | "DELETE",
 		headers: Record<string, string>,
-		read: (response: Awaited<ReturnType<BrowserFetch>>) => Promise<T>,
+		read: (response: ConnectReply) => Promise<T>,
 	): Promise<T | Failure> {
 		try {
 			return await bounded(async (signal) => {
@@ -152,6 +152,8 @@ export function createBrowserConnectAdapter(
 					signal,
 				});
 				const result = await read(response);
+				// Disposes of the body when the status alone decided; harmless after a read.
+				discardReplyBody(response);
 				return signal.aborted ? failure("unreachable") : result;
 			});
 		} catch {
