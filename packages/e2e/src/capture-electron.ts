@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { _electron } from "playwright";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { withCleanup } from "./cleanup.ts";
+import { type Guard, type Route, startGuard } from "./electron-guard.ts";
+import { type Desktop, launchDesktop, newProfile } from "./electron-launch.ts";
 
 export type ElectronCapture = {
 	id: string;
@@ -10,46 +11,29 @@ export type ElectronCapture = {
 	hash?: string;
 };
 
-const URL_TIMEOUT_MS = 15_000;
+export type CaptureDeps = {
+	newProfile(): Promise<string>;
+	startGuard(routes: readonly Route[]): Promise<Guard>;
+	launchDesktop(opts: Parameters<typeof launchDesktop>[0]): Promise<Desktop>;
+	removeProfile(dir: string): Promise<void>;
+};
+
 const HEADING_TIMEOUT_MS = 15_000;
-const POLL_MS = 100;
-const MISSING_BINARY =
-	"Electron binary missing: run pnpm --filter @waw/desktop exec install-electron";
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function resolveExecutable(desktopDir: string): string {
-	let electronDir: string;
-	try {
-		const require = createRequire(join(desktopDir, "package.json"));
-		electronDir = dirname(require.resolve("electron/package.json"));
-	} catch {
-		throw new Error(MISSING_BINARY);
-	}
-	const pathFile = join(electronDir, "path.txt");
-	if (!existsSync(pathFile)) {
-		throw new Error(MISSING_BINARY);
-	}
-	const executable = join(
-		electronDir,
-		"dist",
-		readFileSync(pathFile, "utf8").trim(),
-	);
-	if (!existsSync(executable)) {
-		throw new Error(MISSING_BINARY);
-	}
-	return executable;
-}
+const realDeps: CaptureDeps = {
+	newProfile,
+	startGuard,
+	launchDesktop,
+	removeProfile: (dir) => rm(dir, { recursive: true, force: true }),
+};
 
 export async function captureElectron(
 	item: ElectronCapture,
 	outDir: string,
 	repoRoot: string,
+	deps: CaptureDeps = realDeps,
 ): Promise<string> {
-	const desktopDir = join(repoRoot, "apps/desktop");
-	const mainFile = join(desktopDir, "out/main/index.js");
+	const mainFile = join(repoRoot, "apps/desktop/out/main/index.js");
 	if (!existsSync(mainFile)) {
 		throw new Error(
 			`desktop build missing: ${mainFile}; run pnpm --filter @waw/desktop build`,
@@ -61,25 +45,23 @@ export async function captureElectron(
 			`web build missing: ${webIndex}; run pnpm --filter @waw/web build`,
 		);
 	}
-	const executablePath = resolveExecutable(desktopDir);
 
-	const app = await _electron.launch({
-		executablePath,
-		args: [desktopDir],
-		cwd: desktopDir,
-	});
-	try {
-		const win = await app.firstWindow();
-		const expected = pathToFileURL(webIndex).href;
-		const deadline = Date.now() + URL_TIMEOUT_MS;
-		while (win.url() !== expected && Date.now() < deadline) {
-			await sleep(POLL_MS);
-		}
-		if (win.url() !== expected) {
-			throw new Error(
-				`desktop window loaded ${win.url()}, expected ${expected}`,
-			);
-		}
+	return withCleanup(async (defer) => {
+		// A temporary profile, never the user's own, and no way to any server.
+		const profile = await deps.newProfile();
+		defer(() => deps.removeProfile(profile));
+		const guard = await deps.startGuard([]);
+		defer(() => guard.close());
+		const desktop = await deps.launchDesktop({
+			repoRoot,
+			profile,
+			guard,
+			// A capture saves nothing, so Linux needs no keyring for it.
+			mode: process.platform === "linux" ? "basic" : "secure",
+		});
+		defer(() => desktop.close());
+
+		const { win } = desktop;
 		if (item.hash !== undefined) {
 			await win.evaluate((h) => {
 				window.location.hash = h;
@@ -91,7 +73,5 @@ export async function captureElectron(
 		const path = join(outDir, `${item.id}.actual.png`);
 		await win.screenshot({ path, animations: "disabled" });
 		return path;
-	} finally {
-		await app.close();
-	}
+	});
 }

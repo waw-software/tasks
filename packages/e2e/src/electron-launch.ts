@@ -1,0 +1,311 @@
+// Starts the built desktop app so that it can reach only what its guard proxy
+// allows, on a temporary profile and never on the real keychain. Every check
+// fails closed.
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, realpath, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { _electron, type ElectronApplication, type Page } from "playwright";
+import { withCleanup } from "./cleanup.ts";
+import type { Guard } from "./electron-guard.ts";
+import { redact } from "./redact.ts";
+
+export type StoreMode = "secure" | "basic";
+export type Desktop = {
+	app: ElectronApplication;
+	win: Page;
+	profile: string;
+	close(): Promise<void>;
+};
+
+const PROFILE_PREFIX = "waw-e2e-desktop-";
+const BAD_PROFILE = `launch: the profile must be a ${PROFILE_PREFIX} directory inside the temporary directory`;
+const MISSING_BINARY =
+	"Electron binary missing: run pnpm --filter @waw/desktop exec install-electron";
+// Loopback too: without <-loopback> Chromium would go there directly.
+const PROXY_PROBES = ["https://example.com/", "http://127.0.0.1:1/"];
+// Chromium's own requests, such as the component updater's on Linux, are no part
+// of the app under test: the guard would refuse them and fail the run.
+const NO_BACKGROUND_NETWORK = [
+	"--disable-background-networking",
+	"--disable-component-update",
+	"--disable-domain-reliability",
+	"--no-pings",
+	"--disable-sync",
+	"--metrics-recording-only",
+];
+/** 32 bytes in base64. */
+const SPKI_HASH = /^[A-Za-z0-9+/]{43}=$/;
+const URL_TIMEOUT_MS = 15_000;
+const POLL_MS = 100;
+
+export function storeSwitches(
+	platform: NodeJS.Platform,
+	mode: StoreMode,
+): string[] {
+	if (platform === "darwin" && mode === "secure") {
+		return ["--use-mock-keychain"];
+	}
+	if (platform === "linux") {
+		return [
+			`--password-store=${mode === "secure" ? "gnome-libsecret" : "basic"}`,
+		];
+	}
+	throw new Error(`unsupported store ${platform}/${mode}`);
+}
+
+export function expectedBackend(
+	platform: NodeJS.Platform,
+	mode: StoreMode,
+): string | null {
+	if (platform !== "linux") return null;
+	return mode === "secure" ? "gnome_libsecret" : "basic_text";
+}
+
+export async function newProfile(): Promise<string> {
+	return realpath(await mkdtemp(join(tmpdir(), PROFILE_PREFIX)));
+}
+
+export async function checkProfile(profile: string): Promise<string> {
+	const [path, temp] = await Promise.all([
+		// A path that resolves to nothing is no profile either.
+		realpath(profile).catch(() => null),
+		realpath(tmpdir()),
+	]);
+	if (
+		path === null ||
+		!path.startsWith(`${temp}${sep}`) ||
+		!basename(path).startsWith(PROFILE_PREFIX) ||
+		!(await stat(path)).isDirectory()
+	) {
+		throw new Error(BAD_PROFILE);
+	}
+	return path;
+}
+
+export function resolveExecutable(desktopDir: string): string {
+	let electronDir: string;
+	try {
+		const require = createRequire(join(desktopDir, "package.json"));
+		electronDir = dirname(require.resolve("electron/package.json"));
+	} catch {
+		throw new Error(MISSING_BINARY);
+	}
+	const pathFile = join(electronDir, "path.txt");
+	if (!existsSync(pathFile)) {
+		throw new Error(MISSING_BINARY);
+	}
+	const executable = join(
+		electronDir,
+		"dist",
+		readFileSync(pathFile, "utf8").trim(),
+	);
+	if (!existsSync(executable)) {
+		throw new Error(MISSING_BINARY);
+	}
+	return executable;
+}
+
+export function launchArgs(o: {
+	desktopDir: string;
+	profile: string;
+	guardUrl: string;
+	platform: NodeJS.Platform;
+	mode: StoreMode;
+	trustSpki?: string;
+}): string[] {
+	// One hash and nothing else: the switch takes a comma-separated list.
+	if (o.trustSpki !== undefined && !SPKI_HASH.test(o.trustSpki)) {
+		throw new Error("launch: trustSpki must be a SHA-256 hash in base64");
+	}
+	return [
+		o.desktopDir,
+		`--user-data-dir=${o.profile}`,
+		`--proxy-server=${o.guardUrl}`,
+		"--proxy-bypass-list=<-loopback>",
+		...storeSwitches(o.platform, o.mode),
+		...NO_BACKGROUND_NETWORK,
+		// From the first request on: a saved connection is checked as the page
+		// loads. It excuses certificate errors for the listed key alone.
+		...(o.trustSpki === undefined
+			? []
+			: [`--ignore-certificate-errors-spki-list=${o.trustSpki}`]),
+	];
+}
+
+/**
+ * A secure launch on Linux writes to whatever keyring the D-Bus session offers.
+ * CI sets the marker only inside the session it made for the run, so a direct
+ * run on someone's desktop never reaches their keyring.
+ */
+function assertPrivateKeyring(): void {
+	if (
+		process.env.WAW_E2E_PRIVATE_KEYRING !== "1" ||
+		!process.env.DBUS_SESSION_BUS_ADDRESS
+	) {
+		throw new Error(
+			'launch: a secure launch on Linux needs the private keyring session of the "electron e2e" step in .github/workflows/e2e.yml',
+		);
+	}
+}
+
+function redacted(error: unknown): Error {
+	return new Error(
+		redact(error instanceof Error ? error.message : String(error)),
+	);
+}
+
+async function waitForUrl(win: Page, expected: string): Promise<void> {
+	const deadline = Date.now() + URL_TIMEOUT_MS;
+	while (win.url() !== expected && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+	}
+	if (win.url() !== expected) {
+		throw new Error(
+			`launch: the window loaded ${win.url()}, expected ${expected}`,
+		);
+	}
+}
+
+function assertNothingRefused(guard: Guard): void {
+	const refused = guard.refused();
+	if (refused.length > 0) {
+		throw new Error(
+			`launch: guard refused ${refused.length} destination(s): ${refused.join(", ")}`,
+		);
+	}
+}
+
+/** The first window, once the app has proved to be cut off as asked. */
+async function isolatedWindow(
+	app: ElectronApplication,
+	expected: {
+		profile: string;
+		guard: Guard;
+		mode: StoreMode;
+		url: string;
+	},
+): Promise<Page> {
+	const win = await app.firstWindow();
+
+	const userData = await app.evaluate(({ app }) => app.getPath("userData"));
+	if (userData !== expected.profile) {
+		throw new Error(
+			`launch: userData is ${userData}, expected ${expected.profile}`,
+		);
+	}
+
+	const unsandboxed = await app.evaluate(({ app }) =>
+		app.commandLine.hasSwitch("no-sandbox"),
+	);
+	if (unsandboxed) {
+		throw new Error("launch: the Chromium sandbox is off (--no-sandbox)");
+	}
+
+	const proxies = await app.evaluate(
+		({ session }, urls) =>
+			Promise.all(urls.map((url) => session.defaultSession.resolveProxy(url))),
+		PROXY_PROBES,
+	);
+	const proxy = `PROXY ${new URL(expected.guard.url).host}`;
+	for (const [index, url] of PROXY_PROBES.entries()) {
+		if (proxies[index] !== proxy) {
+			throw new Error(
+				`launch: ${url} resolves to ${proxies[index]}, expected ${proxy}`,
+			);
+		}
+	}
+
+	// Only Linux has a choice of backends.
+	const backend = expectedBackend(process.platform, expected.mode);
+	if (backend !== null) {
+		const selected = await app.evaluate(({ safeStorage }) =>
+			safeStorage.getSelectedStorageBackend(),
+		);
+		if (selected !== backend) {
+			throw new Error(
+				`launch: the storage backend is ${selected}, expected ${backend}`,
+			);
+		}
+		if (
+			expected.mode === "secure" &&
+			!(await app.evaluate(({ safeStorage }) =>
+				safeStorage.isEncryptionAvailable(),
+			))
+		) {
+			throw new Error("launch: the secure store cannot encrypt");
+		}
+	}
+
+	await waitForUrl(win, expected.url);
+	assertNothingRefused(expected.guard);
+	return win;
+}
+
+/**
+ * `close()` closes the app and fails if the guard refused anything. The guard
+ * and the profile stay: whoever made them removes them.
+ */
+export async function launchDesktop(opts: {
+	repoRoot: string;
+	profile: string;
+	guard: Guard;
+	mode: StoreMode;
+	/** The base64 SHA-256 of the one public key to trust despite its certificate. */
+	trustSpki?: string;
+}): Promise<Desktop> {
+	const { guard, mode, trustSpki } = opts;
+	if (process.platform === "linux" && mode === "secure") {
+		assertPrivateKeyring();
+	}
+	const desktopDir = join(opts.repoRoot, "apps/desktop");
+	const mainFile = join(desktopDir, "out/main/index.js");
+	if (!existsSync(mainFile)) {
+		throw new Error(
+			`desktop build missing: ${mainFile}; run pnpm --filter @waw/desktop build`,
+		);
+	}
+	const webIndex = join(opts.repoRoot, "apps/web/dist/index.html");
+	if (!existsSync(webIndex)) {
+		throw new Error(
+			`web build missing: ${webIndex}; run pnpm --filter @waw/web build`,
+		);
+	}
+	const profile = await checkProfile(opts.profile);
+	const executablePath = resolveExecutable(desktopDir);
+	const args = launchArgs({
+		desktopDir,
+		profile,
+		guardUrl: guard.url,
+		platform: process.platform,
+		mode,
+		...(trustSpki !== undefined && { trustSpki }),
+	});
+
+	const app = await _electron
+		// Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
+		.launch({ executablePath, cwd: desktopDir, chromiumSandbox: true, args })
+		.catch((error: unknown) => {
+			throw redacted(error);
+		});
+	try {
+		const url = pathToFileURL(webIndex).href;
+		const win = await isolatedWindow(app, { profile, guard, mode, url });
+		return {
+			app,
+			win,
+			profile,
+			async close() {
+				await app.close();
+				assertNothingRefused(guard);
+			},
+		};
+	} catch (error) {
+		return withCleanup(async (defer) => {
+			defer(() => app.close());
+			throw redacted(error);
+		});
+	}
+}
