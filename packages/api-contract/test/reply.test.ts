@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
 	type ConnectReply,
 	discardReplyBody,
@@ -192,6 +192,8 @@ describe("reply reader", () => {
 	});
 
 	it("REQ-007 AC-28 a reply without a stream is limited by its UTF-8 size, not its length", async () => {
+		const parse = vi.spyOn(JSON, "parse");
+		onTestFinished(() => parse.mockRestore());
 		const euros = withPad("€".repeat(22_000));
 		expect(euros.length).toBeLessThan(MAX_REPLY_BYTES);
 		await expect(readReplyJson(reply({ text: euros }).reply)).resolves.toEqual({
@@ -207,6 +209,8 @@ describe("reply reader", () => {
 		await expect(
 			readReplyJson(reply({ text: withPad(`${pad}a`) }).reply),
 		).resolves.toEqual({ kind: "too-large" });
+		// Only the text within the limit ever reaches the parser.
+		expect(parse.mock.calls.map(([text]) => text)).toEqual([withPad(pad)]);
 
 		const declared = reply({
 			headers: { "content-length": "70000" },

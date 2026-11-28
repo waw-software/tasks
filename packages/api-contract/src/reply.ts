@@ -40,7 +40,11 @@ function releaseReader(reader: ConnectByteReader): void {
 	} catch {}
 }
 
-/** Disposes of a body that will not be read; best effort, never throws, never waits. */
+/**
+ * Disposes of a body that will not be read; best effort, never throws, never waits.
+ * Cancelling the body does not end the request on every platform (Electron's `net.fetch`
+ * keeps it open), so the caller aborts its signal once the exchange has settled.
+ */
 export function discardReplyBody(reply: ConnectReply): void {
 	try {
 		const { body } = reply;
@@ -133,6 +137,9 @@ async function readStream(
  * buffered the body, so it cannot cap transport memory, and it cannot check the original bytes
  * for invalid UTF-8.
  * The limit caps size, not time: the caller's signal must cover the read.
+ * Cancelling the body is best effort and does not end the request on every platform
+ * (Electron's `net.fetch` keeps it open), so the caller aborts its signal once the exchange
+ * has settled.
  */
 export async function readReplyJson(
 	reply: ConnectReply,

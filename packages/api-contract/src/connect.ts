@@ -56,6 +56,10 @@ export type ConnectResult<T> =
 	| { ok: true; value: T }
 	| { ok: false; error: ConnectError; health?: HealthResponse };
 
+/**
+ * The caller's signal must cover the body read and be aborted once the call has settled:
+ * cancelling a body does not end the request on every platform.
+ */
 export type ConnectFetch<Signal> = (
 	url: string,
 	init: {
