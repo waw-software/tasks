@@ -6,6 +6,16 @@
 		"orientation": "portrait",
 		"icon": "./assets/icon.png",
 		"userInterfaceStyle": "light",
+		"plugins": [
+			[
+				"expo-camera",
+				{
+					"cameraPermission": "Allow WAW Tasks to use the camera to scan the QR code on your server's setup page.",
+					"microphonePermission": false,
+					"recordAudioAndroid": false
+				}
+			]
+		],
 		"ios": {
 			"supportsTablet": true
 		},
