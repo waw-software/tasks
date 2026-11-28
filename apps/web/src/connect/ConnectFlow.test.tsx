@@ -9,10 +9,12 @@ import type {
 	ConnectInput,
 	ConnectionView,
 	ConnectResult,
+	DesktopBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { afterEach, expect, test } from "vitest";
 import { ConnectFlow } from "./ConnectFlow.tsx";
+import { createDesktopConnectAdapter } from "./desktop.ts";
 
 afterEach(cleanup);
 
@@ -331,4 +333,302 @@ test("the token never appears in the rendered output after sign-in", async () =>
 
 	expect(heading()).toBe("WAW Tasks");
 	expect(document.body.innerHTML).not.toContain(token);
+});
+
+const OWNER = `waw_dev_${"o".repeat(43)}`;
+const PAIR = `waw_pair_${"p".repeat(43)}`;
+const pairingLink = `${origin}/pair#token=${PAIR}`;
+const addressLabel = "Server URL or pairing link";
+const another = "Connect to another server";
+
+/** The desktop probe never answers here: these tests are about the flow. */
+const probe = () => new Promise<never>(() => {});
+
+async function openDesktop(adapter: WebConnectAdapter) {
+	await act(async () => {
+		render(<ConnectFlow adapter={adapter} probe={probe} />);
+	});
+}
+
+function addressField() {
+	return screen.getByLabelText<HTMLInputElement>(addressLabel);
+}
+
+function enterAddress(value: string) {
+	fireEvent.change(addressField(), { target: { value } });
+}
+
+function inputValues() {
+	return [...document.querySelectorAll("input")].map((input) => input.value);
+}
+
+function expectRetry(title: string) {
+	expect(screen.getByRole("status").textContent).toBe(title);
+	expect(button("Try again")).not.toBeNull();
+	expect(button(another)).not.toBeNull();
+}
+
+test("REQ-007 AC-28 desktop: URL and token reach the shell", async () => {
+	const { adapter, calls, inputs } = fakeAdapter({
+		load: [ok(null)],
+		submit: [ok(connection())],
+	});
+	await openDesktop(adapter);
+	expect(heading()).toBe("Connect to your server");
+	enterAddress(origin);
+	enterToken(OWNER);
+
+	await press("Connect");
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Sign out")).not.toBeNull();
+	expect(inputs).toEqual([{ kind: "manual", serverUrl: origin, token: OWNER }]);
+	expect(calls).toEqual(["load", "submit"]);
+});
+
+test("REQ-007 AC-28 typed values are gone when Connect closes", async () => {
+	const { adapter } = fakeAdapter({
+		load: [ok(null)],
+		submit: [ok(connection()), ok(connection())],
+		signOut: [ok(null), ok(null)],
+	});
+	await openDesktop(adapter);
+	const expectGone = () => {
+		expect(heading()).toBe("WAW Tasks");
+		for (const secret of [OWNER, PAIR]) {
+			expect(document.body.innerHTML).not.toContain(secret);
+			expect(inputValues().join()).not.toContain(secret);
+		}
+	};
+
+	enterAddress(origin);
+	enterToken(OWNER);
+	await press("Connect");
+	expectGone();
+	await press("Sign out");
+	expect(inputValues()).toEqual(["", ""]);
+
+	enterAddress(pairingLink);
+	await press("Connect");
+	expectGone();
+	await press("Sign out");
+	expect(inputValues()).toEqual(["", ""]);
+});
+
+test("REQ-007 AC-28 a rejected pairing link stays on Connect with its message", async () => {
+	const { adapter, inputs } = fakeAdapter({
+		load: [ok(null)],
+		submit: [{ ok: false, error: "pairing-rejected" }],
+	});
+	await openDesktop(adapter);
+	enterAddress(pairingLink);
+
+	await press("Connect");
+
+	expect(heading()).toBe("Connect to your server");
+	expect(screen.getByRole("alert").textContent).toBe(
+		"This pairing link is invalid, has expired, or has already been used. Issue a new one on the setup page.",
+	);
+	expect(addressField().value).toBe(pairingLink);
+	expect(inputs).toEqual([{ kind: "pairing", link: pairingLink }]);
+});
+
+test("REQ-007 AC-28 desktop: an unreachable server at load offers Connect to another server", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [{ ok: false, error: "unreachable" }],
+	});
+	await openDesktop(adapter);
+	expectRetry("Can't reach the server");
+
+	await press(another);
+
+	expect(heading()).toBe("Connect to your server");
+	expect(addressField().value).toBe("");
+	expect(calls).toEqual(["load"]);
+	cleanup();
+
+	await open(
+		fakeAdapter({ load: [{ ok: false, error: "unreachable" }] }).adapter,
+	);
+	expect(button("Try again")).not.toBeNull();
+	expect(button(another)).toBeNull();
+});
+
+test.each(["https-required", "csrf-forbidden", "storage"] as const)(
+	"REQ-007 AC-28 desktop: a load that fails with %s shows no web sign-in copy",
+	async (error) => {
+		const { adapter, calls } = fakeAdapter({
+			load: [{ ok: false, error }, ok(connection())],
+		});
+		await openDesktop(adapter);
+		expectRetry("Something went wrong. Try again.");
+
+		await press("Try again");
+
+		expect(heading()).toBe("WAW Tasks");
+		expect(calls).toEqual(["load", "load"]);
+	},
+);
+
+test("REQ-010 AC-35 desktop: an old server shows the update screen and continue opens the limited shell", async () => {
+	const old = fakeAdapter({
+		load: [ok(connection(["x"]))],
+		acknowledgeLimited: [ok(connection(["x"], true))],
+	});
+	await openDesktop(old.adapter);
+	expect(heading()).toBe("Your server needs an update");
+
+	await press("Continue with limited features");
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.getByText(limitedMessage)).toBeDefined();
+	expect(old.calls).toEqual(["load", "acknowledgeLimited"]);
+	cleanup();
+
+	await openDesktop(
+		fakeAdapter({ load: [ok(connection(["connect"]))] }).adapter,
+	);
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.queryByText(limitedMessage)).toBeNull();
+});
+
+test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supersede it", async () => {
+	const check = deferred<ConnectResult<ConnectionView>>();
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection(["x"]))],
+		recheck: [check.promise],
+	});
+	await openDesktop(adapter);
+	await press("Check again");
+
+	await press("Continue with limited features");
+	expect(heading()).toBe("Your server needs an update");
+
+	await act(async () => check.resolve(ok(connection(["connect"]))));
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.queryByText(limitedMessage)).toBeNull();
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test.each<[string, ConnectionView, boolean]>([
+	["compatible", connection(["connect"], true), false],
+	["still old", connection([], true), true],
+])(
+	"REQ-010 AC-35 desktop: Continue follows the acknowledgement reply (%s)",
+	async (_, reply, banner) => {
+		const { adapter } = fakeAdapter({
+			load: [ok(connection([]))],
+			acknowledgeLimited: [ok(reply)],
+		});
+		await openDesktop(adapter);
+
+		await press("Continue with limited features");
+
+		expect(heading()).toBe("WAW Tasks");
+		expect(screen.queryByText(limitedMessage) !== null).toBe(banner);
+	},
+);
+
+test.each<
+	[
+		"load" | "submit" | "recheck" | "acknowledgeLimited" | "signOut",
+		ConnectionView | null,
+		() => Promise<void>,
+		() => void,
+	]
+>([
+	[
+		"load",
+		null,
+		async () => {},
+		() => expectRetry("Something went wrong. Try again."),
+	],
+	[
+		"submit",
+		null,
+		async () => {
+			enterAddress(origin);
+			enterToken(OWNER);
+			await press("Connect");
+		},
+		() => {
+			expect(heading()).toBe("Connect to your server");
+			expect(
+				screen.getByText("Something went wrong. Try again."),
+			).toBeDefined();
+		},
+	],
+	[
+		"recheck",
+		connection([]),
+		() => press("Check again"),
+		() => expectRetry("Something went wrong. Try again."),
+	],
+	[
+		"acknowledgeLimited",
+		connection([]),
+		() => press("Continue with limited features"),
+		() => expectRetry("Something went wrong. Try again."),
+	],
+	[
+		"signOut",
+		connection(),
+		() => press("Sign out"),
+		() => {
+			expect(heading()).toBe("WAW Tasks");
+			expect(screen.getByRole("alert").textContent).toBe(
+				"Sign-out failed. Try again.",
+			);
+		},
+	],
+])(
+	"REQ-007 AC-28 desktop: each refused call shows its outcome: %s",
+	async (method, loaded, trigger, expectOutcome) => {
+		const bridge: DesktopBridge["connect"] = {
+			...fakeAdapter({ load: [ok(loaded)] }).adapter,
+			probe,
+			[method]: () =>
+				Promise.reject(new Error("Error invoking remote method: refused")),
+		};
+		await openDesktop(createDesktopConnectAdapter(bridge));
+
+		await trigger();
+
+		expectOutcome();
+		expect(document.body.textContent).not.toContain("refused");
+	},
+);
+
+test.each<[string, ConnectionView]>([
+	["the update screen", connection([])],
+	["the limited shell", connection([], true)],
+])(
+	"REQ-007 AC-28 desktop: Check again that cannot reach the server shows the retry screen, from %s",
+	async (_, view) => {
+		const { adapter, calls } = fakeAdapter({
+			load: [ok(view), ok(connection())],
+			recheck: [{ ok: false, error: "unreachable" }],
+		});
+		await openDesktop(adapter);
+
+		await press("Check again");
+		expectRetry("Can't reach the server");
+
+		await press("Try again");
+		expect(heading()).toBe("WAW Tasks");
+		expect(calls).toEqual(["load", "recheck", "load"]);
+	},
+);
+
+test("REQ-007 AC-28 desktop: a revoked token found by Check again returns to Connect", async () => {
+	const { adapter } = fakeAdapter({
+		load: [ok(connection([]))],
+		recheck: [{ ok: false, error: "unauthorized" }],
+	});
+	await openDesktop(adapter);
+
+	await press("Check again");
+
+	expect(heading()).toBe("Connect to your server");
+	expect(addressField().value).toBe("");
 });

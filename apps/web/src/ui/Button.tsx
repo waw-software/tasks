@@ -6,6 +6,7 @@ type ButtonBase = {
 	onPress: () => void;
 	size?: "regular" | "compact";
 	fullWidth?: boolean;
+	type?: "button" | "submit";
 };
 
 export type ButtonProps =
@@ -68,6 +69,7 @@ function disabledColors(variant: "primary" | "secondary"): StateColors {
 
 export function Button(props: ButtonProps): React.JSX.Element {
 	const { label, onPress, variant, size = "regular", fullWidth } = props;
+	const { type = "button" } = props;
 	const disabled = props.variant !== "text" && props.disabled === true;
 	const colors =
 		props.variant !== "text" && disabled
@@ -83,7 +85,7 @@ export function Button(props: ButtonProps): React.JSX.Element {
 
 	return (
 		<button
-			type="button"
+			type={type}
 			className="waw-button"
 			data-variant={variant}
 			data-size={size}

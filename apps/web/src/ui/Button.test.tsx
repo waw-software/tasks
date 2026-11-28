@@ -47,6 +47,19 @@ test("activates a named button without submitting a form and ignores a disabled 
 	expect(screen.getByText("Selected: Connect")).toBeDefined();
 });
 
+test("submits its form when its type is submit", () => {
+	const submit = vi.fn((event: React.FormEvent) => event.preventDefault());
+	render(
+		<form onSubmit={submit}>
+			<Button label="Send" variant="primary" type="submit" onPress={() => {}} />
+		</form>,
+	);
+
+	fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+	expect(submit).toHaveBeenCalledTimes(1);
+});
+
 test("does not type a disabled text button, also through a variable", () => {
 	// A direct literal is already refused as an excess property; a variable is not.
 	const props = {
