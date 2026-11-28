@@ -240,6 +240,7 @@ describe("manifest", () => {
 			"gallery.web-1440",
 			"gallery.electron",
 			"gallery.ios",
+			"runtime-check.ios",
 			"gallery-rows.web-390",
 			"gallery-rows.web-1440",
 			"gallery-rows.electron",
@@ -273,7 +274,7 @@ describe("manifest", () => {
 			"update-server.web-390",
 			"update-server.web-1440",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(40);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(41);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);

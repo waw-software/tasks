@@ -2,17 +2,28 @@ import { theme } from "@waw/design-tokens";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import RuntimeCheck from "./src/connect/RuntimeCheck";
 import { fontFamilies, useAppFonts } from "./src/fonts";
 import Gallery, { type GallerySection } from "./src/Gallery";
 
-export function galleryRoute(url: string | null): GallerySection | null {
+function linkPath(url: string | null): string | null {
 	if (url === null) {
 		return null;
 	}
-	let path: string;
 	try {
-		path = new URL(url).pathname;
+		return new URL(url).pathname;
 	} catch {
+		return null;
+	}
+}
+
+export function runtimeCheckRoute(url: string | null): boolean {
+	return linkPath(url)?.endsWith("/--/dev/runtime-check") ?? false;
+}
+
+export function galleryRoute(url: string | null): GallerySection | null {
+	const path = linkPath(url);
+	if (path === null) {
 		return null;
 	}
 	if (path.endsWith("/--/gallery")) {
@@ -38,7 +49,10 @@ export function galleryRoute(url: string | null): GallerySection | null {
 
 export default function App() {
 	const [screen, setScreen] = useState<
-		"shell" | "gallery" | Exclude<GallerySection, "components">
+		| "shell"
+		| "runtime-check"
+		| "gallery"
+		| Exclude<GallerySection, "components">
 	>("shell");
 	const [linkCount, setLinkCount] = useState(0);
 	const [fontsLoaded, fontError] = useAppFonts();
@@ -54,6 +68,10 @@ export default function App() {
 			return;
 		}
 		const open = (url: string | null) => {
+			if (runtimeCheckRoute(url)) {
+				setScreen("runtime-check");
+				return;
+			}
 			const section = galleryRoute(url);
 			if (section) {
 				setScreen(section === "components" ? "gallery" : section);
@@ -72,6 +90,15 @@ export default function App() {
 
 	if (!fontsLoaded && !fontError) {
 		return null;
+	}
+
+	if (screen === "runtime-check") {
+		return (
+			<>
+				<RuntimeCheck />
+				<StatusBar style="auto" />
+			</>
+		);
 	}
 
 	if (screen !== "shell") {
