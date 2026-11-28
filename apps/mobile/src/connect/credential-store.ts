@@ -51,17 +51,22 @@ function parseRecord(text: string): StoredConnection | null {
 	return { serverUrl, token, limitedAck };
 }
 
+/** The end of each item's queue, shared by every store created with its key. */
+const tails = new Map<string, Promise<unknown>>();
+
 export function createCredentialStore(
 	opts: { secureStore?: SecureStoreApi; key?: string } = {},
 ): CredentialStore {
 	const { secureStore = ExpoSecureStore, key = CONNECTION_KEY } = opts;
 
-	// One operation at a time: the cleanup of a malformed record must not remove
-	// a record written while it ran.
-	let tail: Promise<unknown> = Promise.resolve();
+	// One operation at a time on an item: the cleanup of a malformed record must
+	// not remove a record written while it ran.
 	function queued<T>(operation: () => Promise<T>): Promise<T> {
-		const result = tail.then(operation);
-		tail = result.catch(() => {});
+		const result = (tails.get(key) ?? Promise.resolve()).then(operation);
+		tails.set(
+			key,
+			result.catch(() => {}),
+		);
 		return result;
 	}
 
@@ -93,7 +98,20 @@ export function createCredentialStore(
 
 		write: ({ serverUrl, token, limitedAck }) =>
 			queued(async () => {
-				const text = JSON.stringify({ v: 1, serverUrl, token, limitedAck });
+				const text = JSON.stringify({
+					v: 1,
+					serverUrl,
+					token,
+					// A LimitedAck may carry more fields, which read would refuse.
+					limitedAck: limitedAck && {
+						serverUrl: limitedAck.serverUrl,
+						capabilityKey: limitedAck.capabilityKey,
+					},
+				});
+				// What read would refuse, it would also remove, with the token.
+				if (parseRecord(text) === null) {
+					throw new Error("not a connection to save");
+				}
 				try {
 					await secureStore.setItemAsync(key, text, STORE_OPTIONS);
 				} catch {

@@ -27,8 +27,8 @@
 	},
 	"private": true,
 	"scripts": {
-		"start": "expo start",
-		"ios": "expo start --ios",
+		"start": "pnpm --filter @waw/api-contract build && expo start",
+		"ios": "pnpm --filter @waw/api-contract build && expo start --ios",
 		"typecheck": "tsc --noEmit",
 		"test": "jest --ci --watchman=false"
 	},

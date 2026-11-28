@@ -1,3 +1,4 @@
+import type { LimitedAck } from "@waw/api-contract/connect";
 import * as SecureStore from "expo-secure-store";
 import {
 	CONNECTION_KEY,
@@ -275,4 +276,59 @@ describe("credential store", () => {
 
 		expect(await store.read()).toEqual({ kind: "found", connection });
 	});
+
+	it("REQ-007 AC-28: two stores on the same key do not undo each other's write", async () => {
+		const key = "waw.test.shared";
+		const first = createCredentialStore({ secureStore: fake.api, key });
+		const second = createCredentialStore({ secureStore: fake.api, key });
+		fake.items.set(key, "not json");
+		const reached = deferred();
+		const release = deferred();
+		fake.deletePause = { reached: reached.resolve, release: release.promise };
+
+		const reading = first.read();
+		await reached.promise;
+		const writing = second.write(connection);
+		// Lets a write that does not wait for the cleanup finish before it.
+		await new Promise((done) => setTimeout(done, 0));
+		release.resolve();
+		await Promise.all([reading, writing]);
+
+		expect(await first.read()).toEqual({ kind: "found", connection });
+		expect(await second.read()).toEqual({ kind: "found", connection });
+	});
+
+	it("REQ-007 AC-28: a limited choice with extra fields is saved with its two fields", async () => {
+		const limitedAck = { serverUrl: SERVER, capabilityKey: "[]", extra: 1 };
+
+		await store.write({ ...connection, limitedAck: limitedAck as LimitedAck });
+
+		expect(await store.read()).toStrictEqual({
+			kind: "found",
+			connection: {
+				serverUrl: SERVER,
+				token: TOKEN,
+				limitedAck: { serverUrl: SERVER, capabilityKey: "[]" },
+			},
+		});
+	});
+
+	it.each([
+		["an address that is not canonical", { serverUrl: "https://x.example/" }],
+		["a plain-HTTP address", { serverUrl: "http://x.example" }],
+		["a pairing token", { token: `waw_pair_${"C".repeat(43)}` }],
+	])(
+		"REQ-007 AC-28: a connection that read would refuse is not saved (%s)",
+		async (_name, override) => {
+			fake.items.set(KEY, record());
+			const refused = { ...connection, ...override };
+
+			const error = await rejection(store.write(refused));
+
+			expect(error.message).toBe("not a connection to save");
+			expect(String(error)).not.toContain(refused.token);
+			expect(fake.calls.map((call) => call.op)).toEqual([]);
+			expect(await store.read()).toEqual({ kind: "found", connection });
+		},
+	);
 });
