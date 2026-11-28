@@ -1,7 +1,7 @@
 import * as realFs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	CONNECTION_FILE,
 	createCredentialStore,
@@ -218,7 +218,48 @@ describe("credential store", () => {
 		expect(renames).toEqual([target]);
 		expect(await realFs.readFile(target, "utf8")).toBe(before);
 		expect(await store.read()).toEqual({ kind: "found", connection });
-		expect(await realFs.readdir(dir)).toEqual(["connection.json"]);
+		await vi.waitFor(async () =>
+			expect(await realFs.readdir(dir)).toEqual(["connection.json"]),
+		);
+	});
+
+	it("REQ-007 AC-28 a failed replacement is reported at once while the temp file removal stalls", async () => {
+		const box = fakeBox();
+		await createCredentialStore({ dir, box }).write(connection);
+		const before = await realFs.readFile(target, "utf8");
+		const store = createCredentialStore({
+			dir,
+			box,
+			fs: {
+				readFile: realFs.readFile,
+				open: realFs.open,
+				rm: (path, options) =>
+					String(path).endsWith(".tmp")
+						? new Promise<void>(() => {})
+						: realFs.rm(path, options),
+				rename: async () => {
+					throw new Error("interrupted");
+				},
+			},
+		});
+		// A short real timer, so that a write that never settles ends the test.
+		let timer: NodeJS.Timeout | undefined;
+		const stalled = new Promise<string>((resolve) => {
+			timer = setTimeout(() => resolve("still pending"), 1000);
+		});
+
+		const outcome = await Promise.race([
+			store.write(replacement).then(
+				() => "resolved",
+				(error: Error) => error.message,
+			),
+			stalled,
+		]);
+		clearTimeout(timer);
+
+		expect(outcome).toBe("interrupted");
+		expect(await realFs.readFile(target, "utf8")).toBe(before);
+		expect(await store.read()).toEqual({ kind: "found", connection });
 	});
 
 	const failingOpen: StoreFs["open"] = async () => {
@@ -255,7 +296,9 @@ describe("credential store", () => {
 			await expect(store.write(replacement)).rejects.toThrow();
 
 			expect(await store.read()).toEqual({ kind: "found", connection });
-			expect(await realFs.readdir(dir)).toEqual(["connection.json"]);
+			await vi.waitFor(async () =>
+				expect(await realFs.readdir(dir)).toEqual(["connection.json"]),
+			);
 		},
 	);
 
