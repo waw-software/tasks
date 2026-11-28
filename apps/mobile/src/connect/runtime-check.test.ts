@@ -184,6 +184,20 @@ it("REQ-007 AC-28: without a TextDecoder the reply check passes on the text path
 	}
 });
 
+it("REQ-007 AC-28: the reply check does not pass as stream when the wrapper reads with text()", async () => {
+	// The production wrapper forced onto the text path while the selector says stream.
+	const actual = jest.requireActual("./reply-fetch");
+	jest
+		.mocked(mobileFetch)
+		.mockImplementationOnce((fetch) => actual.mobileFetch(fetch, "text"));
+
+	await expect(runReplyCheck()).resolves.toEqual({
+		ok: false,
+		path: "text",
+		step: "reader",
+	});
+});
+
 it("REQ-007 AC-28: the reply check reports a wrapper that lets oversized JSON through", async () => {
 	// Whatever the body holds, text() is a small valid reply and no body is passed on.
 	jest

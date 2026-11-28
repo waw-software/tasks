@@ -16,13 +16,17 @@ const OVERSIZED_HEALTH = JSON.stringify({
 	pad: "x".repeat(70_000),
 });
 
-/** A reply with both a stream and text(), as expo/fetch gives; no Content-Length. */
-function replyOf(json: string): ConnectReply {
+/**
+ * A reply with both a stream and text(), as expo/fetch gives; no Content-Length.
+ * `readers` records which of the two is taken: both hold the same JSON.
+ */
+function replyOf(json: string, readers: string[] = []): ConnectReply {
 	return {
 		status: 200,
 		headers: { get: () => null },
 		body: {
 			getReader: () => {
+				readers.push("stream");
 				const chunks = [new TextEncoder().encode(json)];
 				return {
 					read: async () => {
@@ -36,13 +40,16 @@ function replyOf(json: string): ConnectReply {
 				};
 			},
 		},
-		text: async () => json,
+		text: async () => {
+			readers.push("text");
+			return json;
+		},
 	};
 }
 
-function fakeFetch(json: string = SMALL_HEALTH) {
+function fakeFetch(json: string = SMALL_HEALTH, readers?: string[]) {
 	return jest.fn<ReturnType<ExpoFetchLike>, Parameters<ExpoFetchLike>>(
-		async () => replyOf(json),
+		async () => replyOf(json, readers),
 	);
 }
 
@@ -183,9 +190,9 @@ it("REQ-007 AC-28: the text path passes no body", async () => {
 
 describe.each(["stream", "text"] as const)("the forced %s path", (path) => {
 	// The text path exists for an engine without a TextDecoder, so it runs without one.
-	const probe = (json: string) => {
+	const probe = (json: string, readers: string[]) => {
 		const run = () => {
-			const wrapped = mobileFetch(fakeFetch(json), path);
+			const wrapped = mobileFetch(fakeFetch(json, readers), path);
 			return createTransport(wrapped, () => new AbortController()).run(
 				(request, signal) => probeHealth(SERVER, request, signal),
 			);
@@ -194,16 +201,24 @@ describe.each(["stream", "text"] as const)("the forced %s path", (path) => {
 	};
 
 	it(`REQ-007 AC-28: a small valid reply parses on the ${path} path`, async () => {
-		await expect(probe(SMALL_HEALTH)).resolves.toEqual({
+		const readers: string[] = [];
+
+		await expect(probe(SMALL_HEALTH, readers)).resolves.toEqual({
 			ok: true,
 			value: { apiVersion: 1, capabilities: ["x"] },
 		});
+
+		expect(readers).toEqual([path]);
 	});
 
 	it(`REQ-007 AC-28: valid oversized JSON without Content-Length is refused on the ${path} path`, async () => {
-		await expect(probe(OVERSIZED_HEALTH)).resolves.toEqual({
+		const readers: string[] = [];
+
+		await expect(probe(OVERSIZED_HEALTH, readers)).resolves.toEqual({
 			ok: false,
 			error: "invalid-response",
 		});
+
+		expect(readers).toEqual([path]);
 	});
 });

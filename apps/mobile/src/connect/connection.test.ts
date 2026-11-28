@@ -1,6 +1,11 @@
 import type { PlatformFetch } from "@waw/api-contract/connection";
+import { fetch as expoFetch } from "expo/fetch";
 import { createMobileConnection } from "./connection";
+import type { ExpoFetchLike } from "./reply-fetch";
 import type { SecureStoreApi } from "./types";
+
+// Only the case without a fetch override reaches this module.
+jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
 
 const KEY = "waw.connection.v1";
 const SERVER = "https://tasks.example";
@@ -316,6 +321,48 @@ it("REQ-007 AC-28: a revoke that fails keeps the connection", async () => {
 		ok: true,
 		value: VIEW,
 	});
+});
+
+it("REQ-007 AC-28: without a fetch override every request goes through expo/fetch, omitting credentials and refusing redirects", async () => {
+	const { keychain, server } = setup();
+	const moduleFetch = jest.mocked(expoFetch as unknown as ExpoFetchLike);
+	moduleFetch.mockImplementation((url, init) =>
+		server.fetch(url, init as Parameters<PlatformFetch<AbortSignal>>[1]),
+	);
+	// jest-expo's global fetch is the mocked module's own function: the global
+	// gets a stand-in of its own, so a default that used it would be seen.
+	const globalFetch = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
+	const descriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+	Object.defineProperty(globalThis, "fetch", {
+		configurable: true,
+		value: globalFetch,
+	});
+
+	try {
+		const connection = createMobileConnection({ secureStore: keychain.api });
+
+		await expect(seen(connection.submit(pairing))).resolves.toEqual({
+			ok: true,
+			value: VIEW,
+		});
+	} finally {
+		if (descriptor) Object.defineProperty(globalThis, "fetch", descriptor);
+	}
+
+	expect(globalFetch).not.toHaveBeenCalled();
+	expect(
+		moduleFetch.mock.calls.map(([url, { credentials, redirect }]) => ({
+			url,
+			credentials,
+			redirect,
+		})),
+	).toEqual(
+		[`${SERVER}/health`, `${SERVER}/tokens/pairing/redeem`].map((url) => ({
+			url,
+			credentials: "omit",
+			redirect: "error",
+		})),
+	);
 });
 
 // The afterEach above holds every other case of this file to the same rule.

@@ -26,19 +26,34 @@ const OVERSIZED_REPLY = JSON.stringify({
 	pad: "x".repeat(70_000),
 });
 
-/** A reply with a stream and text() over `json`, which is ASCII; no Content-Length. */
-function memoryReply(json: string): ConnectReply {
+/**
+ * A reply with a stream and text() over `json`, which is ASCII; no Content-Length.
+ * Reports which of the two is taken.
+ */
+function memoryReply(
+	json: string,
+	onRead: (reader: ReplyPath) => void,
+): ConnectReply {
 	const bytes = Uint8Array.from(json, (character) => character.charCodeAt(0));
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(bytes);
+			controller.close();
+		},
+	});
 	return {
 		status: 200,
 		headers: { get: () => null },
-		body: new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(bytes);
-				controller.close();
+		body: {
+			getReader: () => {
+				onRead("stream");
+				return stream.getReader();
 			},
-		}),
-		text: async () => json,
+		},
+		text: async () => {
+			onRead("text");
+			return json;
+		},
 	};
 }
 
@@ -46,28 +61,42 @@ function memoryReply(json: string): ConnectReply {
 const SMALL_SERVER = "https://small.check.example";
 const OVERSIZED_SERVER = "https://oversized.check.example";
 
-/** The reply size limit, through the production wrapper on the path its selector picks. */
+/**
+ * The reply size limit, through the production wrapper on the path its selector
+ * picks. `path` is the reader that consumed the replies: another one than the
+ * selected path's never passes.
+ */
 export async function runReplyCheck(): Promise<
 	| { ok: true; path: ReplyPath }
-	| { ok: false; path: ReplyPath; step: "small" | "oversized" }
+	| { ok: false; path: ReplyPath; step: "small" | "oversized" | "reader" }
 > {
-	const path = replyPath();
+	const selected = replyPath();
+	const readers: ReplyPath[] = [];
 	const wrapped = mobileFetch(
 		async (url) =>
 			memoryReply(
 				url.startsWith(OVERSIZED_SERVER) ? OVERSIZED_REPLY : SMALL_REPLY,
+				(reader) => readers.push(reader),
 			),
-		path,
+		selected,
 	);
+	/** The reader taken instead of the selected one, if any. */
+	const consumedBy = () =>
+		readers.find((reader) => reader !== selected) ?? selected;
 	const transport = createTransport(wrapped, () => new AbortController());
 	const probe = (serverUrl: string) =>
 		transport.run((request, signal) => probeHealth(serverUrl, request, signal));
 	const small = await probe(SMALL_SERVER);
-	if (!small.ok) return { ok: false, path, step: "small" };
+	if (!small.ok) return { ok: false, path: consumedBy(), step: "small" };
 	const oversized = await probe(OVERSIZED_SERVER);
-	return !oversized.ok && oversized.error === "invalid-response"
+	const path = consumedBy();
+	if (oversized.ok || oversized.error !== "invalid-response") {
+		return { ok: false, path, step: "oversized" };
+	}
+	// One read of each reply, both by the selected reader.
+	return path === selected && readers.length === 2
 		? { ok: true, path }
-		: { ok: false, path, step: "oversized" };
+		: { ok: false, path, step: "reader" };
 }
 
 type FetchCheck =
