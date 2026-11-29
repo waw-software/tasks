@@ -69,16 +69,18 @@ The actions are defined in [dev-routes.ts](../../../apps/mobile/src/dev/dev-rout
 added by P14. In the steps, `reset`, `seed …`, `tasks`, `up` and `up-no-today` are control
 commands; the other names are actions.
 
-- J1: `reset`, `seed mixed`; `connect-local` → Today.
-- J2 (AC-15): screenshot: OVERDUE first, P1 first, "2 of 7 done", "Sun … · 5 tasks left".
+- J1: `reset`, `seed mixed`; launch the app (`xcrun simctl openurl <udid> exp://127.0.0.1:8081`)
+  → Connect; `connect-local` → Today.
+- J2 (AC-15): screenshot: OVERDUE first, P1 first, "2 of 7 done", "<run date> · 5 tasks left".
 - J3 (complete, AC-16): `today-complete-first` five times → the all-done card with "Tomorrow
   starts with two tasks." and TOMORROW. `tasks` shows completed 7. Terminate and relaunch the
   app → still all done.
 - J4 (undo): `today-show-completed`, `today-reopen-first` → the task is back in its group.
-  Relaunch → still back. `tasks` confirms open 1.
-- J5 (AC-34/35): `up-no-today` → `check-again` → the update screen lists "Today view";
-  `continue-limited` → the shell without Today; the server lines show no `GET /today` after
-  the switch. `up`, `check-again` → Today again.
+  Relaunch → still back. `tasks` prints `open=3 completed=6` (the two tomorrow tasks are open).
+- J5 (AC-34/35): `up-no-today`, then terminate and relaunch the app (`check-again` does nothing
+  on a full shell) → the update screen lists "Today view"; `continue-limited` → the shell
+  without Today; the server lines show no `GET /today` after the switch. `up`, `check-again`
+  → Today again.
 - J6 (AC-16 variants): `reset`, `seed done-before-due` (note the printed `stored completed_at`)
   → `today-refresh` → "Nothing left for today", no tomorrow sentence. `reset`, `seed empty` →
   `today-refresh` → "Nothing planned for today", no progress bar.
@@ -131,5 +133,5 @@ the removal can lose its file; the harness has the same window.
 
 While it runs: `sim-server.pid` and `sim-server.control` (with `sim-server.control.taking`
 while it reads a command) in this directory, and the env file. Never commit them. The pid and
-control files are not in `.gitignore`; they exist only while a run is active, or after a
-killed one until the cleanup.
+control files are listed in the root `.gitignore`; they exist only while a run is active, or
+after a killed one until the cleanup.
