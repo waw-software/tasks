@@ -7,7 +7,11 @@ import {
 	TaskSchema,
 	UnauthorizedSchema,
 } from "@waw/api-contract";
-import type { FastifyPluginAsync, onRequestAsyncHookHandler } from "fastify";
+import type {
+	FastifyPluginAsync,
+	onRequestAsyncHookHandler,
+	preValidationAsyncHookHandler,
+} from "fastify";
 import type { AppOptions } from "../app.ts";
 import { requireDevice } from "../auth/device-auth.ts";
 import {
@@ -49,6 +53,48 @@ function hasControlCharacter(text: string): boolean {
 	return false;
 }
 
+// The lib is ES2023, so no isWellFormed, and the Postgres driver would turn a lone
+// surrogate into U+FFFD.
+function hasLoneSurrogate(text: string): boolean {
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code >= 0xdc00 && code <= 0xdfff) return true;
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = text.charCodeAt(i + 1);
+			// NaN past the end, so the negated range check refuses it too.
+			if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+			// The pair is complete; its low half is not checked again.
+			i += 1;
+		}
+	}
+	return false;
+}
+
+// The shared schema caps the raw title; the rule is on the trimmed title (T4), so the
+// route checks its length after trimming, and bodyLimit bounds the raw value.
+const CreateBodySchema = Type.Object(
+	{ ...CreateTaskBodySchema.properties, title: Type.String() },
+	{ additionalProperties: false },
+);
+
+const BODY_FIELD_TYPES = [
+	["title", "string"],
+	["dueDate", "string"],
+	["priority", "number"],
+] as const;
+
+// ajv coerces types (123 → "123", true → 1); the raw JSON types are checked first.
+const strictTypes: preValidationAsyncHookHandler = async (request, reply) => {
+	const body: unknown = request.body;
+	if (typeof body !== "object" || body === null) return; // the schema answers
+	const fields = body as Record<string, unknown>;
+	for (const [name, type] of BODY_FIELD_TYPES) {
+		if (name in fields && typeof fields[name] !== type) {
+			return reply.code(400).send(badRequest(`body/${name} must be ${type}`));
+		}
+	}
+};
+
 // The schema checks only the shape, and Date rolls 2026-02-30 over into March, so the
 // round trip refuses it.
 function isCalendarDate(value: string): boolean {
@@ -87,8 +133,9 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 		{
 			...write,
 			bodyLimit: 4096,
+			preValidation: strictTypes,
 			schema: {
-				body: CreateTaskBodySchema,
+				body: CreateBodySchema,
 				response: {
 					201: TaskSchema,
 					400: BadRequestSchema,
@@ -104,12 +151,17 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 					.code(400)
 					.send(badRequest("body/title must not contain control characters"));
 			}
+			if (hasLoneSurrogate(title)) {
+				return reply
+					.code(400)
+					.send(badRequest("body/title must be well-formed text"));
+			}
 			const trimmed = title.trim();
 			if (trimmed.length === 0) {
 				return reply.code(400).send(badRequest("body/title must not be blank"));
 			}
-			// The rule for the stored value, counted in code points like the schema's maxLength and
-			// Postgres' char_length.
+			// The rule for the stored value, counted in code points like Postgres'
+			// char_length. The raw value is bounded by bodyLimit.
 			if ([...trimmed].length > 500) {
 				return reply
 					.code(400)

@@ -171,6 +171,13 @@ describe("task write routes", () => {
 
 		expect(emoji.statusCode).toBe(201);
 		expect(emoji.json().title).toBe("😀".repeat(500));
+
+		const padded = await post(target, "/tasks", bearer, {
+			title: `  ${"a".repeat(500)}  `,
+		});
+
+		expect(padded.statusCode).toBe(201);
+		expect(padded.json().title).toBe("a".repeat(500));
 	});
 
 	it.each([
@@ -185,6 +192,12 @@ describe("task write routes", () => {
 		["dueDate 2026-02-30", { title: "x", dueDate: "2026-02-30" }],
 		["dueDate 2026-1-1", { title: "x", dueDate: "2026-1-1" }],
 		["dueDate 0000-01-01", { title: "x", dueDate: "0000-01-01" }],
+		["title 123", { title: 123 }],
+		["priority true", { title: "x", priority: true }],
+		['priority "2"', { title: "x", priority: "2" }],
+		["dueDate 20261201", { title: "x", dueDate: 20261201 }],
+		["a title with a lone surrogate", { title: "a\uD800b" }],
+		["502 characters trimmed to 501", { title: ` ${"a".repeat(501)} ` }],
 	])(
 		"REQ-004 POST /tasks rejects an invalid body with 400: %s",
 		async (_name, body) => {
@@ -271,7 +284,7 @@ describe("task write routes", () => {
 	});
 
 	it("REQ-004 unknown id 404, 'abc' 400", async () => {
-		const { db, updates } = fakeDb();
+		const { db, counts, updates } = fakeDb();
 		const target = await start(db);
 
 		for (const action of ["complete", "uncomplete"]) {
@@ -280,6 +293,7 @@ describe("task write routes", () => {
 			expect(res.statusCode, action).toBe(404);
 			expect(res.json(), action).toEqual({ error: "not_found" });
 		}
+		const before = counts.lookups;
 		for (const action of ["complete", "uncomplete"]) {
 			const res = await post(target, `/tasks/abc/${action}`, bearer);
 
@@ -287,6 +301,7 @@ describe("task write routes", () => {
 			expect(res.json().statusCode, action).toBe(400);
 			expect(res.json().error, action).toBe("Bad Request");
 		}
+		expect(counts.lookups).toBe(before);
 		expect(updates).toHaveLength(2);
 	});
 
