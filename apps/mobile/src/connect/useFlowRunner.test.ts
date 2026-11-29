@@ -210,6 +210,30 @@ describe("useFlowRunner", () => {
 		},
 	);
 
+	it("isBusy is true from run() in the same tick until the run settles, and while an abandoned submit blocks", async () => {
+		const { result, start } = await renderRunner();
+		const { isBusy } = result.current;
+		expect(isBusy()).toBe(false);
+
+		const load = deferred();
+		const sameTick: boolean[] = [];
+		await act(async () => {
+			result.current.run("load", load.call, jest.fn());
+			sameTick.push(isBusy());
+		});
+		expect(sameTick).toEqual([true]);
+		expect(isBusy()).toBe(true);
+		await settle(() => load.resolve("loaded"));
+		expect(isBusy()).toBe(false);
+
+		const submit = await start("submit");
+		await act(async () => result.current.abandon());
+		expect(isBusy()).toBe(true);
+		await settle(() => submit.resolve("connected"));
+		expect(isBusy()).toBe(false);
+		expect(result.current.isBusy).toBe(isBusy);
+	});
+
 	it("REQ-007 AC-28 run and abandon keep their identity across renders", async () => {
 		const { result, start } = await renderRunner();
 		const first = result.current;

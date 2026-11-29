@@ -83,10 +83,13 @@ afterEach(() => {
 
 describe("browser connect adapter", () => {
 	it("REQ-007 AC-28 restores the session by cookie", async () => {
-		const { calls, fetcher } = fakeFetcher(identity, healthWith("connect"));
+		const { calls, fetcher } = fakeFetcher(
+			identity,
+			healthWith("connect", "today"),
+		);
 		const adapter = createBrowserConnectAdapter(origin, fetcher, fakeStorage());
 
-		expect(await adapter.load()).toEqual(viewWith(["connect"]));
+		expect(await adapter.load()).toEqual(viewWith(["connect", "today"]));
 		expect(requests(calls)).toEqual([
 			`GET ${origin}/tokens/current`,
 			`GET ${origin}/health`,
@@ -109,7 +112,10 @@ describe("browser connect adapter", () => {
 	});
 
 	it("REQ-007 AC-28 signs in with the owner token only for the exchange", async () => {
-		const { calls, fetcher } = fakeFetcher(healthWith("connect"), created);
+		const { calls, fetcher } = fakeFetcher(
+			healthWith("connect", "today"),
+			created,
+		);
 		const storage = fakeStorage();
 		const adapter = createBrowserConnectAdapter(origin, fetcher, storage);
 
@@ -119,7 +125,7 @@ describe("browser connect adapter", () => {
 			token: ` ${token}\n`,
 		});
 
-		expect(result).toEqual(viewWith(["connect"]));
+		expect(result).toEqual(viewWith(["connect", "today"]));
 		expect(requests(calls)).toEqual([
 			`GET ${origin}/health`,
 			`POST ${origin}/session`,
@@ -209,7 +215,7 @@ describe("browser connect adapter", () => {
 			expect(await adapter.recheck()).toEqual({ ok: false, error });
 		});
 
-		const health = { apiVersion: 1, capabilities: ["connect"] };
+		const health = { apiVersion: 1, capabilities: ["connect", "today"] };
 
 		it.each<[string, Answer, object]>([
 			["401", { status: 401 }, { error: "unauthorized", health }],
@@ -226,7 +232,7 @@ describe("browser connect adapter", () => {
 			["a thrown request", offline, { error: "unreachable" }],
 			["200", { status: 200, body: { id } }, { error: "invalid-response" }],
 		])("on sign-in: %s", async (_name, answer, expected) => {
-			const { fetcher } = fakeFetcher(healthWith("connect"), answer);
+			const { fetcher } = fakeFetcher(healthWith("connect", "today"), answer);
 			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
 
 			expect(
@@ -241,7 +247,7 @@ describe("browser connect adapter", () => {
 		])(
 			"REQ-007 AC-28 a sign-in answer without a valid identity is refused: %s",
 			async (_name, answer) => {
-				const { fetcher } = fakeFetcher(healthWith("connect"), answer);
+				const { fetcher } = fakeFetcher(healthWith("connect", "today"), answer);
 				const adapter = createBrowserConnectAdapter(origin, fetcher, null);
 
 				expect(
@@ -260,7 +266,7 @@ describe("browser connect adapter", () => {
 		it("REQ-007 AC-28 an oversized valid identity reply is invalid-response", async () => {
 			const { calls, fetcher } = fakeFetcher(
 				{ status: 200, body: { id, pad } },
-				healthWith("connect"),
+				healthWith("connect", "today"),
 			);
 			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
 
@@ -325,16 +331,16 @@ describe("browser connect adapter", () => {
 
 		it("opens the active session on 409", async () => {
 			const { calls, fetcher } = fakeFetcher(
-				healthWith("connect"),
+				healthWith("connect", "today"),
 				{ status: 409, body: { error: "session_active" } },
 				identity,
-				healthWith("connect"),
+				healthWith("connect", "today"),
 			);
 			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
 
 			expect(
 				await adapter.submit({ kind: "manual", serverUrl: origin, token }),
-			).toEqual(viewWith(["connect"]));
+			).toEqual(viewWith(["connect", "today"]));
 			expect(requests(calls).slice(2)).toEqual([
 				`GET ${origin}/tokens/current`,
 				`GET ${origin}/health`,
@@ -350,7 +356,7 @@ describe("browser connect adapter", () => {
 			["unreachable when the session cannot be read", offline, "unreachable"],
 		])("on 409 is %s", async (_name, answer, error) => {
 			const { fetcher } = fakeFetcher(
-				healthWith("connect"),
+				healthWith("connect", "today"),
 				{ status: 409 },
 				answer,
 			);
@@ -363,10 +369,10 @@ describe("browser connect adapter", () => {
 
 		it("REQ-007 AC-28 after a 409, an oversized identity reply is invalid-response", async () => {
 			const { fetcher } = fakeFetcher(
-				healthWith("connect"),
+				healthWith("connect", "today"),
 				{ status: 409 },
 				{ status: 200, body: { id, pad } },
-				healthWith("connect"),
+				healthWith("connect", "today"),
 			);
 			const adapter = createBrowserConnectAdapter(origin, fetcher, null);
 
@@ -376,7 +382,10 @@ describe("browser connect adapter", () => {
 		});
 
 		it("REQ-007 AC-28 a settled exchange aborts its signal, so the browser ends the request", async () => {
-			const { calls, fetcher } = fakeFetcher(identity, healthWith("connect"));
+			const { calls, fetcher } = fakeFetcher(
+				identity,
+				healthWith("connect", "today"),
+			);
 			const abortedAtCall: (boolean | undefined)[] = [];
 			const recording = (url: string, init: RequestInit) => {
 				abortedAtCall.push(init.signal?.aborted);
@@ -384,7 +393,7 @@ describe("browser connect adapter", () => {
 			};
 			const adapter = createBrowserConnectAdapter(origin, recording, null);
 
-			expect(await adapter.recheck()).toEqual(viewWith(["connect"]));
+			expect(await adapter.recheck()).toEqual(viewWith(["connect", "today"]));
 			expect(abortedAtCall).toEqual([false, false]);
 			expect(calls.map(({ init }) => init.signal?.aborted)).toEqual([
 				true,

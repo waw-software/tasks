@@ -20,7 +20,10 @@ const probeUnreachable: ClientConnection["probe"] = async () => ({
 
 const probeReachable: ClientConnection["probe"] = async (serverUrl) => ({
 	ok: true,
-	value: { serverUrl, health: { apiVersion: 1, capabilities: ["connect"] } },
+	value: {
+		serverUrl,
+		health: { apiVersion: 1, capabilities: ["connect", "today"] },
+	},
 });
 
 function props(

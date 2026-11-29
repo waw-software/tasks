@@ -2,11 +2,16 @@ import {
 	type ConnectError,
 	type ConnectionView,
 	type ConnectResult,
+	capabilitiesFromHealth,
+	type HealthResponse,
 	needsServerUpdate,
+	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createBrowserTodayPort } from "../today/browser-port.ts";
+import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
@@ -20,7 +25,12 @@ type Screen =
 	| { name: "retry"; error: ConnectError }
 	| { name: "connect"; error?: ConnectError }
 	| { name: "update"; view: ConnectionView }
-	| { name: "shell"; limited: boolean; signOutError?: string };
+	| {
+			name: "shell";
+			limited: boolean;
+			health: HealthResponse;
+			signOutError?: string;
+	  };
 
 type Action = "load" | "submit" | "recheck" | "continue" | "signOut";
 
@@ -36,7 +46,7 @@ function screenFor(view: ConnectionView): Screen {
 	const limited = needsServerUpdate(view.health);
 	return limited && !view.limitedAccepted
 		? { name: "update", view }
-		: { name: "shell", limited };
+		: { name: "shell", limited, health: view.health };
 }
 
 const pageStyle: React.CSSProperties = {
@@ -54,17 +64,31 @@ const desktopRetryStyle: React.CSSProperties = {
 	gap: theme.space.optionGap,
 };
 
-/** The web client knows its server; the desktop app asks for it and can probe it. */
+/**
+ * The web client knows its server; the desktop app asks for it and can probe it.
+ * Without `tasks` the web client reads its own origin and the desktop shows no
+ * Today; `null` never shows it.
+ */
 export type ConnectFlowProps =
-	| { origin: string; adapter: WebConnectAdapter }
+	| { origin: string; adapter: WebConnectAdapter; tasks?: TasksBridge | null }
 	| {
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
+			tasks?: TasksBridge | null;
 	  };
 
 export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	const { adapter } = props;
 	const desktop = "probe" in props;
+	// Once: a new port would make TodayScreen start over.
+	const [defaultTasks] = useState<TasksBridge | null>(() =>
+		"origin" in props && props.tasks === undefined
+			? createBrowserTodayPort(props.origin, (url, init) =>
+					window.fetch(url, init),
+				)
+			: null,
+	);
+	const tasks = props.tasks === undefined ? defaultTasks : props.tasks;
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
 	const [pending, setPending] = useState<Action | null>(null);
 	// The newest action. A ref: a second press can come before the next render.
@@ -130,12 +154,12 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 		else if (desktop) setScreen({ name: "retry", error: result.error });
 	}
 
-	function checkAgain() {
-		if (running() !== null) return;
-		void run("recheck", () => adapter.recheck(), checked);
+	function checkAgain(): Promise<void> {
+		if (running() !== null) return Promise.resolve();
+		return run("recheck", () => adapter.recheck(), checked);
 	}
 
-	function continueLimited() {
+	function continueLimited(health: HealthResponse) {
 		// On the desktop a pending check is never superseded: the screen follows it.
 		if (desktop ? running() !== null : running() === "continue") return;
 		void run(
@@ -144,16 +168,16 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 			(result) => {
 				if (!desktop) {
 					// The saved choice is only a convenience: its failure does not keep the user out.
-					setScreen({ name: "shell", limited: true });
+					setScreen({ name: "shell", limited: true, health });
 				} else if (result.ok) setScreen(screenFor(result.value));
 				else setScreen({ name: "retry", error: result.error });
 			},
 		);
 	}
 
-	function signOut(limited: boolean) {
+	function signOut(limited: boolean, health: HealthResponse) {
 		if (running() === "signOut") return;
-		setScreen({ name: "shell", limited });
+		setScreen({ name: "shell", limited, health });
 		void run(
 			"signOut",
 			() => adapter.signOut(),
@@ -164,6 +188,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 						: {
 								name: "shell",
 								limited,
+								health,
 								signOutError: "Sign-out failed. Try again.",
 							},
 				);
@@ -218,21 +243,26 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 				<UpdateServer
 					health={screen.view.health}
 					pending={pending !== null}
-					onRetry={checkAgain}
-					onContinue={continueLimited}
+					onRetry={() => void checkAgain()}
+					onContinue={() => continueLimited(screen.view.health)}
 				/>
 			);
 		case "shell":
 			return (
 				<Shell
 					limited={screen.limited}
-					onSignOut={() => signOut(screen.limited)}
+					onSignOut={() => signOut(screen.limited, screen.health)}
 					signOutPending={pending === "signOut"}
 					{...(screen.signOutError
 						? { signOutError: screen.signOutError }
 						: {})}
-					onCheckAgain={checkAgain}
-				/>
+					onCheckAgain={() => void checkAgain()}
+				>
+					{tasks !== null &&
+					capabilitiesFromHealth(screen.health).hasCapability("today") ? (
+						<TodayScreen tasks={tasks} onUnauthorized={checkAgain} />
+					) : null}
+				</Shell>
 			);
 	}
 }

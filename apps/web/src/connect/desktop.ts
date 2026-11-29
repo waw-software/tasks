@@ -4,6 +4,7 @@ import type {
 	ConnectResult,
 	DesktopBridge,
 	ServerProbe,
+	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 
@@ -25,6 +26,11 @@ const CALLS = [
 	"probe",
 ] as const satisfies readonly (keyof DesktopBridge["connect"])[];
 
+const TASK_CALLS = [
+	"today",
+	"setCompleted",
+] as const satisfies readonly (keyof TasksBridge)[];
+
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
 }): DesktopBridge["connect"] | null {
@@ -38,6 +44,20 @@ export function findDesktopBridge(host: {
 		: null;
 }
 
+/** The preload's tasks namespace when it has every task call, else null. */
+export function findDesktopTasks(host: {
+	wawDesktop?: unknown;
+}): TasksBridge | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { tasks } = root as { tasks?: unknown };
+	if (typeof tasks !== "object" || tasks === null) return null;
+	const calls = tasks as Record<string, unknown>;
+	return TASK_CALLS.every((name) => typeof calls[name] === "function")
+		? (tasks as TasksBridge)
+		: null;
+}
+
 async function guard<T>(
 	call: () => Promise<ConnectResult<T>>,
 ): Promise<ConnectResult<T>> {
@@ -46,6 +66,14 @@ async function guard<T>(
 	} catch {
 		return { ok: false, error: "invalid-response" };
 	}
+}
+
+export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {
+	return Object.freeze<TasksBridge>({
+		today: (query) => guard(() => bridge.today(query)),
+		setCompleted: (id, completed) =>
+			guard(() => bridge.setCompleted(id, completed)),
+	});
 }
 
 export function createDesktopConnectAdapter(

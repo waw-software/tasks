@@ -1,17 +1,27 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
-import type { DesktopBridge } from "@waw/api-contract/connect";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import type { TodayData } from "@waw/api-contract/today";
 import { useEffect, useState } from "react";
 import { defaultBrowserConnectAdapter } from "./connect/browser.ts";
 import { ConnectFlow } from "./connect/ConnectFlow.tsx";
 import { ConnectView } from "./connect/ConnectView.tsx";
 import {
 	createDesktopConnectAdapter,
+	createDesktopTasksAdapter,
 	findDesktopBridge,
+	findDesktopTasks,
 } from "./connect/desktop.ts";
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
 import { Setup } from "./Setup.tsx";
+import { TodayView } from "./today/TodayView.tsx";
+import {
+	allDoneData,
+	emptyData,
+	mixedData,
+	readySnapshot,
+} from "./today/today-fixtures.ts";
 
 // Synthetic values for the visual check; the image is the QR code of the sample link.
 const setupSample: SetupClaimResponse = {
@@ -39,8 +49,33 @@ function WebApp() {
 
 function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
 	const [adapter] = useState(() => createDesktopConnectAdapter(bridge));
+	// Created once: the Today store is rebuilt whenever the port changes.
+	const [tasks] = useState<TasksBridge | null>(() => {
+		const found = findDesktopTasks(window as { wawDesktop?: unknown });
+		return found === null ? null : createDesktopTasksAdapter(found);
+	});
 	return (
-		<ConnectFlow adapter={adapter} probe={(origin) => adapter.probe(origin)} />
+		<ConnectFlow
+			adapter={adapter}
+			probe={(origin) => adapter.probe(origin)}
+			tasks={tasks}
+		/>
+	);
+}
+
+function TodayGallery({ data }: { data: TodayData }) {
+	const [snapshot] = useState(() => readySnapshot(data));
+	const [showCompleted, setShowCompleted] = useState(false);
+	return (
+		<Shell limited={false}>
+			<TodayView
+				snapshot={snapshot}
+				showCompleted={showCompleted}
+				onShowCompleted={setShowCompleted}
+				onToggle={() => {}}
+				onRetry={() => {}}
+			/>
+		</Shell>
 	);
 }
 
@@ -97,6 +132,16 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/shell") {
 		return <Shell limited={false} />;
+	}
+	// The keys keep each page's state apart when the hash changes between them.
+	if (galleryEnabled && hash === "#/gallery/today") {
+		return <TodayGallery key={hash} data={mixedData} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/today-done") {
+		return <TodayGallery key={hash} data={allDoneData} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/today-empty") {
+		return <TodayGallery key={hash} data={emptyData} />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });

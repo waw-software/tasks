@@ -1,6 +1,11 @@
-import type { DesktopBridge } from "@waw/api-contract/connect";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
-import { createDesktopConnectAdapter, findDesktopBridge } from "./desktop.ts";
+import {
+	createDesktopConnectAdapter,
+	createDesktopTasksAdapter,
+	findDesktopBridge,
+	findDesktopTasks,
+} from "./desktop.ts";
 
 type Bridge = DesktopBridge["connect"];
 
@@ -107,4 +112,75 @@ describe("desktop connect adapter", () => {
 		expect(result).toEqual({ ok: false, error: "refused" });
 		expect(JSON.stringify(result)).not.toContain("Error invoking");
 	});
+});
+
+const taskId = "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60";
+const todayQuery = { date: "2026-11-22", tz: "Europe/Kyiv" };
+
+/** Both task calls are spies that answer with the same value. */
+function fakeTasks(answer: () => Promise<never>) {
+	return {
+		today: vi.fn(answer),
+		setCompleted: vi.fn(answer),
+	} satisfies TasksBridge;
+}
+
+const taskCalls: [keyof TasksBridge, unknown[]][] = [
+	["today", [todayQuery]],
+	["setCompleted", [taskId, true]],
+];
+
+describe("desktop tasks adapter", () => {
+	it("REQ-004 findDesktopTasks is null without tasks", () => {
+		const tasks = fakeTasks(() => new Promise<never>(() => {}));
+		const connect = fakeBridge(() => new Promise<never>(() => {}));
+		const hosts = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: { connect } },
+			{ wawDesktop: { connect, tasks: null } },
+			{ wawDesktop: { tasks: { today: tasks.today } } },
+			{
+				wawDesktop: {
+					tasks: { today: "x", setCompleted: tasks.setCompleted },
+				},
+			},
+		];
+
+		for (const host of hosts) expect(findDesktopTasks(host)).toBeNull();
+		expect(findDesktopTasks({ wawDesktop: { tasks } })).toBe(tasks);
+	});
+
+	it.each(taskCalls)(
+		"REQ-004 desktop tasks replies pass through unchanged: %s",
+		async (name, args) => {
+			const sentinel = { ok: true, value: null } as never;
+			const bridge = fakeTasks(async () => sentinel);
+			const adapter = createDesktopTasksAdapter(bridge);
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			expect(await call(...args)).toBe(sentinel);
+			expect(bridge[name].mock.calls).toEqual([args]);
+		},
+	);
+
+	it.each(taskCalls)(
+		"REQ-004 a refused task call resolves to invalid-response without the error text: %s",
+		async (name, args) => {
+			const adapter = createDesktopTasksAdapter(
+				fakeTasks(async () => {
+					throw new Error(
+						"Error invoking remote method 'waw:tasks:today': Error: refused",
+					);
+				}),
+			);
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			const result = await call(...args);
+
+			expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain("refused");
+			expect(JSON.stringify(result)).not.toContain("Error");
+		},
+	);
 });

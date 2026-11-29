@@ -13,12 +13,42 @@ const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c";
 const OWNER_TOKEN = "waw_dev_ownerownerownerownerownerownerownerownerown";
 const DEVICE_TOKEN = "waw_dev_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL01_-9";
 const ORIGIN = "https://tasks.example.com";
-const HEALTH = { apiVersion: 1, capabilities: ["connect"] };
+const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
 const SAVED: StoredConnection = {
 	serverUrl: ORIGIN,
 	token: DEVICE_TOKEN,
 	limitedAck: null,
 };
+const NEW_TOKEN = `waw_dev_${"n".repeat(43)}`;
+const QUERY = { date: "2026-11-29", tz: "UTC" };
+const EMPTY_GROUP = { tasks: [], count: 0 };
+const TODAY = {
+	date: "2026-11-29",
+	overdue: EMPTY_GROUP,
+	today: EMPTY_GROUP,
+	completed: EMPTY_GROUP,
+	tomorrow: EMPTY_GROUP,
+	progress: { done: 0, total: 0, left: 0 },
+};
+const OPEN_TASK = {
+	id: ID,
+	title: "Water the plants",
+	priority: 2,
+	dueDate: "2026-11-29",
+	completedAt: null,
+	createdAt: "2026-11-28T08:00:00.000Z",
+};
+const DONE_TASK = { ...OPEN_TASK, completedAt: "2026-11-29T09:30:00.000Z" };
+const TODAY_LINE = "GET /today?date=2026-11-29&tz=UTC";
+const COMPLETE_LINE = `POST /tasks/${ID}/complete`;
+const UNCOMPLETE_LINE = `POST /tasks/${ID}/uncomplete`;
+const UNREACHABLE = { ok: false, error: "unreachable" };
+const UNAUTHORIZED = { ok: false, error: "unauthorized" };
+const MANUAL = {
+	kind: "manual",
+	serverUrl: ORIGIN,
+	token: OWNER_TOKEN,
+} as const;
 
 /** An abort controller with no platform types: only what ConnectSignal asks for. */
 function fakeController() {
@@ -65,13 +95,44 @@ function scriptedServer() {
 		["GET /tokens/current", () => reply(200, { id: ID })],
 		["POST /tokens", () => reply(201, { id: ID, token: DEVICE_TOKEN })],
 		[`DELETE /tokens/${ID}`, () => reply(204)],
+		[TODAY_LINE, () => reply(200, TODAY)],
+		[COMPLETE_LINE, () => reply(200, DONE_TASK)],
+		[UNCOMPLETE_LINE, () => reply(200, OPEN_TASK)],
 	]);
+	const held = new Map<string, Promise<void>>();
 	const fetch: PlatformFetch<ConnectSignal> = async (url, init) => {
 		const line = `${init.method} ${url.slice(ORIGIN.length)}`;
 		requests.push({ line, authorization: init.headers.authorization });
+		const wait = held.get(line);
+		if (wait !== undefined) {
+			held.delete(line);
+			await new Promise<void>((resolve, reject) => {
+				init.signal.addEventListener("abort", () =>
+					reject(new Error("aborted")),
+				);
+				void wait.then(resolve);
+			});
+		}
 		return replies.get(line)?.() ?? reply(404);
 	};
-	return { fetch, requests, lines: () => requests.map(({ line }) => line) };
+	/** The next request on `line` waits for `release()` or for its abort. */
+	const hold = (line: string) => {
+		let release = () => {};
+		held.set(
+			line,
+			new Promise<void>((resolve) => {
+				release = resolve;
+			}),
+		);
+		return { release };
+	};
+	return {
+		fetch,
+		requests,
+		replies,
+		hold,
+		lines: () => requests.map(({ line }) => line),
+	};
 }
 
 function memoryStore(initial: StoredConnection | null = null) {
@@ -197,5 +258,161 @@ describe("shared connection core", () => {
 			authorization: `Bearer ${DEVICE_TOKEN}`,
 		});
 		expect(memory.record()).toBeNull();
+	});
+});
+
+describe("task calls with the active credential", () => {
+	it("tasks.today uses the active server and adds the Authorization header itself", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+
+		const result = await connection.tasks.today(QUERY);
+
+		expect(result).toEqual({ ok: true, value: TODAY });
+		expect(server.requests.at(-1)).toEqual({
+			line: TODAY_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+	});
+
+	it("setCompleted sends POST …/complete with the Bearer and returns the task", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+
+		await expect(connection.tasks.setCompleted(ID, true)).resolves.toEqual({
+			ok: true,
+			value: DONE_TASK,
+		});
+		expect(server.requests.at(-1)).toEqual({
+			line: COMPLETE_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+
+		await expect(connection.tasks.setCompleted(ID, false)).resolves.toEqual({
+			ok: true,
+			value: OPEN_TASK,
+		});
+		expect(server.requests.at(-1)).toEqual({
+			line: UNCOMPLETE_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+	});
+
+	it("a delayed today in flight when signOut is called is aborted and resolves unreachable, and the sign-out completes", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(TODAY_LINE);
+
+		const today = connection.tasks.today(QUERY);
+		const signOut = connection.signOut();
+
+		await expect(today).resolves.toEqual(UNREACHABLE);
+		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+		expect(server.lines()).toContain(TODAY_LINE);
+		expect(server.lines()).toContain(`DELETE /tokens/${ID}`);
+	});
+
+	it("a delayed setCompleted in flight at discard is aborted", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(COMPLETE_LINE);
+
+		const completed = connection.tasks.setCompleted(ID, true);
+		const discarded = connection.discard(3000);
+
+		await expect(completed).resolves.toEqual(UNREACHABLE);
+		await expect(discarded).resolves.toBeUndefined();
+		expect(server.lines()).toContain(COMPLETE_LINE);
+	});
+
+	it("after sign-out: unauthorized and no request", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		await connection.signOut();
+		const before = server.lines();
+
+		await expect(connection.tasks.today(QUERY)).resolves.toEqual(UNAUTHORIZED);
+
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("after discard: unreachable and no request", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		await connection.discard(3000);
+		const before = server.lines();
+
+		await expect(connection.tasks.today(QUERY)).resolves.toEqual(UNREACHABLE);
+
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("after a new submit, calls run again", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		await connection.signOut();
+		server.replies.set("POST /tokens", () =>
+			reply(201, { id: ID, token: NEW_TOKEN }),
+		);
+		await connection.submit(MANUAL);
+
+		await expect(connection.tasks.today(QUERY)).resolves.toEqual({
+			ok: true,
+			value: TODAY,
+		});
+
+		expect(server.requests.at(-1)).toEqual({
+			line: TODAY_LINE,
+			authorization: `Bearer ${NEW_TOKEN}`,
+		});
+	});
+
+	it("after a failed sign-out, calls run again", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set(`DELETE /tokens/${ID}`, () => reply(500));
+
+		const signOut = connection.signOut();
+		const during = connection.tasks.today(QUERY);
+
+		await expect(during).resolves.toEqual(UNAUTHORIZED);
+		await expect(signOut).resolves.toEqual({
+			ok: false,
+			error: "invalid-response",
+		});
+		expect(server.lines()).not.toContain(TODAY_LINE);
+		await expect(connection.tasks.today(QUERY)).resolves.toEqual({
+			ok: true,
+			value: TODAY,
+		});
+	});
+
+	it("a call made after signOut() while a load is still queued answers unauthorized with no request", async () => {
+		const { connection, server } = setup(SAVED);
+
+		const load = connection.load();
+		const signOut = connection.signOut();
+		// The load activates the credential while the sign-out is still pending.
+		const early = connection.tasks.today(QUERY);
+		const afterLoad = load.then(() => connection.tasks.today(QUERY));
+
+		await expect(early).resolves.toEqual(UNAUTHORIZED);
+		await expect(afterLoad).resolves.toEqual(UNAUTHORIZED);
+		await signOut;
+		expect(server.lines()).not.toContain(TODAY_LINE);
+	});
+
+	it("a call of the old credential in flight when submit replaces it resolves unreachable", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(TODAY_LINE);
+
+		const today = connection.tasks.today(QUERY);
+		const submit = connection.submit(MANUAL);
+
+		await expect(today).resolves.toEqual(UNREACHABLE);
+		await expect(submit).resolves.toEqual({ ok: true, value: VIEW });
+		expect(server.lines()).toContain(TODAY_LINE);
 	});
 });

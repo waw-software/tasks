@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { Animated, Text } from "react-native";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
 import {
@@ -7,6 +7,7 @@ import {
 	KEYCHAIN_UNREADABLE,
 	NOT_A_PAIRING_CODE,
 } from "./connect-text";
+import { fixtureTask, mixedData } from "../today/today-fixtures";
 import { type ExpoFetchLike, mobileFetch } from "./reply-fetch";
 import { createStartup, type Startup } from "./startup";
 import type { SecureStoreApi } from "./types";
@@ -24,7 +25,7 @@ const PAIRING_TOKEN = `waw_pair_${"P".repeat(43)}`;
 const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
 const TOKENS = [SAVED_TOKEN, TYPED_TOKEN, NEW_TOKEN, PAIRING_TOKEN];
 const ID = "11111111-1111-4111-8111-111111111111";
-const HEALTH = { apiVersion: 1, capabilities: ["connect"] };
+const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({
 	v: 1,
@@ -65,7 +66,7 @@ function fakeSecureStore(item?: string) {
 	return { items, refused, api };
 }
 
-type Route = () => Response | Promise<Response>;
+type Route = (url: string) => Response | Promise<Response>;
 
 const json = (status: number, body: unknown) => () =>
 	new Response(JSON.stringify(body), { status });
@@ -74,10 +75,29 @@ const down: Route = () => {
 	throw new Error("network down");
 };
 
+/** The query of a `/today` request. */
+function todayQuery(url: string): { date: string; tz: string } {
+	const values = new Map(
+		url
+			.slice(url.indexOf("?") + 1)
+			.split("&")
+			.map((pair) => {
+				const [name = "", value = ""] = pair.split("=");
+				return [name, decodeURIComponent(value)] as const;
+			}),
+	);
+	return { date: values.get("date") ?? "", tz: values.get("tz") ?? "" };
+}
+
 /** The server boundary: raw replies by request line; a case replaces some. */
 function fakeServer() {
+	/** Request lines, without their query. */
 	const requests: string[] = [];
+	const todayQueries: { date: string; tz: string }[] = [];
 	const routes: Record<string, Route> = {
+		// The reply is for the day that was asked for.
+		"GET /today": (url) =>
+			json(200, { ...mixedData, date: todayQuery(url).date })(),
 		"GET /health": json(200, HEALTH),
 		"GET /tokens/current": json(200, { id: ID }),
 		"POST /tokens": json(201, { id: ID, token: NEW_TOKEN }),
@@ -85,11 +105,13 @@ function fakeServer() {
 		[`DELETE /tokens/${ID}`]: noContent,
 	};
 	const reply: ExpoFetchLike = async (url, init) => {
-		const line = `${init.method} ${url.slice(SERVER.length)}`;
+		const [path] = url.slice(SERVER.length).split("?");
+		const line = `${init.method} ${path}`;
 		requests.push(line);
+		if (line === "GET /today") todayQueries.push(todayQuery(url));
 		const route = routes[line];
 		if (!route) throw new Error("no such route");
-		return route();
+		return route(url);
 	};
 	/** How often a request line was sent. */
 	const sent = (line: string) => requests.filter((r) => r === line).length;
@@ -99,7 +121,7 @@ function fakeServer() {
 		const held = new Promise<Route>((resolve) => {
 			answer = resolve;
 		});
-		routes[line] = async () => (await held)();
+		routes[line] = async (url) => (await held)(url);
 		return (route: Route) =>
 			act(async () => {
 				answer(route);
@@ -111,6 +133,7 @@ function fakeServer() {
 		routes,
 		sent,
 		hold,
+		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
 	};
 }
@@ -290,6 +313,15 @@ let consoles: jest.SpyInstance[] = [];
 beforeEach(() => {
 	preview = undefined;
 	consoles = CONSOLE.map((name) => jest.spyOn(console, name));
+	// The leaving row's animation never runs: nothing updates outside act.
+	jest.spyOn(Animated, "timing").mockImplementation(
+		() =>
+			({
+				start() {},
+				stop() {},
+				reset() {},
+			}) as unknown as Animated.CompositeAnimation,
+	);
 });
 
 afterEach(() => {
@@ -302,7 +334,11 @@ describe("ConnectFlow at start", () => {
 		const { server } = await open({ item: SAVED_ITEM });
 
 		expectShell();
-		expect(server.requests).toEqual(["GET /tokens/current", "GET /health"]);
+		expect(server.requests).toEqual([
+			"GET /tokens/current",
+			"GET /health",
+			"GET /today",
+		]);
 		expect(screen.queryByText(NOT_SAVED)).toBeNull();
 		expect(screen.queryByText(UPDATE_TITLE)).toBeNull();
 		expect(
@@ -974,6 +1010,181 @@ describe("ConnectFlow control", () => {
 		expect(server.sent(REDEEM)).toBe(1);
 		expect(server.sent("GET /health")).toBe(1);
 		await answer(down);
+	});
+});
+
+describe("ConnectFlow Today", () => {
+	const TODAY = "GET /today";
+	const NO_ANSWER = "The server did not answer. Try again.";
+	const unauthorized = json(401, { error: "unauthorized" });
+	const todayHeader = () => screen.queryByRole("header", { name: "Today" });
+
+	it("REQ-004 AC-15 the flow shows Today from the fake server", async () => {
+		const { view, server } = await open({ item: SAVED_ITEM });
+
+		expect(todayHeader()).toBeOnTheScreen();
+		expect(screen.getByText("2 of 7 done")).toBeOnTheScreen();
+		const shown = exposedStrings(view.toJSON());
+		const overdue = shown.indexOf("Send the invoice to the client");
+		expect(overdue).toBeGreaterThan(-1);
+		expect(shown.indexOf("Pay rent")).toBeGreaterThan(overdue);
+		expect(server.todayQueries[0]?.tz).toBe(
+			Intl.DateTimeFormat().resolvedOptions().timeZone,
+		);
+	});
+
+	it("REQ-004 AC-16 completing the last task shows all done", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const task = fixtureTask({
+			id: "00000000-0000-4000-8000-000000000021",
+			title: "Pay rent",
+		});
+		const done = { ...task, completedAt: "2026-11-22T09:00:00.000Z" };
+		const complete = `POST /tasks/${task.id}/complete`;
+		let completed = false;
+		const group = (tasks: (typeof task)[]) => ({ tasks, count: tasks.length });
+		given.server.routes[TODAY] = (url) => {
+			const { date } = todayQuery(url);
+			return json(200, {
+				date,
+				overdue: group([]),
+				today: group(completed ? [] : [{ ...task, dueDate: date }]),
+				completed: group(completed ? [{ ...done, dueDate: date }] : []),
+				tomorrow: group([]),
+				progress: completed
+					? { done: 1, total: 1, left: 0 }
+					: { done: 0, total: 1, left: 1 },
+			})();
+		};
+		given.server.routes[complete] = () => {
+			completed = true;
+			return json(200, done)();
+		};
+		const { server } = await open({}, given);
+		expect(screen.queryByText("Nothing left for today")).toBeNull();
+
+		await fireEvent.press(screen.getByRole("checkbox", { name: "Pay rent" }));
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(screen.getByText("Nothing left for today")).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-34 mobile without today: the connected shell, no Today, no error, no /today request", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect"],
+		});
+		const { server } = await open({}, given);
+
+		await press("Continue with limited features");
+
+		expectShell();
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+		expect(todayHeader()).toBeNull();
+		expect(screen.queryByText(FAILED)).toBeNull();
+		expect(screen.queryByText(NO_ANSWER)).toBeNull();
+		expect(server.sent(TODAY)).toBe(0);
+	});
+
+	it("REQ-010 AC-34 Check again from the limited shell to a server with today shows Today", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, OLD_HEALTH);
+		const { server } = await open({}, given);
+		await press("Continue with limited features");
+		expect(todayHeader()).toBeNull();
+
+		server.routes["GET /health"] = json(200, HEALTH);
+		await press("Check again");
+
+		expect(todayHeader()).toBeOnTheScreen();
+		expect(screen.getByText("2 of 7 done")).toBeOnTheScreen();
+	});
+
+	it("REQ-004 unauthorized on /today returns to Connect", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[TODAY] = unauthorized;
+		let checks = 0;
+		given.server.routes["GET /tokens/current"] = () => {
+			checks += 1;
+			return checks === 1 ? json(200, { id: ID })() : unauthorized();
+		};
+
+		const { keychain, called } = await open({}, given);
+		await flush();
+
+		expectConnect();
+		expect(called).toEqual(["load", "recheck"]);
+		expect([...keychain.items]).toEqual([]);
+	});
+
+	it("REQ-004 a /today 401 with a recheck that keeps the token shows Something went wrong. Try again.", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[TODAY] = unauthorized;
+
+		const { keychain, called } = await open({}, given);
+		await flush();
+
+		expectShell();
+		expect(screen.getByText(FAILED)).toBeOnTheScreen();
+		expect(button("Retry")).toBeEnabled();
+		expect(called).toEqual(["load", "recheck"]);
+		expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
+	});
+
+	it("REQ-004 a Today 401 during a pending sign-out starts no recheck and Sign out reaches Connect", async () => {
+		const { server, called, control, drive } = await open({ item: SAVED_ITEM });
+		const answer = server.hold(REVOKE);
+
+		// No render between the two: the bound call answers unauthorized unsent.
+		await drive((c) => {
+			c.signOut();
+			c.today?.refresh();
+		});
+		await flush();
+		const checks = server.sent("GET /tokens/current");
+
+		expect(called).toEqual(["load", "signOut"]);
+		expect(server.sent(TODAY)).toBe(1);
+		await answer(noContent);
+
+		expectConnect();
+		expect(control.current?.screen).toBe("connect");
+		expect(called).toEqual(["load", "signOut"]);
+		expect(server.sent("GET /tokens/current")).toBe(checks);
+	});
+
+	it("REQ-004 FlowControl.today is there only while the shell shows Today", async () => {
+		const first = mixedData.overdue.tasks[0];
+		if (!first) throw new Error("the fixture has no overdue task");
+		const complete = `POST /tasks/${first.id}/complete`;
+		const { server, control, drive } = await open();
+		server.routes[complete] = json(200, {
+			...first,
+			completedAt: "2026-11-22T10:00:00.000Z",
+		});
+		expect(control.current?.screen).toBe("connect");
+		expect(control.current?.today).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, OLD_HEALTH);
+		await drive((c) =>
+			c.submit({ kind: "manual", serverUrl: SERVER, token: TYPED_TOKEN }),
+		);
+		expect(control.current?.screen).toBe("update");
+		expect(control.current?.today).toBeUndefined();
+
+		await drive((c) => c.continueLimited());
+		expect(control.current?.screen).toBe("shell");
+		expect(control.current?.today).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, HEALTH);
+		await drive((c) => c.checkAgain());
+		await flush();
+		expect(control.current?.today).toBeDefined();
+
+		await drive((c) => c.today?.completeFirst());
+		expect(server.sent(complete)).toBe(1);
 	});
 });
 

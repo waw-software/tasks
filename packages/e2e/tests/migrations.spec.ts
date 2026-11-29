@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
@@ -11,6 +13,11 @@ import {
 } from "./support/server.ts";
 
 const MIGRATION_LOCK_KEY = 72_026_113; // apps/core-server/src/db/database.ts
+
+const migrationsDir = new URL(
+	"../../../apps/core-server/migrations/",
+	import.meta.url,
+);
 
 // Longer than the helpers' own deadlines, so their errors (with the server output) surface.
 test.describe.configure({ timeout: 90_000 });
@@ -43,12 +50,38 @@ async function journalCount(client: Client): Promise<number> {
 	return rows[0]?.count ?? 0;
 }
 
+/** Applies the committed migrations up to and including `lastTag`, recorded as drizzle's migrator records them. */
+async function migrateTo(client: Client, lastTag: string): Promise<void> {
+	const journal = JSON.parse(
+		await readFile(new URL("meta/_journal.json", migrationsDir), "utf8"),
+	) as { entries: { tag: string; when: number }[] };
+	const last = journal.entries.findIndex((entry) => entry.tag === lastTag);
+	expect(last, `${lastTag} is in the journal`).toBeGreaterThanOrEqual(0);
+	await client.query("CREATE SCHEMA drizzle");
+	await client.query(
+		"CREATE TABLE drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)",
+	);
+	for (const entry of journal.entries.slice(0, last + 1)) {
+		const text = await readFile(
+			new URL(`${entry.tag}.sql`, migrationsDir),
+			"utf8",
+		);
+		for (const statement of text.split("--> statement-breakpoint")) {
+			await client.query(statement);
+		}
+		await client.query(
+			"INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+			[createHash("sha256").update(text).digest("hex"), entry.when],
+		);
+	}
+}
+
 async function expectHealthy(baseUrl: string): Promise<void> {
 	const response = await fetch(`${baseUrl}/health`);
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
 		apiVersion: 1,
-		capabilities: ["connect"],
+		capabilities: ["connect", "today"],
 	});
 }
 
@@ -100,6 +133,77 @@ test("REQ-011 AC-38 migrates a fresh database before /health and applies nothing
 			} finally {
 				await second.stop();
 			}
+		});
+	});
+});
+
+test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows", async () => {
+	await withDatabase(async (url) => {
+		await withClient(url, async (client) => {
+			await migrateTo(client, "0002_setup_claim");
+			expect(await tableExists(client, "public.tasks")).toBe(false);
+			expect(await journalCount(client)).toBe(3);
+			await client.query(
+				"INSERT INTO public.device_tokens (id, token_hash) VALUES (gen_random_uuid(), 'sentinel')",
+			);
+			await client.query(
+				"INSERT INTO public.pairing_tokens (token_hash, expires_at) VALUES ('pairing-sentinel', now() + interval '1 hour')",
+			);
+			await client.query("INSERT INTO public.setup_claim (id) VALUES (1)");
+
+			const server = spawnServer(url);
+			try {
+				await expectHealthy(await server.listening());
+			} finally {
+				await server.stop();
+			}
+
+			expect(await journalCount(client)).toBe(4);
+			expect(await tableExists(client, "public.tasks")).toBe(true);
+			const deviceTokens = await client.query(
+				"SELECT token_hash FROM public.device_tokens",
+			);
+			expect(deviceTokens.rows).toEqual([{ token_hash: "sentinel" }]);
+			const pairingTokens = await client.query(
+				"SELECT token_hash FROM public.pairing_tokens",
+			);
+			expect(pairingTokens.rows).toEqual([{ token_hash: "pairing-sentinel" }]);
+			const claims = await client.query("SELECT id FROM public.setup_claim");
+			expect(claims.rows).toEqual([{ id: 1 }]);
+
+			const inserted = await client.query(
+				"INSERT INTO public.tasks (id, title) VALUES (gen_random_uuid(), 'Plan') RETURNING priority",
+			);
+			expect(inserted.rows).toEqual([{ priority: 4 }]);
+			for (const [title, priority] of [
+				["''", 4],
+				["repeat('a', 501)", 4],
+				["'Plan'", 0],
+				["'Plan'", 5],
+			] as const) {
+				await expect(
+					client.query(
+						`INSERT INTO public.tasks (id, title, priority) VALUES (gen_random_uuid(), ${title}, ${priority})`,
+					),
+					`title ${title}, priority ${priority}`,
+				).rejects.toMatchObject({ code: "23514" });
+			}
+
+			const indexes = await client.query<{
+				indexname: string;
+				indexdef: string;
+			}>(
+				"SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'tasks' AND indexname <> 'tasks_pkey' ORDER BY indexname",
+			);
+			expect(indexes.rows.map((index) => index.indexname)).toEqual([
+				"tasks_completed_at",
+				"tasks_open_due",
+			]);
+			const [completedAt, openDue] = indexes.rows;
+			expect(completedAt?.indexdef).toContain("(completed_at)");
+			expect(completedAt?.indexdef).not.toContain("WHERE");
+			expect(openDue?.indexdef).toContain("(due_date)");
+			expect(openDue?.indexdef).toContain("WHERE (completed_at IS NULL)");
 		});
 	});
 });

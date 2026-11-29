@@ -1,0 +1,322 @@
+// The pure logic of the iOS simulator harness (sim-server.ts): the fixtures, the control
+// commands and every line the harness derives from outside data.
+
+export type FixtureName = "mixed" | "all-done" | "done-before-due" | "empty";
+
+export interface SeedTask {
+	title: string;
+	priority: 1 | 2 | 3 | 4;
+	dueDate: string;
+	completed: boolean;
+}
+
+function wallClock(
+	instant: number,
+	timeZone: string,
+): Partial<Record<Intl.DateTimeFormatPartTypes, string>> {
+	const format = new Intl.DateTimeFormat("en-CA", {
+		timeZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit",
+		hourCycle: "h23",
+	});
+	const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
+	for (const part of format.formatToParts(instant)) {
+		parts[part.type] = part.value;
+	}
+	return parts;
+}
+
+/** The calendar date of an instant in a time zone, as "YYYY-MM-DD". */
+export function localDate(now: Date, timeZone: string): string {
+	const { year, month, day } = wallClock(now.getTime(), timeZone);
+	return `${year}-${month}-${day}`;
+}
+
+// A copy of the date arithmetic in apps/core-server/src/tasks/local-day.ts.
+// Date.UTC would read the years 0 to 99 as 1900 to 1999.
+function utcMidnight(year: number, month: number, day: number): Date {
+	const date = new Date(0);
+	date.setUTCFullYear(year, month - 1, day);
+	return date;
+}
+
+function formatDate(date: Date): string {
+	const year = String(date.getUTCFullYear()).padStart(4, "0");
+	const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+	const day = String(date.getUTCDate()).padStart(2, "0");
+	return `${year}-${month}-${day}`;
+}
+
+function toUtcDate(text: string): Date {
+	const [year, month, day] = text.split("-").map(Number) as [
+		number,
+		number,
+		number,
+	];
+	return utcMidnight(year, month, day);
+}
+
+export function addDays(date: string, days: number): string {
+	const result = toUtcDate(date);
+	result.setUTCDate(result.getUTCDate() + days);
+	return formatDate(result);
+}
+
+/** How far the zone's wall clock is ahead of UTC at an instant on a whole second. */
+function offsetAt(instant: number, timeZone: string): number {
+	const parts = wallClock(instant, timeZone);
+	const wall = utcMidnight(
+		Number(parts.year),
+		Number(parts.month),
+		Number(parts.day),
+	);
+	wall.setUTCHours(
+		Number(parts.hour),
+		Number(parts.minute),
+		Number(parts.second),
+	);
+	return wall.getTime() - instant;
+}
+
+/** The instant at which the zone's wall clock reads 12:00 on the date. */
+export function noonOf(date: string, timeZone: string): string {
+	const guess = toUtcDate(date).setUTCHours(12);
+	const first = guess - offsetAt(guess, timeZone);
+	// The offset at the result differs when it changes between the guess and the result.
+	return new Date(guess - offsetAt(first, timeZone)).toISOString();
+}
+
+/** A completion on the day before a task that is due today. */
+export function completedAtBeforeDue(today: string, timeZone: string): string {
+	return noonOf(addDays(today, -1), timeZone);
+}
+
+type FixtureRow = [
+	title: string,
+	priority: SeedTask["priority"],
+	dueInDays: number,
+	completed: boolean,
+];
+
+const FIXTURES: Record<FixtureName, readonly FixtureRow[]> = {
+	mixed: [
+		["Send the invoice to the client", 1, -3, false],
+		["Pay rent", 1, 0, false],
+		["Review the pull request", 2, 0, false],
+		["Buy milk", 4, 0, false],
+		["Call the dentist", 4, 0, false],
+		["Water the plants", 4, 0, true],
+		["Book the train tickets", 3, 0, true],
+		["Prepare the slides", 2, 1, false],
+		["Renew the passport", 4, 1, false],
+	],
+	"all-done": [
+		["Pay rent", 1, 0, true],
+		["Review the pull request", 2, 0, true],
+		["Buy milk", 4, 0, true],
+		["Call the dentist", 4, 0, true],
+		["Prepare the slides", 2, 1, false],
+		["Renew the passport", 4, 1, false],
+	],
+	"done-before-due": [["Pay rent", 1, 0, true]],
+	empty: [],
+};
+
+/** The tasks of a fixture for the local date `today`, in creation order. */
+export function fixtureTasks(name: FixtureName, today: string): SeedTask[] {
+	return FIXTURES[name].map(([title, priority, dueInDays, completed]) => ({
+		title,
+		priority,
+		dueDate: addDays(today, dueInDays),
+		completed,
+	}));
+}
+
+export function seededLine(
+	name: FixtureName,
+	tasks: readonly SeedTask[],
+	today: string,
+): string {
+	const tomorrow = addDays(today, 1);
+	const open = tasks.filter((task) => !task.completed);
+	const overdue = open.filter((task) => task.dueDate < today).length;
+	const dueToday = open.filter((task) => task.dueDate === today).length;
+	const dueTomorrow = open.filter((task) => task.dueDate === tomorrow).length;
+	const done = tasks.length - open.length;
+	return `seeded ${name} overdue=${overdue} today=${dueToday} tomorrow=${dueTomorrow} done=${done}`;
+}
+
+export function storedLine(completedAt: string): string {
+	return `stored completed_at=${completedAt}`;
+}
+
+export function tasksLine(open: number, completed: number): string {
+	return `tasks open=${open} completed=${completed}`;
+}
+
+export function devicesLine(active: number, revoked: number): string {
+	return `devices active=${active} revoked=${revoked}`;
+}
+
+export type Command =
+	| {
+			kind:
+				| "down"
+				| "up"
+				| "up-old"
+				| "up-no-today"
+				| "devices"
+				| "reset"
+				| "tasks"
+				| "exit";
+	  }
+	| { kind: "seed"; fixture: FixtureName }
+	| {
+			kind: "error";
+			line: "error unknown command" | "error unknown fixture";
+	  };
+
+const PLAIN_COMMANDS = [
+	"down",
+	"up",
+	"up-old",
+	"up-no-today",
+	"devices",
+	"reset",
+	"tasks",
+	"exit",
+] as const;
+
+function isFixtureName(name: string): name is FixtureName {
+	return Object.hasOwn(FIXTURES, name);
+}
+
+/** Reads one control line. An error never quotes the line: it may hold anything. */
+export function parseCommand(line: string): Command {
+	const text = line.trim();
+	const kind = PLAIN_COMMANDS.find((command) => command === text);
+	if (kind !== undefined) {
+		return { kind };
+	}
+	const [word, fixture, ...rest] = text.split(" ");
+	if (word !== "seed" || rest.length > 0) {
+		return { kind: "error", line: "error unknown command" };
+	}
+	if (fixture === undefined || !isFixtureName(fixture)) {
+		return { kind: "error", line: "error unknown fixture" };
+	}
+	return { kind: "seed", fixture };
+}
+
+interface LogEntry {
+	reqId?: unknown;
+	req?: { method?: unknown; route?: unknown } | null;
+	res?: { statusCode?: unknown } | null;
+	msg?: unknown;
+}
+
+function parseLogLine(line: string): LogEntry | null {
+	try {
+		const entry: unknown = JSON.parse(line);
+		return typeof entry === "object" ? entry : null;
+	} catch {
+		// Not a log line: the server also writes plain text.
+		return null;
+	}
+}
+
+function allowed(value: unknown, pattern: RegExp): string {
+	return typeof value === "string" && pattern.test(value) ? value : "?";
+}
+
+function isHttpStatus(value: unknown): value is number {
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= 100 &&
+		value <= 599
+	);
+}
+
+const METHOD = /^[A-Z]{3,7}$/;
+const ROUTE = /^(\(no route\)|\/[A-Za-z0-9/:*._-]*)$/;
+
+// A credential in a path passes ROUTE, so the prefix of every WAW one is refused too.
+function allowedRoute(value: unknown): string {
+	const route = allowed(value, ROUTE);
+	return route.includes("waw_") ? "?" : route;
+}
+
+/** Turns the server's log into "server: METHOD route -> status" lines. Only these three fields leave it, each through an allowlist. `push` takes complete lines. */
+export function createRequestLog(): { push(text: string): string[] } {
+	// The method and route of each request that has no outcome yet, by reqId.
+	const pending = new Map<unknown, string>();
+	return {
+		push(text) {
+			const lines: string[] = [];
+			for (const raw of text.split("\n")) {
+				const entry = parseLogLine(raw);
+				if (entry === null) continue;
+				if (entry.msg === "incoming request") {
+					const method = allowed(entry.req?.method, METHOD);
+					const route = allowedRoute(entry.req?.route);
+					pending.set(entry.reqId, `${method} ${route}`);
+				} else if (
+					entry.msg === "request completed" ||
+					entry.msg === "request errored"
+				) {
+					const request = pending.get(entry.reqId);
+					if (request === undefined) continue;
+					pending.delete(entry.reqId);
+					const status = entry.res?.statusCode;
+					lines.push(
+						`server: ${request} -> ${isHttpStatus(status) ? status : "?"}`,
+					);
+				}
+			}
+			return lines;
+		},
+	};
+}
+
+const DATABASE_PATH = /^\/waw_e2e_[0-9a-f]{12}$/;
+
+/** Whether the URL names a database that withDatabase creates and drops. */
+export function isDisposableDatabaseUrl(url: string): boolean {
+	const parsed = URL.parse(url);
+	return (
+		parsed !== null &&
+		(parsed.protocol === "postgres:" || parsed.protocol === "postgresql:") &&
+		DATABASE_PATH.test(parsed.pathname)
+	);
+}
+
+export type Failure =
+	| "the database could not be created"
+	| "the server did not start"
+	| "the setup claim failed"
+	| "the env file could not be written"
+	| "a database query failed"
+	| "the server did not stop";
+
+const ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
+
+/** An error line with at most an allowlisted code or an HTTP status from the error. Never its message: that can carry a password or a credential. */
+export function failureLine(failure: Failure, error?: unknown): string {
+	const { code, status } = (error ?? {}) as {
+		code?: unknown;
+		status?: unknown;
+	};
+	if (typeof code === "string" && ERROR_CODE.test(code)) {
+		return `error ${failure} (${code})`;
+	}
+	if (isHttpStatus(status)) {
+		return `error ${failure} (status ${status})`;
+	}
+	return `error ${failure}`;
+}

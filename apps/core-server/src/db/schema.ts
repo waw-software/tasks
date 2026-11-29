@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
 	check,
+	date,
+	index,
 	pgTable,
 	smallint,
 	text,
@@ -36,4 +38,32 @@ export const setupClaim = pgTable(
 			.defaultNow(),
 	},
 	(table) => [check("setup_claim_single_row", sql`${table.id} = 1`)],
+);
+
+export const tasks = pgTable(
+	"tasks",
+	{
+		id: uuid("id").primaryKey(),
+		title: text("title").notNull(),
+		priority: smallint("priority").notNull().default(4),
+		dueDate: date("due_date"),
+		completedAt: timestamp("completed_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		check(
+			"tasks_title_length",
+			sql`char_length(${table.title}) between 1 and 500`,
+		),
+		check("tasks_priority_range", sql`${table.priority} between 1 and 4`),
+		index("tasks_open_due")
+			.on(table.dueDate)
+			.where(sql`${table.completedAt} is null`),
+		index("tasks_completed_at").on(table.completedAt),
+	],
 );

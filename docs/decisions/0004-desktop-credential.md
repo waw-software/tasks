@@ -95,7 +95,8 @@ with `credentials: "omit"` sent no cookie. It did not check the proxy or the tru
 and which links open outside. `apps/desktop/src/main/lifecycle.test.ts` and
 `apps/desktop/src/main/shutdown.test.ts` check the bounded quit, the refusal of calls during it and
 one instance per profile. `apps/desktop/src/preload/bridge.test.ts` checks that the bridge has
-exactly the six calls.
+exactly the six connect calls and the two task calls. `apps/desktop/src/main/tasks-ipc.test.ts`
+checks which senders and inputs the task channels accept.
 
 A second one-time host check, on Electron 44 on macOS, whose script is not committed either, passed
 for the bridge's shape and a first load on a fresh profile, a refused malformed call, no bridge in

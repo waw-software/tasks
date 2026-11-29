@@ -45,6 +45,10 @@ jest.mock("./src/connect/startup", () => ({
 			load: () => mockLoad(),
 			signOut: () => mockSignOut(),
 			probe: async () => ({ ok: false, error: "unreachable" }),
+			tasks: {
+				today: async () => ({ ok: false, error: "unreachable" }),
+				setCompleted: async () => ({ ok: false, error: "unreachable" }),
+			},
 		},
 		storeUnreadable: () => false,
 		endStartup: () => {},
@@ -64,7 +68,7 @@ const restored = {
 	ok: true,
 	value: {
 		serverUrl: "https://tasks.example",
-		health: { apiVersion: 1, capabilities: ["connect"] },
+		health: { apiVersion: 1, capabilities: ["connect", "today"] },
 		persisted: true,
 		limitedAccepted: false,
 	},
@@ -751,5 +755,124 @@ describe("App", () => {
 		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
 		expect(warn).toHaveBeenCalledTimes(1);
 		expect(warn).toHaveBeenCalledWith(expect.any(String), error);
+	});
+
+	const todayUrl = (name: string) => `exp://127.0.0.1:8081/--/gallery/${name}`;
+
+	it.each([
+		["today", "Sun 22 Nov · 5 tasks left"],
+		["today-done", "Nothing left for today"],
+		["today-empty", "Nothing planned for today"],
+	])(
+		"REQ-004 AC-15 AC-16 the %s gallery link opens Today in development only",
+		async (name, text) => {
+			const url = todayUrl(name);
+			jest.spyOn(Linking, "getInitialURL").mockResolvedValue(url);
+			const dev = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: "Today" }),
+			).toBeOnTheScreen();
+			expect(screen.getByText(text)).toBeOnTheScreen();
+
+			await dev.unmount();
+			// A limited shell: with `today` the real shell would show its own Today.
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
+			const globals = globalThis as unknown as { __DEV__: boolean };
+			const wasDev = globals.__DEV__;
+			globals.__DEV__ = false;
+			try {
+				await render(<App />);
+
+				expect(
+					screen.getByRole("header", { name: "WAW Tasks" }),
+				).toBeOnTheScreen();
+				expect(screen.queryByRole("header", { name: "Today" })).toBeNull();
+			} finally {
+				globals.__DEV__ = wasDev;
+			}
+
+			expect(galleryRoute(url)).toBe(name);
+			for (const other of [
+				`${url}x`,
+				`${url}/more`,
+				`exp://127.0.0.1:8081/?next=/--/gallery/${name}`,
+			]) {
+				expect(galleryRoute(other)).toBeNull();
+			}
+		},
+	);
+
+	/** Every string on the screen, in the order it is drawn. */
+	function textOrder(): string[] {
+		const strings: string[] = [];
+		const walk = (node: unknown) => {
+			if (typeof node === "string") {
+				strings.push(node);
+				return;
+			}
+			const { children } = node as { children: unknown[] | null };
+			for (const child of children ?? []) walk(child);
+		};
+		walk(screen.toJSON());
+		return strings;
+	}
+
+	it("REQ-001 AC-04 the WAW Tasks header stays", async () => {
+		for (const name of ["today", "today-done", "today-empty"]) {
+			jest.spyOn(Linking, "getInitialURL").mockResolvedValue(todayUrl(name));
+			const app = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: "Today" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.getByRole("header", { name: "WAW Tasks" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.getByRole("button", { name: "Sign out" }),
+			).toBeOnTheScreen();
+			const strings = textOrder();
+			expect(strings.indexOf("WAW Tasks")).toBeGreaterThanOrEqual(0);
+			expect(strings.indexOf("WAW Tasks")).toBeLessThan(
+				strings.indexOf("Today"),
+			);
+
+			await app.unmount();
+		}
+	});
+
+	it("REQ-004 the today gallery's Show and Hide toggle the completed rows", async () => {
+		jest.spyOn(Linking, "getInitialURL").mockResolvedValue(todayUrl("today"));
+		await render(<App />);
+
+		await fireEvent.press(
+			await screen.findByRole("button", { name: "2 completed today · Show" }),
+		);
+
+		expect(
+			screen.getByRole("button", { name: "2 completed today · Hide" }),
+		).toBeOnTheScreen();
+		expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(
+			2,
+		);
+
+		await fireEvent.press(
+			screen.getByRole("button", { name: "2 completed today · Hide" }),
+		);
+
+		expect(
+			screen.getByRole("button", { name: "2 completed today · Show" }),
+		).toBeOnTheScreen();
+		expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(
+			0,
+		);
 	});
 });

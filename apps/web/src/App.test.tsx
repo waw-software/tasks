@@ -344,6 +344,58 @@ test.each([
 	},
 );
 
+test.each([
+	["#/gallery/today", "Sun 22 Nov · 5 tasks left"],
+	["#/gallery/today-done", "Nothing left for today"],
+	["#/gallery/today-empty", "Nothing planned for today"],
+])(
+	"REQ-004 AC-15 AC-16 App: %s renders Today only in a gallery build",
+	(hash, text) => {
+		const today = () =>
+			screen.queryByRole("heading", { level: 2, name: "Today" });
+		vi.stubEnv("DEV", false);
+		vi.stubEnv("VITE_WAW_GALLERY", undefined);
+		window.location.hash = hash;
+
+		render(<App />);
+		expect(levelOneHeading()).toBe("WAW Tasks");
+		expect(today()).toBeNull();
+		cleanup();
+
+		vi.stubEnv("VITE_WAW_GALLERY", "1");
+
+		render(<App />);
+		expect(levelOneHeading()).toBe("WAW Tasks");
+		expect(today()).not.toBeNull();
+		expect(screen.getByText(text)).toBeDefined();
+	},
+);
+
+test("REQ-004 App: the today gallery's Show and Hide toggle the completed rows", () => {
+	vi.stubEnv("DEV", false);
+	vi.stubEnv("VITE_WAW_GALLERY", "1");
+	window.location.hash = "#/gallery/today";
+	render(<App />);
+
+	fireEvent.click(
+		screen.getByRole("button", { name: "2 completed today · Show" }),
+	);
+
+	expect(
+		screen.getByRole("button", { name: "2 completed today · Hide" }),
+	).toBeDefined();
+	expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+
+	fireEvent.click(
+		screen.getByRole("button", { name: "2 completed today · Hide" }),
+	);
+
+	expect(
+		screen.getByRole("button", { name: "2 completed today · Show" }),
+	).toBeDefined();
+	expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
+});
+
 test("REQ-001 AC-03 App: a file: location renders the shell without calling fetch", () => {
 	const fetch = vi.fn();
 	vi.stubGlobal("fetch", fetch);
@@ -377,7 +429,7 @@ function stubDesktopBridge() {
 		recheck: vi.fn(async () => desktopView([])),
 		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
 		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
-		probe: vi.fn(async () => desktopView(["connect"])),
+		probe: vi.fn(async () => desktopView(["connect", "today"])),
 	} satisfies DesktopBridge["connect"];
 	vi.stubGlobal("wawDesktop", { connect });
 	return connect;
