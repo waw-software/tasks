@@ -359,16 +359,16 @@ async function gone(pid: number): Promise<void> {
 }
 
 /** Runs sim-cleanup.sh for the run's env file; ok when it ended with "clean". */
-async function cleanup(run: Run): Promise<{ ok: boolean; lines: string[] }> {
+async function cleanup(run: Run, url = adminUrl) {
 	const args = [beside("sim-cleanup.sh"), "--env-path", run.envPath];
-	const proc = start("bash", args, adminUrl);
+	const proc = start("bash", args, url);
 	const code = await proc.exited(120_000).catch(() => {
 		proc.child.kill("SIGKILL");
 		return null;
 	});
 	const ok = code === 0 && proc.stdout.at(-1) === "clean";
 	run.cleaned ||= ok;
-	return { ok, lines: proc.stdout };
+	return { ok, code, lines: proc.stdout };
 }
 
 /** Ends the run's child, then cleans up after it when it may have left something. */
@@ -661,6 +661,49 @@ async function sigkill(run: Run): Promise<void> {
 	await run.exited();
 }
 
+/** A cleanup whose DATABASE_URL is not the record's admin server must act on nothing. */
+async function checkOtherAdminRefused(
+	run: Run,
+	database: string,
+	listener: number,
+): Promise<void> {
+	const other = new URL(adminUrl);
+	other.port = String(await freePort());
+	const { code, lines } = await cleanup(run, other.href);
+	check(
+		code === 1 && lines.at(-1) === "incomplete",
+		"a cleanup with another admin server did not end incomplete",
+	);
+	check(
+		lines.includes(
+			"error DATABASE_URL is not the run's server; databases left",
+		),
+		"a cleanup with another admin server did not report it",
+	);
+	check(
+		lines.includes(
+			"left pid file: kept until the server and database are gone",
+		),
+		"a cleanup with another admin server did not report the kept pid file",
+	);
+	check(
+		(await databases()).includes(database) &&
+			(await exists(PID_PATH)) &&
+			isAlive(listener),
+		"a cleanup with another admin server acted on the run",
+	);
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "ESRCH") return false;
+		throw error;
+	}
+}
+
 async function killedWithoutEnv(): Promise<void> {
 	const { port, run, database } = await startRecorded("killed-no-env");
 	const listener = listenerPid(port);
@@ -681,8 +724,15 @@ async function killedWithoutEnv(): Promise<void> {
 	check(record.port === port, "the record's port is not the run's port");
 	await sigkill(run);
 	await fs.rm(run.envPath);
+	await checkOtherAdminRefused(run, database, listener);
+	// As a harness killed between the tmp file's write and its rename leaves it.
+	await fs.writeFile(PID_TMP_PATH, "{}\n", { mode: 0o600, flag: "wx" });
 	const { ok, lines } = await cleanup(run);
 	check(ok, "the cleanup did not exit 0 with the last line clean");
+	check(
+		lines.includes("removed pid temp file"),
+		"the cleanup did not report the removed pid temp file",
+	);
 	check(
 		lines.includes(`dropped database ${database}`),
 		"the cleanup did not report the dropped database",
@@ -721,6 +771,8 @@ async function restoredCopy(): Promise<void> {
 			);
 		});
 		await sigkill(run);
+		// Without the env file's token, only the record can identify the run's database.
+		await fs.rm(run.envPath);
 		const { ok, lines } = await cleanup(run);
 		check(ok, "the cleanup did not exit 0 with the last line clean");
 		check(
