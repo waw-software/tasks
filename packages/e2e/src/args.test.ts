@@ -150,12 +150,13 @@ describe("parseArgs", () => {
 	});
 
 	it("C4 builds the web app with the gallery only when a gallery screen is selected", () => {
+		const existing = realScreens.flatMap((s) => s.mockup ?? []);
 		const needs = (...ids: string[]) =>
 			needsGalleryBuild(
 				parseArgs(
 					["--out", "out/x", ...ids.flatMap((id) => ["--screen", id])],
 					realScreens,
-					fakeFs().fs,
+					fakeFs({ existing }).fs,
 					root,
 				).screens,
 			);
@@ -186,6 +187,15 @@ describe("parseArgs", () => {
 		expect(needs("setup.web-1440")).toBe(false);
 		expect(needs("setup-revealed.web-390")).toBe(true);
 		expect(needs("setup-revealed.web-1440")).toBe(true);
+		expect(needs("today.web-390")).toBe(true);
+		expect(needs("today.web-1440")).toBe(true);
+		expect(needs("today.electron")).toBe(true);
+		expect(needs("today-done.web-390")).toBe(true);
+		expect(needs("today-done.web-1440")).toBe(true);
+		expect(needs("today-done.electron")).toBe(true);
+		expect(needs("today-empty.web-390")).toBe(true);
+		expect(needs("today-empty.web-1440")).toBe(true);
+		expect(needs("today-empty.electron")).toBe(true);
 		expect(
 			needsGalleryBuild([
 				{
@@ -212,6 +222,15 @@ describe("parseArgs", () => {
 			"update-server.web-1440",
 			"shell.electron",
 			"update-server.electron",
+			"today.web-390",
+			"today.web-1440",
+			"today.electron",
+			"today-done.web-390",
+			"today-done.web-1440",
+			"today-done.electron",
+			"today-empty.web-390",
+			"today-empty.web-1440",
+			"today-empty.electron",
 		]) {
 			expect(needs(id), id).toBe(true);
 		}
@@ -229,7 +248,7 @@ describe("manifest", () => {
 		);
 		expect(
 			paired.filter((s) => s.surface === "electron").map((s) => s.id),
-		).toEqual(["connect.electron"]);
+		).toEqual(["connect.electron", "today.electron", "today-done.electron"]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
 		for (const mockup of mockups) {
@@ -287,12 +306,27 @@ describe("manifest", () => {
 			"scan-qr.ios",
 			"scan-qr-denied.ios",
 			"update-server.ios",
+			"today.web-390",
+			"today.web-1440",
+			"today.electron",
+			"today-done.web-390",
+			"today-done.web-1440",
+			"today-done.electron",
+			"today-empty.web-390",
+			"today-empty.web-1440",
+			"today-empty.electron",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(47);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(56);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
 		expect(viewports).toEqual([
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
@@ -382,6 +416,15 @@ describe("manifest", () => {
 				"#/gallery/update-server",
 				"Your server needs an update",
 			],
+			["today.web-390", "/#/gallery/today", "WAW Tasks"],
+			["today.web-1440", "/#/gallery/today", "WAW Tasks"],
+			["today.electron", "#/gallery/today", "WAW Tasks"],
+			["today-done.web-390", "/#/gallery/today-done", "WAW Tasks"],
+			["today-done.web-1440", "/#/gallery/today-done", "WAW Tasks"],
+			["today-done.electron", "#/gallery/today-done", "WAW Tasks"],
+			["today-empty.web-390", "/#/gallery/today-empty", "WAW Tasks"],
+			["today-empty.web-1440", "/#/gallery/today-empty", "WAW Tasks"],
+			["today-empty.electron", "#/gallery/today-empty", "WAW Tasks"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -393,6 +436,12 @@ describe("manifest", () => {
 			["connect.ios", "docs/design/screens/mobile/Connect.png"],
 			["scan-qr.ios", "docs/design/screens/mobile/ScanQR.png"],
 			["update-server.ios", "docs/design/screens/mobile/UpdateServer.png"],
+			["today.web-390", "docs/design/screens/mobile/Main.png"],
+			["today.web-1440", "docs/design/screens/desktop/Main.png"],
+			["today.electron", "docs/design/screens/desktop/Main.png"],
+			["today-done.web-390", "docs/design/screens/mobile/EmptyToday.png"],
+			["today-done.web-1440", "docs/design/screens/desktop/States.png"],
+			["today-done.electron", "docs/design/screens/desktop/States.png"],
 		]);
 	});
 });
