@@ -1,9 +1,19 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type AppOptions, app } from "../src/app.js";
 
 describe("GET /health", () => {
 	let server: FastifyInstance;
+
+	// The first register(app) in a worker imports every plugin and route module
+	// (@fastify/autoload in src/app.ts): about 0.6 s idle, 13 s measured under machine load,
+	// where it timed out the first case. Done once here, so the cases keep vitest's 5 s;
+	// this hook's 60 s covers the measured load.
+	beforeAll(async () => {
+		const warm = Fastify();
+		await warm.register(app);
+		await warm.close();
+	}, 60_000);
 
 	afterEach(async () => {
 		await server.close();
