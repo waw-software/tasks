@@ -192,11 +192,25 @@ test("REQ-004 the leaving copy fades for 200 ms and calls onLeft when it finishe
 test("REQ-004 a tall leaving row collapses from its measured height", async () => {
 	await render(<LeavingRow leaving={payRentLeaving} onLeft={jest.fn()} />);
 	expect(maxHeightOf(payRent.id)).toBeUndefined();
+	// The animated value the copy runs: the test moves it by hand.
+	const [progress, config] = timing.mock.calls[0] as Parameters<
+		typeof Animated.timing
+	>;
+	expect(config.toValue).toBe(0);
+	const moveTo = (value: number) =>
+		act(() => (progress as Animated.Value).setValue(value));
 
 	await layout(payRent.id, 200);
 	expect(maxHeightOf(payRent.id)).toBe(200);
 
+	await moveTo(0.5);
+	expect(maxHeightOf(payRent.id)).toBe(100);
+	await moveTo(0);
+	expect(maxHeightOf(payRent.id)).toBe(0);
+
+	// A later layout, of the shrunk row, does not change the measured height.
 	await layout(payRent.id, 50);
+	await moveTo(1);
 	expect(maxHeightOf(payRent.id)).toBe(200);
 });
 
