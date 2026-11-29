@@ -20,10 +20,13 @@ const cookieHeaders = {
 const replyKeys = ["expiresAt", "pairingLink", "qrDataUrl"];
 
 /**
- * A database that knows every device token, has `open` unused pairing links, and counts
- * lookups, transactions and inserts. An insert outside a transaction is recorded too.
+ * A database that knows every device token (none with `knownDevice: false`), has `open`
+ * unused pairing links, and counts lookups, transactions and inserts. An insert outside a
+ * transaction is recorded too.
  */
-function fakeDb(options: { open?: number; failInsert?: boolean } = {}) {
+function fakeDb(
+	options: { open?: number; failInsert?: boolean; knownDevice?: boolean } = {},
+) {
 	const counts = { lookups: 0, transactions: 0, inserts: 0 };
 	const rows: { tokenHash: string }[] = [];
 	const insert = () => ({
@@ -43,7 +46,7 @@ function fakeDb(options: { open?: number; failInsert?: boolean } = {}) {
 		where: () => lookup,
 		limit: async () => {
 			counts.lookups += 1;
-			return [{ id: deviceId }];
+			return options.knownDevice === false ? [] : [{ id: deviceId }];
 		},
 	};
 	const tx = {
@@ -177,6 +180,38 @@ describe("pairing link issue", () => {
 		});
 		const neither = await issue(target, {});
 
+		// A usable cookie is never a fallback for an Authorization header that fails.
+		const refusedBearers = [
+			{
+				name: "a malformed token",
+				header: "Bearer not-a-token",
+				knownDevice: true,
+				lookups: 0,
+			},
+			{
+				name: "an unknown device token",
+				header: authorization,
+				knownDevice: false,
+				lookups: 1,
+			},
+		];
+		for (const { name, header, knownDevice, lookups } of refusedBearers) {
+			await server?.close();
+			const { db, counts } = fakeDb({ knownDevice });
+
+			const res = await issue(await start(db), {
+				...cookieHeaders,
+				authorization: header,
+			});
+
+			// The status first: the body of a wrong 201 holds a link.
+			expect(res.statusCode, name).toBe(401);
+			expect(res.json(), name).toEqual({ error: "unauthorized" });
+			// The cookie path would clear the refused cookie.
+			expect(res.headers["set-cookie"], name).toBeUndefined();
+			expect(counts, name).toEqual({ lookups, transactions: 0, inserts: 0 });
+		}
+
 		for (const res of [bearer, both]) {
 			expect(res.statusCode).toBe(201);
 			expect(Object.keys(res.json()).sort()).toEqual(replyKeys);
@@ -235,15 +270,27 @@ describe("pairing link issue", () => {
 		},
 	);
 
-	it.each([
-		["253 characters", `${"a".repeat(253)}:3000`],
-		["253 characters and a trailing dot", `${"a".repeat(253)}.:3000`],
+	it.each<[string, string, string | undefined]>([
+		["253 characters", `${"a".repeat(253)}:3000`, undefined],
+		[
+			"253 characters and a trailing dot",
+			`${"a".repeat(253)}.:3000`,
+			undefined,
+		],
+		[
+			"253 characters in PUBLIC_URL",
+			loopbackHost,
+			`https://${"a".repeat(253)}`,
+		],
 	])(
 		"REQ-007 AC-28 an oversized public address is 400 and issues nothing: not %s",
-		async (_name, host) => {
+		async (_name, host, publicUrl) => {
 			const { db, counts } = fakeDb();
 
-			const res = await issue(await start(db), { authorization, host });
+			const res = await issue(await start(db, publicUrl), {
+				authorization,
+				host,
+			});
 
 			expect(res.statusCode).toBe(201);
 			expect(Object.keys(res.json()).sort()).toEqual(replyKeys);
@@ -279,7 +326,8 @@ describe("pairing link issue", () => {
 		for (const res of [bearer, byCookie]) {
 			expect(res.body.includes("waw_pair_")).toBe(true);
 		}
-		expect(log).toContain("/tokens/pairing");
+		// A boolean, so that a failure does not print the log.
+		expect(log.includes("/tokens/pairing")).toBe(true);
 		expect(log.includes("waw_pair_")).toBe(false);
 		expect(rows).toHaveLength(3);
 		for (const { tokenHash } of rows) {
