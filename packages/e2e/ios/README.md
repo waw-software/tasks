@@ -110,19 +110,45 @@ must name a loopback host and have no query or fragment. The script refuses whil
 or another cleanup runs. It exits 0 after `clean` (or a dry run), 1 after `incomplete` or a
 refusal, and 2 on a usage error.
 
-It removes the stale pid file and the control files. It acts on the rest only through an env
-file in the exact form the harness writes: it kills that run's orphan server, drops the
-database that holds the file's token, and removes the env file last. While the server or the
-database may remain (`DATABASE_URL` not set, for example), it keeps the env file, so you can
-run it again. It also keeps an env file in that form whose token no database holds
-(`DATABASE_URL` names the wrong server, or the database is already gone): once you are sure
-which, remove that file by hand.
+The pid file (mode 0600) holds the run record, one JSON line:
 
-It leaves, with a `left …` line, any other env file (the empty one of a harness killed before
-`ready` included: remove that one by hand), any other database, and a process on the env
-file's port that is not that run's server. A database or server whose env file is gone cannot
-be identified. To drop a listed database by hand, first check that no e2e run is active:
-its databases have the same name form.
+    {"pid":<harness pid>,"serverPid":<pid|null>,"database":"waw_e2e_<12 hex>"|null,"admin":"127.0.0.1:<port>"|null,"port":<server port>}
+
+`admin` is `null` unless `DATABASE_URL` names Postgres on loopback. The harness rewrites the
+record, through `sim-server.pid.tmp` and a rename, after it creates its database and after
+each server start. The cleanup removes the control files, `sim-server.pid.tmp` and the stale
+pid file.
+
+When the record names a database, the cleanup uses it, with or without the env file. It acts
+only when `DATABASE_URL` is the record's admin server:
+
+- It stops at most one server, and only one it confirms is the run's: orphaned, started from
+  this checkout, with the record's port and database. If the recorded `serverPid` is not such
+  a server and more than one other process is, it stops none.
+- It drops only the record's database, and only when the admin role owns it. It lists every
+  other `waw_e2e_*` database, a restored copy of the run's included, as `left`.
+- It removes an env file in the harness's form with the record's port, once the database is
+  gone.
+
+It keeps the pid file (last line `incomplete`) until that server and database are gone, so
+you can run it again. The harness refuses to start while the pid file exists.
+
+Without such a record (a record without a database, or an old pid file that holds only a
+number, which the cleanup still accepts), it acts only through an env file in the exact form
+the harness writes: it kills that run's orphan server, drops the database that holds the
+file's token, and removes the env file last. While the server or the database may remain
+(`DATABASE_URL` not set, for example), it keeps the env file, so you can run it again. It
+also keeps an env file in that form whose token no database holds (`DATABASE_URL` names the
+wrong server, or the database is already gone): once you are sure which, remove that file by
+hand. A run killed after it created its database but before the first rewrite of the record
+is therefore identified only through its env file.
+
+It leaves, with a `left …` line, any env file it does not remove for the reasons above (the
+empty one of a harness killed before `ready` included: remove that one by hand), any other
+database, and a process on the run's port that is not that run's server. Without a record
+that names them, a database or server whose env file is gone cannot be identified. To drop a
+listed database by hand, first check that no e2e run is active: its databases have the same
+name form.
 
     psql postgres://postgres:postgres@127.0.0.1:<port>/postgres -c 'DROP DATABASE "<name>" WITH (FORCE)'
 
@@ -132,6 +158,8 @@ the removal can lose its file; the harness has the same window.
 ## Files the harness writes
 
 While it runs: `sim-server.pid` and `sim-server.control` (with `sim-server.control.taking`
-while it reads a command) in this directory, and the env file. Never commit them. The pid and
-control files are listed in the root `.gitignore`; they exist only while a run is active, or
-after a killed one until the cleanup.
+while it reads a command) in this directory, `sim-server.pid.tmp` there while it rewrites the
+pid file, and the env file. Never commit them. The pid and control files are listed in the
+root `.gitignore`; they exist only while a run is active, or after a killed one until the
+cleanup. `sim-server.pid.tmp` is not listed: a run killed during a rewrite can leave it as an
+untracked file, and the cleanup removes it.
