@@ -81,6 +81,8 @@ function isDateTime(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
 		dateTime.test(value) &&
+		// Date.parse reads 30 February as 2 March.
+		isCalendarDate(value.slice(0, 10)) &&
 		Number.isFinite(Date.parse(value))
 	);
 }

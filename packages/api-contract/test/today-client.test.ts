@@ -163,6 +163,18 @@ describe("today decoders", () => {
 		["dueDate in year 0000", { ...TASK, dueDate: "0000-01-01" }],
 		["createdAt yesterday", { ...TASK, createdAt: "yesterday" }],
 		["completedAt 5", { ...TASK, completedAt: 5 }],
+		[
+			"createdAt 2026-02-30T09:00:00.000Z",
+			{ ...TASK, createdAt: "2026-02-30T09:00:00.000Z" },
+		],
+		[
+			"completedAt 2026-02-30T09:00:00.000Z",
+			{ ...TASK, completedAt: "2026-02-30T09:00:00.000Z" },
+		],
+		[
+			"createdAt 2026-11-28T25:00:00.000Z",
+			{ ...TASK, createdAt: "2026-11-28T25:00:00.000Z" },
+		],
 	])(
 		"a task with priority 5 or no id rejects the reply (%s)",
 		(_name, task) => {
@@ -394,6 +406,24 @@ describe("today requests", () => {
 		await expect(
 			complete(reply(401, { error: "unauthorized" }), true),
 		).resolves.toEqual({ ok: false, error: "unauthorized" });
+
+		// A cookie write is where the server answers 403.
+		for (const [body, error] of [
+			[{ error: "csrf_forbidden" }, "csrf-forbidden"],
+			[{ error: "https_required" }, "https-required"],
+			[undefined, "csrf-forbidden"],
+		] as const) {
+			await expect(
+				setTaskCompleted(
+					answering(reply(403, body)),
+					null,
+					ORIGIN,
+					COOKIE,
+					ID,
+					true,
+				),
+			).resolves.toEqual({ ok: false, error });
+		}
 	});
 });
 
