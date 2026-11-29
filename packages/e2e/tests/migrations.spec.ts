@@ -254,6 +254,14 @@ test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
 				),
 				"a recurrence of 201 characters",
 			).rejects.toMatchObject({ code: "23514" });
+			const longest = await client.query(
+				"INSERT INTO public.tasks (id, title, recurrence) VALUES (gen_random_uuid(), 'Plan', repeat('a', 200)) RETURNING char_length(recurrence) AS n",
+			);
+			expect(longest.rows).toEqual([{ n: 200 }]);
+			const untimed = await client.query(
+				"INSERT INTO public.tasks (id, title) VALUES (gen_random_uuid(), 'Plan') RETURNING due_time, recurrence",
+			);
+			expect(untimed.rows).toEqual([{ due_time: null, recurrence: null }]);
 
 			const constraints = await client.query<{ conname: string }>(
 				"SELECT conname FROM pg_constraint WHERE conrelid = 'public.tasks'::regclass",

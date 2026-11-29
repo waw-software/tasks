@@ -204,10 +204,20 @@ test("REQ-005 a task with time and recurrence reads back on /today", async () =>
 			dueTime: "09:00",
 			recurrence: "FREQ=WEEKLY;BYDAY=MO",
 		});
+		expect(completed.completedAt).toEqual(expect.any(String));
 		// Completing creates no next occurrence.
 		expect(
-			await queryTasks(databaseUrl, "select count(*)::int as n from tasks"),
-		).toEqual([{ n: 1 }]);
+			await queryTasks(
+				databaseUrl,
+				"select (completed_at is not null) as done, due_time::text as due_time, recurrence from tasks",
+			),
+		).toEqual([
+			{
+				done: true,
+				due_time: "09:00:00",
+				recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			},
+		]);
 	});
 });
 
