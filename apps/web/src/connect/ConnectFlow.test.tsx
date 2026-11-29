@@ -10,13 +10,24 @@ import type {
 	ConnectionView,
 	ConnectResult,
 	DesktopBridge,
+	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { mixedData } from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { createDesktopConnectAdapter } from "./desktop.ts";
 
-afterEach(cleanup);
+// jsdom has no AnimationEvent, and without it React DOM listens only for the
+// webkit-prefixed name. Defined before React DOM loads, as in a browser.
+vi.hoisted(() => {
+	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
 
 const origin = "https://tasks.example.com";
 const token = `waw_dev_${"c".repeat(43)}`;
@@ -83,8 +94,44 @@ function deferred<T>() {
 
 async function open(adapter: WebConnectAdapter) {
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} />);
+		render(<ConnectFlow origin={origin} adapter={adapter} tasks={null} />);
 	});
+}
+
+type TodayReply = Awaited<ReturnType<TasksBridge["today"]>>;
+type ToggleReply = Awaited<ReturnType<TasksBridge["setCompleted"]>>;
+
+/**
+ * A `today` call with nothing scripted reads the fixture for the asked date; an
+ * unscripted `setCompleted` fails the test.
+ */
+function fakeTasks(
+	script: { today?: TodayReply[]; setCompleted?: ToggleReply[] } = {},
+) {
+	const calls: (keyof TasksBridge)[] = [];
+	const tasks: TasksBridge = {
+		today: async (query) => {
+			calls.push("today");
+			return script.today?.shift() ?? ok({ ...mixedData, date: query.date });
+		},
+		setCompleted: async () => {
+			calls.push("setCompleted");
+			const result = script.setCompleted?.shift();
+			if (result === undefined) throw new Error("unscripted setCompleted");
+			return result;
+		},
+	};
+	return { tasks, calls };
+}
+
+async function openWith(adapter: WebConnectAdapter, tasks: TasksBridge) {
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} tasks={tasks} />);
+	});
+}
+
+function todayHeading() {
+	return screen.queryByRole("heading", { level: 2, name: "Today" });
 }
 
 async function press(name: string) {
@@ -631,4 +678,158 @@ test("REQ-007 AC-28 desktop: a revoked token found by Check again returns to Con
 
 	expect(heading()).toBe("Connect to your server");
 	expect(addressField().value).toBe("");
+});
+
+const todayFailed = "Something went wrong. Try again.";
+const todayUnanswered = "The server did not answer. Try again.";
+const unauthorized = { ok: false, error: "unauthorized" } as const;
+
+test("REQ-010 AC-34 the shell renders Today only when health lists today", async () => {
+	const current = fakeTasks();
+	await openWith(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		current.tasks,
+	);
+	expect(todayHeading()).not.toBeNull();
+	expect(current.calls).toContain("today");
+	cleanup();
+
+	const old = fakeTasks();
+	await openWith(
+		fakeAdapter({ load: [ok(connection(["connect"], true))] }).adapter,
+		old.tasks,
+	);
+	expect(heading()).toBe("WAW Tasks");
+	expect(todayHeading()).toBeNull();
+	expect(old.calls).toEqual([]);
+});
+
+test("REQ-010 AC-34 without today: no Today, no error, no request to /today", async () => {
+	const { adapter } = fakeAdapter({
+		load: [ok(connection(["connect"]))],
+		acknowledgeLimited: [ok(connection(["connect"], true))],
+	});
+	const { tasks, calls } = fakeTasks();
+	await openWith(adapter, tasks);
+	expect(heading()).toBe("Your server needs an update");
+
+	await press("Continue with limited features");
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.getByText(limitedMessage)).toBeDefined();
+	expect(todayHeading()).toBeNull();
+	expect(screen.queryByText(todayUnanswered)).toBeNull();
+	expect(screen.queryByText(todayFailed)).toBeNull();
+	expect(calls).toEqual([]);
+});
+
+test("tasks={null}: no Today with today in health", async () => {
+	await open(fakeAdapter({ load: [ok(connection())] }).adapter);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(todayHeading()).toBeNull();
+});
+
+test("the desktop flow without a tasks prop shows no Today", async () => {
+	await openDesktop(fakeAdapter({ load: [ok(connection())] }).adapter);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(todayHeading()).toBeNull();
+});
+
+test("REQ-010 AC-34 the web flow reads Today from its own origin with the session cookie", async () => {
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		const date = new URL(url).searchParams.get("date");
+		return new Response(JSON.stringify({ ...mixedData, date }), {
+			status: 200,
+		});
+	});
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+
+	expect(todayHeading()).not.toBeNull();
+	expect(
+		await screen.findByRole("checkbox", { name: "Pay rent" }),
+	).toBeDefined();
+	const [request] = requests;
+	expect(request?.url.startsWith(`${origin}/today?date=`)).toBe(true);
+	expect(request?.init.credentials).toBe("same-origin");
+	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+});
+
+test("REQ-004 unauthorized → recheck → Connect", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection())],
+		recheck: [unauthorized],
+	});
+
+	await openWith(adapter, fakeTasks({ today: [unauthorized] }).tasks);
+
+	expect(heading()).toBe("Connect to your server");
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test("REQ-004 a 401 on completing a task → recheck → Connect", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection())],
+		recheck: [unauthorized],
+	});
+	const today = fakeTasks({ setCompleted: [unauthorized] });
+	await openWith(adapter, today.tasks);
+	expect(calls).toEqual(["load"]);
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("checkbox", { name: "Pay rent" }));
+	});
+
+	expect(today.calls).toContain("setCompleted");
+	expect(heading()).toBe("Connect to your server");
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test("REQ-004 a read 401 with a recheck that succeeds keeps the shell and shows Something went wrong. Try again.", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection())],
+		recheck: [ok(connection())],
+	});
+
+	await openWith(adapter, fakeTasks({ today: [unauthorized] }).tasks);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.getByText(todayFailed)).toBeDefined();
+	expect(button("Retry")).not.toBeNull();
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test("REQ-004 a web recheck that fails unreachable after a read 401 shows Something went wrong. Try again.", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection())],
+		recheck: [{ ok: false, error: "unreachable" }],
+	});
+
+	await openWith(adapter, fakeTasks({ today: [unauthorized] }).tasks);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.getByText(todayFailed)).toBeDefined();
+	expect(button("Retry")).not.toBeNull();
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test("REQ-010 AC-34 Check again from the limited shell to a server with today shows Today", async () => {
+	const { adapter } = fakeAdapter({
+		load: [ok(connection(["connect"], true))],
+		recheck: [ok(connection())],
+	});
+	await openWith(adapter, fakeTasks().tasks);
+	expect(screen.getByText(limitedMessage)).toBeDefined();
+	expect(todayHeading()).toBeNull();
+
+	await press("Check again");
+
+	expect(todayHeading()).not.toBeNull();
 });
