@@ -1,0 +1,7 @@
+.today [data-part="completed-toggle"] {
+	border: none;
+	background: none;
+	font: inherit;
+	color: var(--today-toggle-ink);
+	cursor: pointer;
+}
