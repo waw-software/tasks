@@ -6,6 +6,7 @@ import type {
 	DesktopBridge,
 	HealthResponse,
 	LimitedAck,
+	TasksBridge,
 } from "./connect.js";
 
 /** The parts of the platform AbortSignal the core uses. */
@@ -75,4 +76,6 @@ export type CredentialStore = {
 export type ClientConnection = DesktopBridge["connect"] & {
 	/** Clean quit: best-effort revoke of a memory-only credential; never rejects. */
 	discard(timeoutMs: number): Promise<void>;
+	/** Task calls with the active credential; the core adds the Authorization header. */
+	tasks: TasksBridge;
 };
