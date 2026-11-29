@@ -1,6 +1,6 @@
 // A sandboxed preload can require only `electron`, so the contract is a type-only import.
-import type { DesktopBridge } from "@waw/api-contract/connect";
-import { CONNECT_CHANNELS } from "./channels";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import { CONNECT_CHANNELS, TASKS_CHANNELS } from "./channels";
 
 export type Invoke = (channel: string, ...args: unknown[]) => Promise<unknown>;
 
@@ -19,6 +19,11 @@ export function createBridge(invoke: Invoke): DesktopBridge {
 			acknowledgeLimited: () => forward(CONNECT_CHANNELS.acknowledgeLimited),
 			signOut: () => forward(CONNECT_CHANNELS.signOut),
 			probe: (text) => forward(CONNECT_CHANNELS.probe, text),
+		}),
+		tasks: Object.freeze<TasksBridge>({
+			today: (query) => forward(TASKS_CHANNELS.today, query),
+			setCompleted: (id, completed) =>
+				forward(TASKS_CHANNELS.setCompleted, id, completed),
 		}),
 	});
 }
