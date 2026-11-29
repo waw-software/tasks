@@ -130,13 +130,19 @@ test.describe("on a claimed server", () => {
 		).toBeVisible();
 	});
 
-	test("#50 a page of another origin cannot frame the shell", async ({
+	test("#50 the claimed shell answers frame-ancestors 'none'", async ({
 		page,
 	}) => {
 		await signIn(page);
 		const shell = await page.request.get(`${claimedOrigin}/`);
+		expect(shell.status()).toBe(200);
 		expect(shell.headers()["content-security-policy"]).toBe(FRAME_ANCESTORS);
+	});
 
+	test("#50 a page of another origin cannot frame the shell", async ({
+		page,
+	}) => {
+		await signIn(page);
 		await page.setContent(`<iframe src="${claimedOrigin}/"></iframe>`);
 		await expect.poll(() => page.frames().length).toBe(2);
 		// Chromium puts its error page in a blocked frame; an allowed one keeps the server's URL.
