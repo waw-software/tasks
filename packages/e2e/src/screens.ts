@@ -369,4 +369,15 @@ export const screens: readonly Screen[] = [
 		readyHeading: "WAW Tasks",
 		mockup: null,
 	},
+	{
+		id: "today.ios",
+		surface: "ios",
+		mockup: "docs/design/screens/mobile/Main.png",
+	},
+	{
+		id: "today-done.ios",
+		surface: "ios",
+		mockup: "docs/design/screens/mobile/EmptyToday.png",
+	},
+	{ id: "today-empty.ios", surface: "ios", mockup: null },
 ];
