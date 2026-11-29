@@ -135,7 +135,7 @@ Every synced row also needs `updated_at` and a soft-delete marker. (Proposed)
 
 ## 5. Behaviour details
 
-The confirmed behaviour is in [requirements](requirements.md). What remains here is proposed.
+The confirmed behaviour is in [requirements](requirements.md). What remains here is proposed, except where an item is marked Decided.
 
 ### 5.1 Tasks
 
@@ -160,13 +160,31 @@ Proposed:
 
 Proposed: in v1 the client schedules local notifications from the synced reminders, so no push service is needed. Server-sent push through a relay can come later.
 
+### 5.5 Today
+
+Decided:
+
+- Order: TODAY by priority P1→P4, then creation order; OVERDUE oldest due date first, then priority.
+- Progress: "Done = tasks completed today that were due today or earlier; total = done + open overdue + open today; left = open overdue + open today."
+- A checked task leaves its list at once with a short animation and goes into the collapsed "N completed today · Show" group; undo is unchecking it there.
+- Empty states: with no task at all, the card "Nothing planned for today" and no progress bar; when everything is done and tomorrow is empty, no "Tomorrow starts with…" sentence and no TOMORROW group.
+- Chrome in M5: Today only, one column, under the current top bar; no tab bar or sidebar; "Show completed" stays; "Plan the week" stays hidden until the server lists `upcoming`.
+
+Proposed:
+
+- The day and the zone are the client's: it sends its local date and its IANA zone; "today" for a completion is that local day, computed in that zone.
+- A task due on the day counts as done whenever it was completed, also before the day (so a task done early keeps the all-done state).
+- Tasks without a due date are not on Today (Inbox, M8).
+- Each group lists at most 500 overdue, 500 today, 200 completed and 20 tomorrow tasks; its count covers all of them, and a capped group ends with "and N more".
+
 ## 6. API sketch (Proposed)
 
-REST, JSON, token in the `Authorization` header.
+REST, JSON, token in the `Authorization` header. The task routes also accept the browser session cookie ([ADR 0006](decisions/0006-web-session-on-task-routes.md)).
 
 - `GET /health`
 - `GET /sync?after=<sequence>` and `POST /sync` (batch of client operations)
-- `GET|POST /tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/complete`
+- `GET|POST /tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/complete`, `POST /tasks/:id/uncomplete`
+- `GET /today?date=<YYYY-MM-DD>&tz=<IANA zone>` returns the Today groups (overdue, today, completed today, tomorrow), each with its listed tasks and its full count, and the progress. It lists at most 500, 500, 200 and 20 tasks in those groups. An impossible date, an unknown zone, or a date whose local day falls outside the years 0001 to 9999 is a 400.
 - `GET|POST /projects`, `PATCH|DELETE /projects/:id`
 - `GET|POST /sections`, `PATCH|DELETE /sections/:id`
 - `GET|POST /labels`, `PATCH|DELETE /labels/:id`
