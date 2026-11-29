@@ -52,6 +52,37 @@ describe("quick add contract", () => {
 		).toBe(true);
 	});
 
+	it("REQ-010 a ParseResult with null values and every token kind validates", () => {
+		expect(
+			Value.Check(ParseResultSchema, {
+				text: "x",
+				title: "x",
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				priority: null,
+				project: null,
+				labels: [],
+				tokens: [],
+			}),
+			"null values",
+		).toBe(true);
+		expect(
+			Value.Check(ParseResultSchema, {
+				...VALID,
+				tokens: [
+					{ kind: "date", start: 0, end: 1 },
+					{ kind: "time", start: 2, end: 3 },
+					{ kind: "recurrence", start: 4, end: 5 },
+					{ kind: "priority", start: 6, end: 7 },
+					{ kind: "project", start: 8, end: 9 },
+					{ kind: "label", start: 10, end: 11 },
+				],
+			}),
+			"every token kind",
+		).toBe(true);
+	});
+
 	it("REQ-010 a ParseResult with a wrong value is refused", () => {
 		const withoutLabels = Object.fromEntries(
 			Object.entries(VALID).filter(([key]) => key !== "labels"),
@@ -65,6 +96,8 @@ describe("quick add contract", () => {
 			["priority 0", { ...VALID, priority: 0 }],
 			["labels removed", withoutLabels],
 			["dueTime 9:00", { ...VALID, dueTime: "9:00" }],
+			["dueTime 24:00", { ...VALID, dueTime: "24:00" }],
+			["dueTime 23:60", { ...VALID, dueTime: "23:60" }],
 			["dueDate with slashes", { ...VALID, dueDate: "2026/12/01" }],
 		] as const) {
 			expect(Value.Check(ParseResultSchema, value), name).toBe(false);

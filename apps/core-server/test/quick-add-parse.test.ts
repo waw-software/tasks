@@ -72,6 +72,20 @@ describe("quick add parse", () => {
 				{ kind: "time", start: 40, end: 48 },
 			],
 		});
+		expect(
+			parseQuickAdd("Water plants every day every monday", "2026-11-22"),
+			"last recurrence",
+		).toStrictEqual({
+			text: "Water plants every day every monday",
+			title: "Water plants every day",
+			dueDate: "2026-11-23",
+			dueTime: null,
+			recurrence: { rule: "FREQ=WEEKLY;BYDAY=MO", text: "Every Monday" },
+			priority: null,
+			project: null,
+			labels: [],
+			tokens: [{ kind: "recurrence", start: 23, end: 35 }],
+		});
 	});
 
 	it("REQ-005 AC-21 the earliest-starting match wins an overlap", () => {
@@ -142,6 +156,67 @@ describe("quick add parse", () => {
 				{ kind: "label", start: 17, end: 22 },
 				{ kind: "label", start: 23, end: 28 },
 			],
+		});
+	});
+
+	it("REQ-005 AC-21 project and label names take Unicode letters and digits, 1 to 64 code points", () => {
+		// Cyrillic letters
+		const DOM = "#\u{414}\u{43e}\u{43c}";
+		// a letter outside the BMP: two UTF-16 units
+		const A = "\u{1D49C}";
+
+		const unicode = `Buy ${DOM} @\u{fc}ber_2 @x-y`;
+		expect(parseQuickAdd(unicode, "2026-11-22"), "unicode").toStrictEqual({
+			text: unicode,
+			title: unicode,
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: null,
+			project: "\u{414}\u{43e}\u{43c}",
+			labels: ["\u{fc}ber_2", "x-y"],
+			tokens: [
+				{ kind: "project", start: 4, end: 8 },
+				{ kind: "label", start: 9, end: 16 },
+				{ kind: "label", start: 17, end: 21 },
+			],
+		});
+
+		const longest = `#${A.repeat(64)} @${"b".repeat(64)}`;
+		expect(longest.length).toBe(195);
+		expect(
+			parseQuickAdd(longest, "2026-11-22"),
+			"64 code points",
+		).toStrictEqual({
+			text: longest,
+			title: longest,
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: null,
+			project: A.repeat(64),
+			labels: ["b".repeat(64)],
+			tokens: [
+				{ kind: "project", start: 0, end: 129 },
+				{ kind: "label", start: 130, end: 195 },
+			],
+		});
+
+		const tooLong = `#${A.repeat(65)} @${"b".repeat(65)}`;
+		expect(tooLong.length).toBe(198);
+		expect(
+			parseQuickAdd(tooLong, "2026-11-22"),
+			"65 code points",
+		).toStrictEqual({
+			text: tooLong,
+			title: tooLong,
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: null,
+			project: null,
+			labels: [],
+			tokens: [],
 		});
 	});
 
