@@ -1,0 +1,376 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { app } from "../src/app.js";
+import { loggerOptions } from "../src/auth/device-auth.js";
+import type { AppDb } from "../src/auth/device-store.js";
+import { publicAddressTrustProxy } from "../src/public-url.js";
+
+const deviceId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
+const taskId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const unknownId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+const sessionToken = `waw_ses_${"A".repeat(43)}`;
+const cookie = `waw_session=${sessionToken}`;
+const deviceToken = `waw_dev_${"C".repeat(43)}`;
+const host = "127.0.0.1:3000";
+const serverOrigin = "http://127.0.0.1:3000";
+const CREATED = new Date("2026-11-29T10:00:00.000Z");
+const COMPLETED = new Date("2026-11-29T11:00:00.000Z");
+const uuid =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const bearer = { authorization: `Bearer ${deviceToken}` };
+
+type Row = Record<string, unknown> & { completedAt: Date | null };
+
+/** A database that knows one device token, records task writes and keeps one seeded task. */
+function fakeDb() {
+	const counts = { lookups: 0 };
+	const inserted: Record<string, unknown>[] = [];
+	const updates: Record<string, unknown>[] = [];
+	let row: Row | undefined;
+	const query = {
+		from: () => query,
+		where: () => query,
+		limit: () => {
+			counts.lookups += 1;
+			// findDeviceToken calls .catch() on what limit() returns.
+			return Promise.resolve([{ id: deviceId }]);
+		},
+	};
+	const writer = {
+		select: () => query,
+		insert: () => ({
+			values: (values: Record<string, unknown>) => {
+				inserted.push(values);
+				return {
+					returning: () =>
+						Promise.resolve([
+							{
+								...values,
+								completedAt: null,
+								createdAt: CREATED,
+								updatedAt: CREATED,
+							},
+						]),
+				};
+			},
+		}),
+		update: () => ({
+			set: (values: Record<string, unknown>) => {
+				updates.push(values);
+				return {
+					// The condition is not read: an unknown id is tested with nothing seeded.
+					where: () => ({
+						returning: () => {
+							if (!row) return Promise.resolve([]);
+							row.completedAt =
+								values.completedAt === null
+									? null
+									: (row.completedAt ?? COMPLETED);
+							return Promise.resolve([{ ...row }]);
+						},
+					}),
+				};
+			},
+		}),
+	};
+	const seed = (id: string) => {
+		row = {
+			id,
+			title: "Buy milk",
+			priority: 4,
+			dueDate: null,
+			completedAt: null,
+			createdAt: CREATED,
+			updatedAt: CREATED,
+		};
+	};
+	return {
+		db: writer as unknown as AppDb,
+		counts,
+		inserted,
+		updates,
+		seed,
+	};
+}
+
+describe("task write routes", () => {
+	let server: FastifyInstance | undefined;
+
+	afterEach(async () => {
+		await server?.close();
+		server = undefined;
+	});
+
+	async function start(db: AppDb): Promise<FastifyInstance> {
+		server = Fastify({ trustProxy: publicAddressTrustProxy });
+		await server.register(app, { db });
+		return server;
+	}
+
+	function post(
+		target: FastifyInstance,
+		url: string,
+		headers: Record<string, string>,
+		payload?: string | object,
+	) {
+		return target.inject({
+			method: "POST",
+			url,
+			remoteAddress: "127.0.0.1",
+			headers: { host, ...headers },
+			...(payload === undefined ? {} : { payload }),
+		});
+	}
+
+	it("REQ-004 POST /tasks 201 with priority 4 and dueDate null by default, title trimmed", async () => {
+		const { db, inserted } = fakeDb();
+		const target = await start(db);
+
+		const res = await post(target, "/tasks", bearer, {
+			title: "  Buy milk  ",
+		});
+
+		expect(res.statusCode).toBe(201);
+		expect(res.json()).toEqual({
+			id: expect.stringMatching(uuid),
+			title: "Buy milk",
+			priority: 4,
+			dueDate: null,
+			completedAt: null,
+			createdAt: "2026-11-29T10:00:00.000Z",
+		});
+		expect(res.headers["cache-control"]).toBe("no-store");
+		expect(inserted[0]).toEqual({
+			id: expect.stringMatching(uuid),
+			title: "Buy milk",
+			dueDate: null,
+			priority: 4,
+		});
+
+		const planned = await post(target, "/tasks", bearer, {
+			title: "Plan",
+			dueDate: "2026-12-01",
+			priority: 1,
+		});
+
+		expect(planned.statusCode).toBe(201);
+		expect(planned.json()).toMatchObject({
+			dueDate: "2026-12-01",
+			priority: 1,
+		});
+
+		const longest = await post(target, "/tasks", bearer, {
+			title: "a".repeat(500),
+		});
+
+		expect(longest.statusCode).toBe(201);
+	});
+
+	it.each([
+		["empty title", { title: "" }],
+		["blank title", { title: "   " }],
+		["501 characters", { title: "a".repeat(501) }],
+		["a title with \\u0007", { title: "a\u0007b" }],
+		["a title with \\n", { title: "a\nb" }],
+		["priority 0", { title: "x", priority: 0 }],
+		["priority 5", { title: "x", priority: 5 }],
+		["priority 1.5", { title: "x", priority: 1.5 }],
+		["dueDate 2026-02-30", { title: "x", dueDate: "2026-02-30" }],
+		["dueDate 2026-1-1", { title: "x", dueDate: "2026-1-1" }],
+		["dueDate 0000-01-01", { title: "x", dueDate: "0000-01-01" }],
+	])(
+		"REQ-004 POST /tasks rejects an invalid body with 400: %s",
+		async (_name, body) => {
+			const { db, inserted } = fakeDb();
+
+			const res = await post(await start(db), "/tasks", bearer, body);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json().statusCode).toBe(400);
+			expect(res.json().error).toBe("Bad Request");
+			expect(inserted).toHaveLength(0);
+		},
+	);
+
+	it("REQ-004 POST /tasks does not store completedAt or id sent in the body", async () => {
+		const { db, inserted } = fakeDb();
+		const sentId = "11111111-1111-4111-8111-111111111111";
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "x",
+			id: sentId,
+			completedAt: "2020-01-01T00:00:00.000Z",
+		});
+
+		expect(res.statusCode).toBe(201);
+		expect(Object.keys(inserted[0] ?? {}).sort()).toEqual([
+			"dueDate",
+			"id",
+			"priority",
+			"title",
+		]);
+		expect(inserted[0]?.id).not.toBe(sentId);
+		expect(res.json().id).not.toBe(sentId);
+		expect(res.json().completedAt).toBeNull();
+	});
+
+	it("REQ-004 a 5 KB body is 413", async () => {
+		const { db, counts, inserted, updates } = fakeDb();
+		const target = await start(db);
+		const headers = { ...bearer, "content-type": "application/json" };
+
+		const create = await post(
+			target,
+			"/tasks",
+			headers,
+			JSON.stringify({ title: "a".repeat(5000) }),
+		);
+
+		expect(create.statusCode).toBe(413);
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(
+				target,
+				`/tasks/${taskId}/${action}`,
+				headers,
+				JSON.stringify({ pad: "a".repeat(1490) }),
+			);
+
+			expect(res.statusCode, action).toBe(413);
+		}
+		expect(counts.lookups).toBe(0);
+		expect(inserted).toEqual([]);
+		expect(updates).toEqual([]);
+	});
+
+	it("REQ-004 complete then complete again keeps the first completedAt; uncomplete twice is 200", async () => {
+		const { db, updates, seed } = fakeDb();
+		seed(taskId);
+		const target = await start(db);
+
+		for (const [action, completedAt] of [
+			["complete", "2026-11-29T11:00:00.000Z"],
+			["complete", "2026-11-29T11:00:00.000Z"],
+			["uncomplete", null],
+			["uncomplete", null],
+		] as const) {
+			const res = await post(target, `/tasks/${taskId}/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(200);
+			expect(res.json().completedAt, action).toBe(completedAt);
+		}
+		// The route passed true to the store for complete and false for uncomplete.
+		expect(updates[0]?.completedAt).not.toBeNull();
+		expect(updates[2]?.completedAt).toBeNull();
+	});
+
+	it("REQ-004 unknown id 404, 'abc' 400", async () => {
+		const { db, updates } = fakeDb();
+		const target = await start(db);
+
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(target, `/tasks/${unknownId}/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(404);
+			expect(res.json(), action).toEqual({ error: "not_found" });
+		}
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(target, `/tasks/abc/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(400);
+			expect(res.json().statusCode, action).toBe(400);
+			expect(res.json().error, action).toBe("Bad Request");
+		}
+		expect(updates).toHaveLength(2);
+	});
+
+	it.each([
+		["POST /tasks", "/tasks", { title: "x" }, 201],
+		["POST /tasks/:id/complete", `/tasks/${taskId}/complete`, undefined, 200],
+		[
+			"POST /tasks/:id/uncomplete",
+			`/tasks/${taskId}/uncomplete`,
+			undefined,
+			200,
+		],
+	])(
+		"REQ-007 %s accepts a device token or the session cookie with the server Origin only",
+		async (_name, url, body, status) => {
+			const { db, counts, seed } = fakeDb();
+			seed(taskId);
+			const target = await start(db);
+			const send = async (headers: Record<string, string>) => {
+				const res = await post(target, url, headers, body);
+				expect(res.headers["cache-control"]).toBe("no-store");
+				return res;
+			};
+
+			const anonymous = await send({});
+
+			expect(anonymous.statusCode).toBe(401);
+			expect(anonymous.json()).toEqual({ error: "unauthorized" });
+			expect(anonymous.headers["www-authenticate"]).toBe("Bearer");
+
+			const sessionAsBearer = await send({
+				authorization: `Bearer ${sessionToken}`,
+			});
+
+			expect(sessionAsBearer.statusCode).toBe(401);
+
+			for (const [headers, error] of [
+				[{ cookie }, "csrf_forbidden"],
+				[{ cookie, origin: "http://127.0.0.1:3001" }, "csrf_forbidden"],
+				[
+					{
+						cookie,
+						host: "tasks.example.com",
+						origin: "http://tasks.example.com",
+					},
+					"https_required",
+				],
+			] as [Record<string, string>, string][]) {
+				const res = await send(headers);
+
+				expect(res.statusCode, error).toBe(403);
+				expect(res.json()).toEqual({ error });
+			}
+			expect(counts.lookups).toBe(0);
+
+			const byCookie = await send({ cookie, origin: serverOrigin });
+
+			expect(byCookie.statusCode).toBe(status);
+			expect(byCookie.headers["set-cookie"]).toBeUndefined();
+
+			const byDeviceToken = await send(bearer);
+
+			expect(byDeviceToken.statusCode).toBe(status);
+		},
+	);
+
+	it("REQ-007 a task title and the session cookie never reach the log", async () => {
+		let log = "";
+		server = Fastify({
+			logger: {
+				...loggerOptions,
+				stream: {
+					write: (line: string) => {
+						log += line;
+					},
+				},
+			},
+		});
+		await server.register(app, { db: fakeDb().db });
+
+		const res = await post(
+			server,
+			"/tasks",
+			{ cookie, origin: serverOrigin },
+			{ title: "Secret plan" },
+		);
+
+		expect(res.statusCode).toBe(201);
+		expect(log).toContain("/tasks");
+		expect(log).not.toContain("Secret plan");
+		expect(log).not.toContain(sessionToken);
+		expect(log).not.toContain("waw_session=");
+	});
+});
