@@ -45,6 +45,10 @@ jest.mock("./src/connect/startup", () => ({
 			load: () => mockLoad(),
 			signOut: () => mockSignOut(),
 			probe: async () => ({ ok: false, error: "unreachable" }),
+			tasks: {
+				today: async () => ({ ok: false, error: "unreachable" }),
+				setCompleted: async () => ({ ok: false, error: "unreachable" }),
+			},
 		},
 		storeUnreadable: () => false,
 		endStartup: () => {},
@@ -772,6 +776,15 @@ describe("App", () => {
 			expect(screen.getByText(text)).toBeOnTheScreen();
 
 			await dev.unmount();
+			// A limited shell: with `today` the real shell would show its own Today.
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
 			const globals = globalThis as unknown as { __DEV__: boolean };
 			const wasDev = globals.__DEV__;
 			globals.__DEV__ = false;

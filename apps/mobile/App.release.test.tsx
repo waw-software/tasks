@@ -14,6 +14,10 @@ jest.mock("./src/connect/startup", () => ({
 		connection: {
 			load: async () => ({ ok: true, value: null }),
 			probe: async () => ({ ok: false, error: "unreachable" }),
+			tasks: {
+				today: async () => ({ ok: false, error: "unreachable" }),
+				setCompleted: async () => ({ ok: false, error: "unreachable" }),
+			},
 		},
 		storeUnreadable: () => false,
 		endStartup: () => {},
