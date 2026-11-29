@@ -59,6 +59,11 @@ function validationError(message: string) {
 	};
 }
 
+/** A valid JSON body of this many bytes: JSON allows trailing whitespace. */
+function paddedBody(bytes: number): string {
+	return JSON.stringify(valid).padEnd(bytes, " ");
+}
+
 describe("POST /parse", () => {
 	let server: FastifyInstance | undefined;
 
@@ -266,6 +271,68 @@ describe("POST /parse", () => {
 		expect(res.json()).toEqual(validationError(`body/${key} must be string`));
 	});
 
+	it.each<[string, object, string]>([
+		[
+			"no text",
+			{ date: "2026-11-22" },
+			"body must have required property 'text'",
+		],
+		[
+			"no date",
+			{ text: "Buy milk" },
+			"body must have required property 'date'",
+		],
+		[
+			"an empty text",
+			{ text: "", date: "2026-11-22" },
+			"body/text must NOT have fewer than 1 characters",
+		],
+		[
+			"a date that is not YYYY-MM-DD",
+			{ text: "Buy milk", date: "2026-1-1" },
+			'body/date must match pattern "^\\d{4}-\\d{2}-\\d{2}$"',
+		],
+	])(
+		"REQ-005 400 for a body the schema refuses: %s",
+		async (_name, body, message) => {
+			const res = await send(await start(fakeDb().db), bearer, body);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toEqual(validationError(message));
+		},
+	);
+
+	// The raw payloads carry the control character and the surrogate as JSON escapes.
+	it.each<[string, string, string]>([
+		[
+			"a control character before a lone surrogate",
+			'{"text":"a\\u0007\\ud800","date":"2026-11-22"}',
+			"body/text must not contain control characters",
+		],
+		[
+			"a lone surrogate before 1001 code points",
+			`{"text":"\\ud800${"😀".repeat(1001)}","date":"2026-11-22"}`,
+			"body/text must be well-formed text",
+		],
+		[
+			"1001 code points before an impossible date",
+			JSON.stringify({ text: "😀".repeat(1001), date: "2026-02-30" }),
+			"body/text must NOT have more than 1000 characters",
+		],
+	])(
+		"REQ-005 the first failing check answers: %s",
+		async (_name, payload, message) => {
+			const res = await send(
+				await start(fakeDb().db),
+				{ ...bearer, ...json },
+				payload,
+			);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toEqual(validationError(message));
+		},
+	);
+
 	it("REQ-005 401 without credential", async () => {
 		const res = await send(await start(fakeDb().db), {}, valid);
 
@@ -296,34 +363,46 @@ describe("POST /parse", () => {
 		expect(own.statusCode).toBe(200);
 	});
 
-	it("REQ-005 413 over 8192 bytes", async () => {
+	it("REQ-005 413 over 8192 bytes, 200 at 8192", async () => {
 		const { db, counts } = fakeDb();
+		const target = await start(db);
+		const headers = { ...bearer, ...json };
 
-		const res = await send(
-			await start(db),
-			{ ...bearer, ...json },
-			JSON.stringify({ ...valid, text: "a".repeat(8200) }),
-		);
+		const over = paddedBody(8193);
+		expect(Buffer.byteLength(over)).toBe(8193);
+		const refused = await send(target, headers, over);
 
-		expect(res.statusCode).toBe(413);
-		expect(res.json().code).toBe("FST_ERR_CTP_BODY_TOO_LARGE");
+		expect(refused.statusCode).toBe(413);
+		expect(refused.json().code).toBe("FST_ERR_CTP_BODY_TOO_LARGE");
 		expect(counts.lookups).toBe(0);
+
+		const largest = paddedBody(8192);
+		expect(Buffer.byteLength(largest)).toBe(8192);
+		const accepted = await send(target, headers, largest);
+
+		expect(accepted.statusCode).toBe(200);
 	});
 
-	it("REQ-005 no-store", async () => {
-		const target = await start(fakeDb().db);
+	it.each<[string, Record<string, string>, string | object, number]>([
+		["200", bearer, valid, 200],
+		["400 for an extra key", bearer, { ...valid, extra: 1 }, 400],
+		["400 for malformed JSON", { ...bearer, ...json }, '{"text":', 400],
+		["401", {}, valid, 401],
+		["403", { cookie, origin: "http://127.0.0.1:3001" }, valid, 403],
+		["413", { ...bearer, ...json }, paddedBody(8193), 413],
+		["415", { ...bearer, "content-type": "text/plain" }, "Pay rent", 415],
+	])(
+		"REQ-005 no-store and no writes on every answer: %s",
+		async (_name, headers, payload, status) => {
+			const { db, writes } = fakeDb();
 
-		for (const [headers, body, status] of [
-			[bearer, valid, 200],
-			[bearer, { ...valid, extra: 1 }, 400],
-			[{}, valid, 401],
-		] as const) {
-			const res = await send(target, headers, body);
+			const res = await send(await start(db), headers, payload);
 
 			expect(res.statusCode).toBe(status);
-			expect(res.headers["cache-control"], `${status}`).toBe("no-store");
-		}
-	});
+			expect(res.headers["cache-control"]).toBe("no-store");
+			expect(writes).toEqual([]);
+		},
+	);
 
 	it("REQ-005 writes no row", async () => {
 		const { db, writes } = fakeDb();
