@@ -55,6 +55,21 @@ describe("UpdateServerScreen", () => {
 		expect(screen.queryByText(/server-made-up-name/)).toBeNull();
 	});
 
+	it("REQ-010 AC-35 an M4 server lists Today view", async () => {
+		await render(
+			<UpdateServerScreen
+				{...props({
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					appApiVersion: 1,
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Waiting for the update")).toBeOnTheScreen();
+		expect(screen.getByText("Today view")).toBeOnTheScreen();
+		expect(screen.queryByText("Connecting new devices")).toBeNull();
+	});
+
 	it("REQ-010 AC-35 omits the waiting list when no known capability is missing", async () => {
 		await render(<UpdateServerScreen {...props()} />);
 

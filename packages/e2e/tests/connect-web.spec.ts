@@ -326,6 +326,30 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 	);
 });
 
+test("REQ-010 AC-35 an M4 server lists Today view", async ({ page }) => {
+	await withSetupServer(
+		async ({ origin, setupCode }) => {
+			const token = await claim(origin, setupCode);
+			await signIn(page, origin, token);
+
+			await expect(updateHeading(page)).toBeVisible();
+			await expect(shellHeading(page)).toHaveCount(0);
+			await expect(page.getByText("Waiting for the update")).toBeVisible();
+			await expect(page.getByText("Today view", { exact: true })).toBeVisible();
+			await expect(page.getByText("Connecting new devices")).toHaveCount(0);
+
+			await page
+				.getByRole("button", {
+					name: "Continue with limited features",
+					exact: true,
+				})
+				.click();
+			await expectLimitedShell(page);
+		},
+		{ capabilities: ["connect"] },
+	);
+});
+
 test("REQ-010 AC-35 continue with limited features is remembered until the capability list changes", async ({
 	page,
 }) => {

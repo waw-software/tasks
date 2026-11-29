@@ -26,9 +26,14 @@ describe("client compatibility policy", () => {
 	});
 
 	it.each([
-		{ capabilities: [], needsUpdate: true, missing: ["connect"] },
+		{ capabilities: [], needsUpdate: true, missing: ["connect", "today"] },
 		{ capabilities: ["connect"], needsUpdate: false, missing: [] },
-		{ capabilities: ["future-x"], needsUpdate: true, missing: ["connect"] },
+		{ capabilities: ["connect"], needsUpdate: true, missing: ["today"] },
+		{
+			capabilities: ["future-x"],
+			needsUpdate: true,
+			missing: ["connect", "today"],
+		},
 	])(
 		"REQ-010 AC-35 a server without a known capability needs an update: $capabilities",
 		({ capabilities, needsUpdate, missing }) => {

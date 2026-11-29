@@ -85,6 +85,9 @@ test("REQ-010 AC-35 desktop: a server without connect shows the update screen, c
 				.click();
 			await expect(heading(first.win, UPDATE_TITLE)).toBeVisible();
 			await expect(heading(first.win, SHELL_H1)).toHaveCount(0);
+			await expect(
+				first.win.getByText("Today view", { exact: true }),
+			).toBeVisible();
 
 			await first.win
 				.getByRole("button", {
