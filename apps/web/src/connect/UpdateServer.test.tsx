@@ -45,7 +45,9 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 		"docker compose pull\ndocker compose up -d",
 	);
 
-	rerender(view({ health: { apiVersion: 1, capabilities: ["connect"] } }));
+	rerender(
+		view({ health: { apiVersion: 1, capabilities: ["connect", "today"] } }),
+	);
 
 	expect(screen.queryByText("Waiting for the update")).toBeNull();
 	expect(screen.queryByRole("listitem")).toBeNull();

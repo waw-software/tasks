@@ -377,7 +377,7 @@ function stubDesktopBridge() {
 		recheck: vi.fn(async () => desktopView([])),
 		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
 		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
-		probe: vi.fn(async () => desktopView(["connect"])),
+		probe: vi.fn(async () => desktopView(["connect", "today"])),
 	} satisfies DesktopBridge["connect"];
 	vi.stubGlobal("wawDesktop", { connect });
 	return connect;

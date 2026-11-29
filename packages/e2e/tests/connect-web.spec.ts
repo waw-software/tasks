@@ -315,12 +315,17 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 			await expect(page.getByText("Connecting new devices")).toBeVisible();
 
 			await server.stop();
-			await withRestartedServer(databaseUrl, origin, ["connect"], async () => {
-				await page
-					.getByRole("button", { name: "Check again", exact: true })
-					.click();
-				await expectFullShell(page);
-			});
+			await withRestartedServer(
+				databaseUrl,
+				origin,
+				["connect", "today"],
+				async () => {
+					await page
+						.getByRole("button", { name: "Check again", exact: true })
+						.click();
+					await expectFullShell(page);
+				},
+			);
 		},
 		{ capabilities: [] },
 	);
