@@ -48,7 +48,7 @@ async function issueWithCli(databaseUrl: string): Promise<Credential> {
 		},
 	);
 	const credential = JSON.parse(stdout) as Credential;
-	expect(credential.token).toMatch(DEVICE_TOKEN_PATTERN);
+	expect(DEVICE_TOKEN_PATTERN.test(credential.token)).toBe(true);
 	return credential;
 }
 
@@ -125,7 +125,7 @@ function pairingToken({ pairingLink }: Pairing): string {
 	const token = new URLSearchParams(new URL(pairingLink).hash.slice(1)).get(
 		"token",
 	);
-	expect(token).toMatch(PAIRING_TOKEN_PATTERN);
+	expect(PAIRING_TOKEN_PATTERN.test(token ?? "")).toBe(true);
 	return token as string;
 }
 
@@ -166,7 +166,7 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 		});
 		const after = Date.now();
 
-		expect(response.status, response.body).toBe(201);
+		expect(response.status).toBe(201);
 		expect(response.headers["cache-control"]).toContain("no-store");
 		const first = JSON.parse(response.body) as Pairing;
 		expect(Object.keys(first).sort()).toEqual([
@@ -175,9 +175,11 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 			"qrDataUrl",
 		]);
 		expect(/^data:image\/png;base64,/.test(first.qrDataUrl)).toBe(true);
-		expect(first.pairingLink).toMatch(
-			/^https:\/\/tasks\.example\.test\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/,
-		);
+		expect(
+			/^https:\/\/tasks\.example\.test\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/.test(
+				first.pairingLink,
+			),
+		).toBe(true);
 		const expiresAt = Date.parse(first.expiresAt);
 		expect(expiresAt).toBeGreaterThanOrEqual(before + HOUR_MS - MINUTE_MS);
 		expect(expiresAt).toBeLessThanOrEqual(after + HOUR_MS + MINUTE_MS);
@@ -187,17 +189,19 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 			host: origin.host,
 			...bearer(device.token),
 		});
-		expect(plain.status, plain.body).toBe(201);
-		expect((JSON.parse(plain.body) as Pairing).pairingLink).toMatch(
-			/^https:\/\/tasks\.example\.test\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/,
-		);
+		expect(plain.status).toBe(201);
+		expect(
+			/^https:\/\/tasks\.example\.test\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/.test(
+				(JSON.parse(plain.body) as Pairing).pairingLink,
+			),
+		).toBe(true);
 
 		const anonymous = await postPairing(baseUrl, origin);
 		expect(anonymous.status).toBe(401);
 		expect(JSON.parse(anonymous.body)).toEqual({ error: "unauthorized" });
 
 		const second = await issuePairing(baseUrl, device);
-		expect(pairingToken(second)).not.toBe(pairingToken(first));
+		expect(pairingToken(second) === pairingToken(first)).toBe(false);
 
 		// REQ-010 AC-36: pairing leaves /health as it was.
 		const health = await fetch(`${baseUrl}/health`);
@@ -219,9 +223,12 @@ test("REQ-011 AC-39 uses PUBLIC_URL when it is set", async () => {
 
 			const { pairingLink } = await issuePairing(baseUrl, device);
 
-			expect(pairingLink, publicUrl).toMatch(
-				/^https:\/\/tasks\.example\.com\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/,
-			);
+			expect(
+				/^https:\/\/tasks\.example\.com\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/.test(
+					pairingLink,
+				),
+				publicUrl,
+			).toBe(true);
 		}, publicUrl);
 	}
 });
@@ -235,8 +242,8 @@ test("REQ-011 AC-39 redeems a pairing token exactly once for a working device to
 		expect(redeemed.status).toBe(201);
 		const paired = (await redeemed.json()) as Credential;
 		expect(Object.keys(paired).sort()).toEqual(["id", "token"]);
-		expect(paired.token).toMatch(DEVICE_TOKEN_PATTERN);
-		expect(paired.token).not.toBe(device.token);
+		expect(DEVICE_TOKEN_PATTERN.test(paired.token)).toBe(true);
+		expect(paired.token === device.token).toBe(false);
 		expect(paired.id).not.toBe(device.id);
 		expect(await currentId(baseUrl, paired.token)).toBe(paired.id);
 
@@ -293,9 +300,13 @@ test("REQ-011 AC-39 stores only digests of pairing tokens", async () => {
 			return result.rows;
 		});
 
-		expect(rows.map((row) => row.token_hash)).toEqual([digest(token)]);
+		// Booleans: a row that wrongly held the token would be printed.
+		expect(rows.length).toBe(1);
+		expect(rows[0]?.token_hash === digest(token)).toBe(true);
 		// Neither the whole token nor its secret part, in any column.
-		expect(JSON.stringify(rows)).not.toContain(token.slice("waw_pair_".length));
+		expect(JSON.stringify(rows).includes(token.slice("waw_pair_".length))).toBe(
+			false,
+		);
 	});
 });
 
