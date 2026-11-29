@@ -5,3 +5,27 @@
 	color: var(--today-toggle-ink);
 	cursor: pointer;
 }
+
+.today-leaving {
+	overflow: hidden;
+	animation: today-leave 200ms ease-in forwards;
+}
+
+@keyframes today-leave {
+	from {
+		opacity: 1;
+		max-height: 120px;
+	}
+
+	to {
+		opacity: 0;
+		max-height: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.today-leaving {
+		animation: none;
+		display: none;
+	}
+}

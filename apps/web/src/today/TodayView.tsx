@@ -1,6 +1,11 @@
-import type { TaskView, TodaySnapshot } from "@waw/api-contract/today";
+import type {
+	TaskView,
+	TodayData,
+	TodaySnapshot,
+} from "@waw/api-contract/today";
 import { overdueLabel } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
+import { useState, useSyncExternalStore } from "react";
 import { Banner } from "../ui/Banner.tsx";
 import { GroupHeader } from "../ui/GroupHeader.tsx";
 import { ProgressBar } from "../ui/ProgressBar.tsx";
@@ -65,8 +70,122 @@ function TomorrowRow({ task }: { task: TaskView }): React.JSX.Element {
 	);
 }
 
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function subscribeToMotion(onChange: () => void): () => void {
+	const list = window.matchMedia?.(REDUCED_MOTION);
+	list?.addEventListener("change", onChange);
+	return () => list?.removeEventListener("change", onChange);
+}
+
+// False where the environment has no matchMedia.
+function usePrefersReducedMotion(): boolean {
+	return useSyncExternalStore(
+		subscribeToMotion,
+		() => window.matchMedia?.(REDUCED_MOTION).matches ?? false,
+	);
+}
+
+type LeavingGroup = "overdue" | "today" | "completed";
+
+/** A row that left a shown list, with the place it had there. */
+type Leaving = {
+	id: string;
+	group: LeavingGroup;
+	index: number;
+	task: TaskView;
+};
+
+function leavingRow(
+	before: TodayData,
+	after: TodayData,
+	id: string,
+	showCompleted: boolean,
+): Leaving | null {
+	const shown: LeavingGroup[] = showCompleted
+		? ["overdue", "today", "completed"]
+		: ["overdue", "today"];
+	for (const group of shown) {
+		const index = before[group].tasks.findIndex((task) => task.id === id);
+		const task = before[group].tasks[index];
+		if (
+			task !== undefined &&
+			!after[group].tasks.some((other) => other.id === id)
+		) {
+			return { id, group, index, task };
+		}
+	}
+	return null;
+}
+
+/** The row to animate out; it starts only when `justMoved` changes. */
+function useLeavingRow(
+	snapshot: TodaySnapshot,
+	showCompleted: boolean,
+): [Leaving | null, () => void] {
+	const reducedMotion = usePrefersReducedMotion();
+	const [seen, setSeen] = useState<{
+		data: TodayData | null;
+		justMoved: string | null;
+	}>({ data: null, justMoved: null });
+	const [leaving, setLeaving] = useState<Leaving | null>(null);
+	const done = () => setLeaving(null);
+	if (snapshot.status !== "ready") return [null, done];
+
+	const { data, justMoved } = snapshot;
+	// Adjusted during the render, so the copy is there in the same frame.
+	if (data !== seen.data || justMoved !== seen.justMoved) {
+		if (justMoved !== seen.justMoved) {
+			setLeaving(
+				justMoved !== null && seen.data !== null && !reducedMotion
+					? leavingRow(seen.data, data, justMoved, showCompleted)
+					: null,
+			);
+		}
+		setSeen({ data, justMoved });
+	}
+	// A row that is back in its list has no copy next to it.
+	const visible =
+		leaving !== null &&
+		leaving.id === justMoved &&
+		!reducedMotion &&
+		!data[leaving.group].tasks.some((task) => task.id === leaving.id);
+	return [visible ? leaving : null, done];
+}
+
+/** The rows of a group, with the leaving copy at its old place. */
+function withLeaving(
+	rows: React.JSX.Element[],
+	group: LeavingGroup,
+	leaving: Leaving | null,
+	onLeft: () => void,
+): React.JSX.Element[] {
+	if (leaving?.group !== group) return rows;
+	const copy = (
+		<div
+			key={`leaving-${leaving.id}`}
+			className="today-leaving"
+			data-leaving={leaving.id}
+			aria-hidden="true"
+			inert
+			onAnimationEnd={onLeft}
+		>
+			<TaskRow
+				title={leaving.task.title}
+				priority={leaving.task.priority}
+				checked={group !== "completed"}
+				onCheckedChange={() => {}}
+			/>
+		</div>
+	);
+	// An index past the end appends.
+	return rows.toSpliced(leaving.index, 0, copy);
+}
+
 type ReadyProps = Omit<TodayViewProps, "snapshot" | "onRetry"> & {
 	snapshot: Extract<TodaySnapshot, { status: "ready" }>;
+	leaving: Leaving | null;
+	onLeft(): void;
 };
 
 function Lists({
@@ -74,27 +193,42 @@ function Lists({
 	showCompleted,
 	onShowCompleted,
 	onToggle,
+	leaving,
+	onLeft,
 }: ReadyProps): React.JSX.Element {
 	const openGroup = (name: "overdue" | "today") =>
-		data[name].count > 0 ? (
+		data[name].count > 0 || leaving?.group === name ? (
 			<section data-group={name}>
 				<GroupHeader
 					label={name === "overdue" ? "OVERDUE" : "TODAY"}
 					tone={name === "overdue" ? "overdue" : "default"}
 				/>
-				{data[name].tasks.map((task) => (
-					<TaskRow
-						key={task.id}
-						title={task.title}
-						priority={task.priority}
-						checked={false}
-						{...(name === "overdue" && task.dueDate !== null
-							? { scheduleText: overdueLabel(task.dueDate, model.date) }
-							: {})}
-						onCheckedChange={() => onToggle(task.id, true)}
-					/>
-				))}
+				{withLeaving(
+					data[name].tasks.map((task) => (
+						<TaskRow
+							key={task.id}
+							title={task.title}
+							priority={task.priority}
+							checked={false}
+							{...(name === "overdue" && task.dueDate !== null
+								? { scheduleText: overdueLabel(task.dueDate, model.date) }
+								: {})}
+							onCheckedChange={() => onToggle(task.id, true)}
+						/>
+					)),
+					name,
+					leaving,
+					onLeft,
+				)}
 				<More count={model.more[name]} />
+			</section>
+		) : null;
+
+	// In the all-done state, a group is there only for the copy that leaves it.
+	const leftGroup = (name: "overdue" | "today") =>
+		leaving?.group === name ? (
+			<section data-group={name}>
+				{withLeaving([], name, leaving, onLeft)}
 			</section>
 		) : null;
 
@@ -110,33 +244,40 @@ function Lists({
 		) : null;
 
 	const completed =
-		model.completedLabel !== null ? (
+		model.completedLabel !== null || leaving?.group === "completed" ? (
 			<section data-group="completed">
-				<button
-					type="button"
-					data-part="completed-toggle"
-					onClick={() => onShowCompleted(!showCompleted)}
-					style={
-						{
-							"--today-toggle-ink": theme.color.muted,
-							minHeight: theme.size.touchTarget,
-							padding: 0,
-						} as React.CSSProperties
-					}
-				>
-					{`${model.completedLabel} · ${showCompleted ? "Hide" : "Show"}`}
-				</button>
+				{model.completedLabel !== null ? (
+					<button
+						type="button"
+						data-part="completed-toggle"
+						onClick={() => onShowCompleted(!showCompleted)}
+						style={
+							{
+								"--today-toggle-ink": theme.color.muted,
+								minHeight: theme.size.touchTarget,
+								padding: 0,
+							} as React.CSSProperties
+						}
+					>
+						{`${model.completedLabel} · ${showCompleted ? "Hide" : "Show"}`}
+					</button>
+				) : null}
 				{showCompleted ? (
 					<>
-						{data.completed.tasks.map((task) => (
-							<TaskRow
-								key={task.id}
-								title={task.title}
-								priority={task.priority}
-								checked
-								onCheckedChange={() => onToggle(task.id, false)}
-							/>
-						))}
+						{withLeaving(
+							data.completed.tasks.map((task) => (
+								<TaskRow
+									key={task.id}
+									title={task.title}
+									priority={task.priority}
+									checked
+									onCheckedChange={() => onToggle(task.id, false)}
+								/>
+							)),
+							"completed",
+							leaving,
+							onLeft,
+						)}
 						<More count={model.more.completed} />
 					</>
 				) : null}
@@ -155,6 +296,8 @@ function Lists({
 		case "all-done":
 			return (
 				<>
+					{leftGroup("overdue")}
+					{leftGroup("today")}
 					<TodayCard
 						variant="all-done"
 						tomorrowSentence={model.tomorrowSentence}
@@ -175,7 +318,12 @@ function Lists({
 	}
 }
 
-function Content(props: TodayViewProps): React.JSX.Element {
+type ContentProps = TodayViewProps & {
+	leaving: Leaving | null;
+	onLeft(): void;
+};
+
+function Content(props: ContentProps): React.JSX.Element {
 	const { snapshot, onRetry } = props;
 	const retry = { label: RETRY, onPress: onRetry };
 	if (
@@ -211,6 +359,7 @@ function Content(props: TodayViewProps): React.JSX.Element {
 }
 
 export function TodayView(props: TodayViewProps): React.JSX.Element {
+	const [leaving, onLeft] = useLeavingRow(props.snapshot, props.showCompleted);
 	return (
 		<section
 			data-today
@@ -232,7 +381,7 @@ export function TodayView(props: TodayViewProps): React.JSX.Element {
 			>
 				Today
 			</h2>
-			<Content {...props} />
+			<Content {...props} leaving={leaving} onLeft={onLeft} />
 		</section>
 	);
 }

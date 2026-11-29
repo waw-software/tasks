@@ -1,4 +1,4 @@
-import type { TodaySnapshot } from "@waw/api-contract/today";
+import type { TodayData, TodaySnapshot } from "@waw/api-contract/today";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TodayView, type TodayViewProps } from "./TodayView.tsx";
@@ -10,8 +10,15 @@ import {
 	readySnapshot,
 } from "./today-fixtures.ts";
 
+// jsdom has no AnimationEvent, and without it React DOM listens only for the
+// webkit-prefixed name. Defined before React DOM loads, as in a browser.
+vi.hoisted(() => {
+	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
 afterEach(() => {
 	cleanup();
+	vi.unstubAllGlobals();
 });
 
 const noTasks = { tasks: [], count: 0 };
@@ -271,6 +278,160 @@ test("Plan the week is not rendered", () => {
 		expect(screen.queryByText("Plan the week")).toBeNull();
 		cleanup();
 	}
+});
+
+const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
+const WATER_ID = "00000000-0000-4000-8000-000000000006";
+
+const payRent = fixtureTask({
+	id: PAY_RENT_ID,
+	title: "Pay rent",
+	priority: 1,
+});
+const payRentDone = { ...payRent, completedAt: "2026-11-22T10:00:00.000Z" };
+
+function payRentMoved(): TodayData {
+	return {
+		...mixedData,
+		today: {
+			tasks: mixedData.today.tasks.filter((task) => task.id !== PAY_RENT_ID),
+			count: 3,
+		},
+		completed: {
+			tasks: [payRentDone, ...mixedData.completed.tasks],
+			count: 3,
+		},
+		progress: { done: 3, total: 7, left: 4 },
+	};
+}
+
+function leavingRows(container: HTMLElement): Element[] {
+	return [...container.querySelectorAll("[data-leaving]")];
+}
+
+function onlyLeaving(container: HTMLElement): Element {
+	const [row, ...others] = leavingRows(container);
+	if (row === undefined || others.length > 0) {
+		throw new Error(`${leavingRows(container).length} leaving rows`);
+	}
+	return row;
+}
+
+/** The mixed list, then the read of it with Pay rent just completed. */
+function movePayRent() {
+	const view = renderView(readySnapshot(mixedData));
+	view.rerender(
+		<TodayView
+			{...view.props}
+			snapshot={readySnapshot(payRentMoved(), { justMoved: PAY_RENT_ID })}
+		/>,
+	);
+	return view;
+}
+
+test("REQ-004 the moving row animates out", () => {
+	const { container } = movePayRent();
+
+	const row = onlyLeaving(container);
+	expect(row.textContent).toContain("Pay rent");
+	expect(row.getAttribute("aria-hidden")).toBe("true");
+	expect(row.hasAttribute("inert")).toBe(true);
+	expect(row.closest('[data-group="today"]')).not.toBeNull();
+	expect(screen.queryByRole("checkbox", { name: "Pay rent" })).toBeNull();
+
+	fireEvent.animationEnd(row);
+
+	expect(leavingRows(container)).toHaveLength(0);
+});
+
+test("REQ-004 the same justMoved does not animate again", () => {
+	const { container, props, rerender } = movePayRent();
+	fireEvent.animationEnd(onlyLeaving(container));
+
+	rerender(
+		<TodayView
+			{...props}
+			snapshot={readySnapshot(payRentMoved(), { justMoved: PAY_RENT_ID })}
+		/>,
+	);
+
+	expect(leavingRows(container)).toHaveLength(0);
+});
+
+test("REQ-004 the last open task animates out into the all-done state", () => {
+	const earlier = mixedData.completed.tasks.slice(0, 1);
+	const before: TodayData = {
+		...emptyData,
+		today: { tasks: [payRent], count: 1 },
+		completed: { tasks: earlier, count: 1 },
+		progress: { done: 1, total: 2, left: 1 },
+	};
+	const after: TodayData = {
+		...emptyData,
+		completed: { tasks: [payRentDone, ...earlier], count: 2 },
+		progress: { done: 2, total: 2, left: 0 },
+	};
+	const { container, props, rerender } = renderView(readySnapshot(before));
+
+	rerender(
+		<TodayView
+			{...props}
+			snapshot={readySnapshot(after, { justMoved: PAY_RENT_ID })}
+		/>,
+	);
+
+	expect(screen.getByText("Nothing left for today")).toBeTruthy();
+	expect(onlyLeaving(container).textContent).toContain("Pay rent");
+
+	fireEvent.animationEnd(onlyLeaving(container));
+
+	expect(container.querySelector('[data-group="today"]')).toBeNull();
+});
+
+test("the moving row has no transition under prefers-reduced-motion", () => {
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: query === "(prefers-reduced-motion: reduce)",
+		media: query,
+		addEventListener() {},
+		removeEventListener() {},
+	}));
+
+	const { container } = movePayRent();
+
+	expect(leavingRows(container)).toHaveLength(0);
+	expect(
+		container.querySelector(
+			'[data-group="today"] input[aria-label="Pay rent"]',
+		),
+	).toBeNull();
+});
+
+test("REQ-004 unchecking a completed row animates it out of the expanded group", () => {
+	const [water, train] = mixedData.completed.tasks;
+	if (water === undefined || train === undefined) throw new Error("fixture");
+	const after: TodayData = {
+		...mixedData,
+		today: {
+			tasks: [...mixedData.today.tasks, { ...water, completedAt: null }],
+			count: 5,
+		},
+		completed: { tasks: [train], count: 1 },
+		progress: { done: 1, total: 7, left: 6 },
+	};
+	const { container, props, rerender } = renderView(readySnapshot(mixedData), {
+		showCompleted: true,
+	});
+
+	rerender(
+		<TodayView
+			{...props}
+			snapshot={readySnapshot(after, { justMoved: WATER_ID })}
+		/>,
+	);
+
+	const row = onlyLeaving(container);
+	expect(row.textContent).toContain("Water the plants");
+	expect(row.closest('[data-group="completed"]')).not.toBeNull();
 });
 
 test("REQ-004 AC-16 the empty card shows TOMORROW when tomorrow has tasks", () => {
