@@ -1,3 +1,4 @@
+import type { TodayData } from "@waw/api-contract/today";
 import {
 	type LabelColor,
 	type Priority,
@@ -6,8 +7,16 @@ import {
 } from "@waw/design-tokens";
 import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
 import OverlaysGallery from "./OverlaysGallery";
+import { TodayView } from "./today/TodayView";
+import {
+	allDoneData,
+	emptyData,
+	mixedData,
+	readySnapshot,
+} from "./today/today-fixtures";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -159,7 +168,10 @@ export type GallerySection =
 	| "pickers"
 	| "navigation"
 	| "overlays"
-	| "overlays-quick-add";
+	| "overlays-quick-add"
+	| "today"
+	| "today-done"
+	| "today-empty";
 
 const titles: Record<GallerySection, string> = {
 	components: "Component gallery",
@@ -169,6 +181,15 @@ const titles: Record<GallerySection, string> = {
 	navigation: "Navigation",
 	overlays: "Overlays",
 	"overlays-quick-add": "Overlays",
+	today: "Today",
+	"today-done": "Today",
+	"today-empty": "Today",
+};
+
+const todayData: Record<"today" | "today-done" | "today-empty", TodayData> = {
+	today: mixedData,
+	"today-done": allDoneData,
+	"today-empty": emptyData,
 };
 
 export default function Gallery({
@@ -204,6 +225,14 @@ export default function Gallery({
 		</>
 	);
 
+	if (
+		section === "today" ||
+		section === "today-done" ||
+		section === "today-empty"
+	) {
+		return <TodayGallery data={todayData[section]} />;
+	}
+
 	if (section === "navigation") {
 		return <NavigationExample header={header} />;
 	}
@@ -234,6 +263,28 @@ export default function Gallery({
 				<OverlaysGallery quickAddOpen={section === "overlays-quick-add"} />
 			)}
 		</ScrollView>
+	);
+}
+
+function TodayGallery({ data }: { data: TodayData }) {
+	const [snapshot] = useState(() => readySnapshot(data));
+	const [showCompleted, setShowCompleted] = useState(false);
+	return (
+		<ConnectedShell
+			limited={false}
+			persisted
+			onSignOut={() => {}}
+			signOutPending={false}
+			onCheckAgain={() => {}}
+		>
+			<TodayView
+				snapshot={snapshot}
+				showCompleted={showCompleted}
+				onShowCompleted={setShowCompleted}
+				onToggle={() => {}}
+				onRetry={() => {}}
+			/>
+		</ConnectedShell>
 	);
 }
 
