@@ -1,7 +1,13 @@
 // The Today screen's state for every app: no framework, no TypeBox and no platform types.
 import type { ConnectError, ConnectResult, TasksBridge } from "./connect.js";
-import type { TodayData } from "./today-client.js";
 import {
+	type GroupName,
+	type TaskView,
+	TODAY_LISTED_LIMITS,
+	type TodayData,
+} from "./today-client.js";
+import {
+	compareInGroup,
 	localToday,
 	msUntilNextLocalMidnight,
 	type TodayModel,
@@ -32,9 +38,9 @@ export type TodayStore = {
 	subscribe(listener: () => void): () => void;
 	/** The same object until the next change. */
 	getSnapshot(): TodaySnapshot;
-	/** Never rejects. */
+	/** Never rejects. While toggles are pending, it waits for the one read after them. */
 	refresh(): Promise<void>;
-	/** Does nothing yet. */
+	/** Moves the task at once; resolves when no call for it is left. Never rejects. */
 	toggle(id: string, completed: boolean): Promise<void>;
 	/** For focus or foreground: reads when the local date changed. */
 	onResume(): void;
@@ -52,6 +58,66 @@ async function settle<T>(
 	}
 }
 
+/** One toggle, applied to the data shown until a read covers it or it fails. */
+type Entry = {
+	id: string;
+	completed: boolean;
+	row: TaskView; // as shown when toggled: it can leave a capped list later
+	at: string; // the completedAt of a complete
+	state: "sending" | "queued" | "confirmed";
+};
+
+const SHOWN_GROUPS = ["overdue", "today", "completed"] as const;
+
+function lists(data: TodayData, group: GroupName, id: string): boolean {
+	return data[group].tasks.some((task) => task.id === id);
+}
+
+/** The data with the entry's task moved; the same data when it is there already. */
+function applyMove(data: TodayData, entry: Entry): TodayData {
+	const { id, completed, row } = entry;
+	const open =
+		row.dueDate !== null && row.dueDate < data.date ? "overdue" : "today";
+	const target = completed ? "completed" : open;
+	if (lists(data, target, id)) return data;
+	// A row that a cap pushed out of its list is still counted where it was.
+	const source = completed
+		? ((["overdue", "today"] as const).find((name) => lists(data, name, id)) ??
+			open)
+		: "completed";
+	const moved = { ...row, completedAt: completed ? entry.at : null };
+	const tasks = [...data[target].tasks];
+	const next = tasks.findIndex(
+		(other) => compareInGroup(target, moved, other) < 0,
+	);
+	tasks.splice(next === -1 ? tasks.length : next, 0, moved);
+	const step = completed ? 1 : -1;
+	const done = Math.max(0, data.progress.done + step);
+	const left = Math.max(0, data.progress.left - step);
+	return {
+		...data,
+		[source]: {
+			tasks: data[source].tasks.filter((task) => task.id !== id),
+			count: Math.max(0, data[source].count - 1),
+		},
+		[target]: {
+			tasks: tasks.slice(0, TODAY_LISTED_LIMITS[target]),
+			count: data[target].count + 1,
+		},
+		progress: { done, total: done + left, left },
+	};
+}
+
+type Deferred = { promise: Promise<void>; resolve: () => void };
+
+function deferred(): Deferred {
+	let resolve: () => void = () => {};
+	const promise = new Promise<void>((onResolve) => {
+		resolve = onResolve;
+	});
+	return { promise, resolve };
+}
+
 export function createTodayStore(
 	port: TasksBridge,
 	clock: TodayClock,
@@ -67,9 +133,39 @@ export function createTodayStore(
 	const listeners = new Set<() => void>();
 	let snapshot: TodaySnapshot = { status: "loading" };
 
-	/** The data shown. */
+	let entries: Entry[] = []; // in the order of the toggles
+	const waiters = new Map<string, Deferred>(); // the toggle() promise of each id
+	let afterToggles: Deferred | null = null; // refresh() while calls are open
+
+	/** The data shown: the last read with every move that has not failed. */
 	function display(): TodayData | null {
-		return base;
+		return base === null ? null : entries.reduce(applyMove, base);
+	}
+
+	/** The ids with a call that is open or still to be sent. */
+	function pendingIds(): Set<string> {
+		return new Set(
+			entries
+				.filter((entry) => entry.state !== "confirmed")
+				.map((entry) => entry.id),
+		);
+	}
+
+	function findEntry(id: string, state: Entry["state"]): Entry | undefined {
+		return entries.find((entry) => entry.id === id && entry.state === state);
+	}
+
+	function remove(removed: Entry): void {
+		entries = entries.filter((entry) => entry !== removed);
+	}
+
+	/** Drops every move and settles every promise that waits for one. */
+	function releaseToggles(): void {
+		entries = [];
+		for (const waiter of waiters.values()) waiter.resolve();
+		waiters.clear();
+		afterToggles?.resolve();
+		afterToggles = null;
 	}
 
 	function currentSnapshot(): TodaySnapshot {
@@ -79,7 +175,7 @@ export function createTodayStore(
 				status: "ready",
 				data,
 				model: todayModel(data),
-				pending: new Set(),
+				pending: pendingIds(),
 				toggleFailed,
 				justMoved,
 			};
@@ -115,10 +211,18 @@ export function createTodayStore(
 		base = null;
 		failure = "unauthorized";
 		stopTimer();
+		releaseToggles();
 		publish();
 	}
 
-	async function refresh(): Promise<void> {
+	function refresh(): Promise<void> {
+		if (afterToggles !== null && pendingIds().size > 0) {
+			return afterToggles.promise;
+		}
+		return read();
+	}
+
+	async function read(): Promise<void> {
 		if (disposed) return;
 		readSeq += 1;
 		const seq = readSeq;
@@ -134,6 +238,7 @@ export function createTodayStore(
 		if (disposed || startedIn !== epoch || seq !== readSeq) return;
 		if (result.ok) {
 			base = result.value;
+			entries = []; // all confirmed: a toggle drops the reads before it
 			failure = null;
 			toggleFailed = false;
 			justMoved = null;
@@ -152,6 +257,86 @@ export function createTodayStore(
 		}
 	}
 
+	async function send(entry: Entry): Promise<void> {
+		const startedIn = epoch;
+		const result = await settle(() =>
+			port.setCompleted(entry.id, entry.completed),
+		);
+		if (startedIn !== epoch) return;
+		if (result.ok) {
+			entry.state = "confirmed";
+			entry.at = result.value.completedAt ?? entry.at;
+			toggleFailed = false;
+		} else if (result.error === "unauthorized") {
+			dropAll();
+			return;
+		} else {
+			remove(entry);
+			toggleFailed = true;
+			justMoved = null;
+		}
+		const queued = findEntry(entry.id, "queued");
+		let next: Entry | null = null;
+		if (queued !== undefined) {
+			// The task's state, not its list: a cap can leave it out of every list.
+			const state = result.ok ? entry.completed : !entry.completed;
+			if (queued.completed === state) {
+				remove(queued);
+			} else {
+				queued.state = "sending";
+				next = queued;
+			}
+		}
+		publish();
+		// A listener may have disposed the store.
+		if (startedIn !== epoch) return;
+		if (next !== null) void send(next);
+		const pending = pendingIds();
+		if (!pending.has(entry.id)) {
+			waiters.get(entry.id)?.resolve();
+			waiters.delete(entry.id);
+		}
+		if (pending.size === 0 && afterToggles !== null) {
+			const round = afterToggles;
+			afterToggles = null;
+			void read().then(round.resolve);
+		}
+	}
+
+	function toggle(id: string, completed: boolean): Promise<void> {
+		const shown = disposed ? null : display();
+		if (shown === null) return Promise.resolve();
+		const group = SHOWN_GROUPS.find((name) => lists(shown, name, id));
+		const row = group && shown[group].tasks.find((task) => task.id === id);
+		// Not listed: a task of tomorrow only, or an unknown one.
+		if (row === undefined) return Promise.resolve();
+		const queued = findEntry(id, "queued");
+		if ((group === "completed") === completed && queued === undefined) {
+			return Promise.resolve();
+		}
+		const sending = findEntry(id, "sending");
+		if (queued !== undefined) remove(queued);
+		const entry: Entry = {
+			id,
+			completed,
+			row,
+			at: clock.now().toISOString(),
+			state: sending === undefined ? "sending" : "queued",
+		};
+		if (sending?.completed !== completed) entries.push(entry);
+		if (sending === undefined) {
+			readSeq += 1; // a read in flight does not know this move
+			afterToggles ??= deferred();
+		}
+		const waiter = waiters.get(id) ?? deferred();
+		waiters.set(id, waiter);
+		justMoved = id;
+		const startedIn = epoch;
+		publish();
+		if (sending === undefined && startedIn === epoch) void send(entry);
+		return waiter.promise;
+	}
+
 	return {
 		subscribe(listener) {
 			listeners.add(listener);
@@ -161,7 +346,7 @@ export function createTodayStore(
 		},
 		getSnapshot: () => snapshot,
 		refresh,
-		toggle: () => Promise.resolve(),
+		toggle,
 		onResume() {
 			if (disposed || base === null) return;
 			if (localToday(clock.now(), clock.timeZone()) !== base.date) {
@@ -173,6 +358,7 @@ export function createTodayStore(
 			epoch += 1;
 			stopTimer();
 			listeners.clear();
+			releaseToggles();
 		},
 	};
 }

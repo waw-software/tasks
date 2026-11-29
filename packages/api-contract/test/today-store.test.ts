@@ -369,6 +369,426 @@ describe("today store reads", () => {
 	});
 });
 
+const DONE_AT = "2026-11-29T10:00:00.000Z";
+const SERVER_DONE_AT = "2026-11-29T10:00:01.000Z";
+
+/** A store that has read `value`. */
+async function loaded(value: TodayData): Promise<Setup> {
+	const context = setup();
+	await refreshWith(context, { ok: true, value });
+	return context;
+}
+
+function shownData({ store }: Setup): TodayData {
+	const snapshot = store.getSnapshot();
+	if (snapshot.status !== "ready") throw new Error("no data shown");
+	return snapshot.data;
+}
+
+function readySnapshot({ store }: Setup) {
+	const snapshot = store.getSnapshot();
+	if (snapshot.status !== "ready") throw new Error("no data shown");
+	return snapshot;
+}
+
+/** The write made as number `index`, counted from 0. */
+function write({ port }: Setup, index: number) {
+	const call = port.writes[index];
+	if (call === undefined) throw new Error(`no write ${index}`);
+	return call;
+}
+
+/** The server accepts the write made as number `index`. */
+function accept(context: Setup, index: number): void {
+	const { id, completed, resolve } = write(context, index);
+	resolve({
+		ok: true,
+		value: task(id, { completedAt: completed ? SERVER_DONE_AT : null }),
+	});
+}
+
+/** Lets the continuations of resolved calls run. */
+async function flush(): Promise<void> {
+	for (let turn = 0; turn < 10; turn += 1) await null;
+}
+
+function ids(tasks: TaskView[]): string[] {
+	return tasks.map((item) => item.id);
+}
+
+function counts(value: TodayData) {
+	return {
+		overdue: value.overdue.count,
+		today: value.today.count,
+		completed: value.completed.count,
+		progress: value.progress,
+	};
+}
+
+function group(...tasks: TaskView[]) {
+	return { tasks, count: tasks.length };
+}
+
+function numbered(prefix: string, index: number): string {
+	return `${prefix}${String(index).padStart(3, "0")}`;
+}
+
+/** 200 completed tasks, c000 the newest, one second apart. */
+function fullCompleted(): TaskView[] {
+	return Array.from({ length: 200 }, (_, index) =>
+		task(numbered("c", index), {
+			completedAt: new Date(
+				Date.UTC(2026, 10, 29, 9, 0, 0) - index * 1000,
+			).toISOString(),
+		}),
+	);
+}
+
+/** x open today, over a completed list at its cap. */
+function atCompletedCap(): TodayData {
+	return data({
+		today: group(task("x")),
+		completed: group(...fullCompleted()),
+		progress: { done: 200, total: 201, left: 1 },
+	});
+}
+
+/** x and y open today. */
+function twoOpen(): TodayData {
+	return data({
+		today: group(task("x", { priority: 1 }), task("y", { priority: 2 })),
+		progress: { done: 0, total: 2, left: 2 },
+	});
+}
+
+describe("today store toggles", () => {
+	it("REQ-004 Q3 toggle moves the task at once into completed and keeps it after success", async () => {
+		const context = await loaded(twoOpen());
+
+		const toggled = context.store.toggle("x", true);
+
+		const moved = readySnapshot(context);
+		expect(moved.data.completed.tasks).toEqual([
+			task("x", { priority: 1, completedAt: DONE_AT }),
+		]);
+		expect(ids(moved.data.today.tasks)).toEqual(["y"]);
+		expect(counts(moved.data)).toEqual({
+			overdue: 0,
+			today: 1,
+			completed: 1,
+			progress: { done: 1, total: 2, left: 1 },
+		});
+		expect(moved.model.completedLabel).toBe("1 completed today");
+		expect(moved.pending).toEqual(new Set(["x"]));
+		expect(moved.justMoved).toBe("x");
+		expect(context.seen.at(-1)).toBe(moved);
+
+		accept(context, 0);
+		await toggled;
+
+		const kept = readySnapshot(context);
+		expect(kept.data.completed.tasks).toEqual([
+			task("x", { priority: 1, completedAt: SERVER_DONE_AT }),
+		]);
+		expect(kept.pending).toEqual(new Set());
+		expect(context.port.reads).toHaveLength(2);
+		const next = data({ today: group(task("z")) });
+		context.port.read(1).resolve({ ok: true, value: next });
+		await vi.waitFor(() =>
+			expect(context.store.getSnapshot()).toEqual(ready(next)),
+		);
+		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("REQ-004 a failed toggle moves it back and sets toggleFailed; the next successful toggle clears it", async () => {
+		const context = await loaded(twoOpen());
+
+		const failed = context.store.toggle("x", true);
+		write(context, 0).resolve(UNREACHABLE);
+		await failed;
+
+		expect(context.store.getSnapshot()).toEqual(ready(twoOpen(), true));
+
+		const next = context.store.toggle("x", true);
+		accept(context, 1);
+		await next;
+
+		expect(readySnapshot(context).toggleFailed).toBe(false);
+		expect(ids(shownData(context).completed.tasks)).toEqual(["x"]);
+	});
+
+	it("completing into a completed list at its cap of 200: the newest is listed, the oldest leaves the list, completed.count is 201, more.completed is 1", async () => {
+		const context = await loaded(atCompletedCap());
+
+		void context.store.toggle("x", true);
+
+		const { data: shown, model } = readySnapshot(context);
+		const listed = ids(shown.completed.tasks);
+		expect(listed).toHaveLength(200);
+		expect(listed[0]).toBe("x");
+		expect(listed.at(-1)).toBe("c198");
+		expect(shown.completed.count).toBe(201);
+		expect(model.more.completed).toBe(1);
+	});
+
+	it("reopening into a today list at its cap of 500: the task is placed by priority, the last row leaves, today.count + 1", async () => {
+		const open = Array.from({ length: 500 }, (_, index) =>
+			task(numbered("t", index), { priority: 2 }),
+		);
+		const context = await loaded(
+			data({
+				today: group(...open),
+				completed: group(task("y", { priority: 1, completedAt: DONE_AT })),
+				progress: { done: 1, total: 501, left: 500 },
+			}),
+		);
+
+		void context.store.toggle("y", false);
+
+		const shown = shownData(context);
+		const listed = ids(shown.today.tasks);
+		expect(listed).toHaveLength(500);
+		expect(shown.today.tasks[0]).toEqual(task("y", { priority: 1 }));
+		expect(listed.at(-1)).toBe("t498");
+		expect(shown.completed.tasks).toEqual([]);
+		expect(counts(shown)).toEqual({
+			overdue: 0,
+			today: 501,
+			completed: 0,
+			progress: { done: 0, total: 501, left: 501 },
+		});
+	});
+
+	it("a rollback at the cap restores both lists and both counts exactly", async () => {
+		const context = await loaded(atCompletedCap());
+
+		const toggled = context.store.toggle("x", true);
+		expect(ids(shownData(context).completed.tasks)).not.toContain("c199");
+		write(context, 0).resolve(UNREACHABLE);
+		await toggled;
+
+		expect(shownData(context)).toStrictEqual(atCompletedCap());
+	});
+
+	it("two quick toggles of one task end in the last state, with one read after both", async () => {
+		const context = await loaded(twoOpen());
+		let secondSettled = false;
+
+		const first = context.store.toggle("x", true);
+		const second = context.store.toggle("x", false).then(() => {
+			secondSettled = true;
+		});
+		const read = context.store.refresh();
+
+		expect(ids(shownData(context).today.tasks)).toEqual(["x", "y"]);
+		expect(readySnapshot(context).pending).toEqual(new Set(["x"]));
+		expect(context.port.writes).toHaveLength(1);
+		expect(context.port.reads).toHaveLength(1);
+
+		accept(context, 0);
+		await vi.waitFor(() => expect(context.port.writes).toHaveLength(2));
+		expect(
+			context.port.writes.map(({ id, completed }) => [id, completed]),
+		).toEqual([
+			["x", true],
+			["x", false],
+		]);
+		expect(secondSettled).toBe(false);
+		expect(context.port.reads).toHaveLength(1);
+
+		accept(context, 1);
+		await Promise.all([first, second]);
+		expect(ids(shownData(context).today.tasks)).toEqual(["x", "y"]);
+		expect(shownData(context).completed.tasks).toEqual([]);
+		expect(readySnapshot(context).pending).toEqual(new Set());
+		expect(context.port.reads).toHaveLength(2);
+
+		context.port.read(1).resolve({ ok: true, value: twoOpen() });
+		await read;
+		expect(context.store.getSnapshot()).toEqual(ready(twoOpen()));
+		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("a failed toggle drops the queued toggle of the same task", async () => {
+		const context = await loaded(twoOpen());
+
+		const first = context.store.toggle("x", true);
+		const second = context.store.toggle("x", false);
+		write(context, 0).resolve(UNREACHABLE);
+		await Promise.all([first, second]);
+
+		expect(context.port.writes).toHaveLength(1);
+		expect(shownData(context)).toEqual(twoOpen());
+		expect(readySnapshot(context).pending).toEqual(new Set());
+		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("two different tasks toggled, only the first fails: the first returns, the second stays moved", async () => {
+		const context = await loaded(twoOpen());
+
+		const first = context.store.toggle("x", true);
+		const second = context.store.toggle("y", true);
+		expect(context.port.writes).toHaveLength(2);
+		write(context, 0).resolve(UNREACHABLE);
+		await first;
+		expect(context.port.reads).toHaveLength(1);
+		accept(context, 1);
+		await second;
+
+		const shown = shownData(context);
+		expect(ids(shown.today.tasks)).toEqual(["x"]);
+		expect(ids(shown.completed.tasks)).toEqual(["y"]);
+		expect(counts(shown)).toEqual({
+			overdue: 0,
+			today: 1,
+			completed: 1,
+			progress: { done: 1, total: 2, left: 1 },
+		});
+		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("a failed read after the toggles keeps the confirmed moves", async () => {
+		const context = await loaded(twoOpen());
+		const toggled = context.store.toggle("x", true);
+		const read = context.store.refresh();
+		accept(context, 0);
+		await toggled;
+
+		context.port.read(1).resolve(UNREACHABLE);
+		await read;
+
+		expect(ids(shownData(context).completed.tasks)).toEqual(["x"]);
+		expect(readySnapshot(context).toggleFailed).toBe(true);
+	});
+
+	it("overlapping moves at a cap: complete x into completed at its cap, reopen y; x fails: x is back in today, y stays reopened, and every count is exact", async () => {
+		const context = await loaded(atCompletedCap());
+
+		const x = context.store.toggle("x", true);
+		const y = context.store.toggle("c000", false);
+		write(context, 0).resolve(UNREACHABLE);
+		await x;
+		accept(context, 1);
+		await y;
+
+		const shown = shownData(context);
+		expect(ids(shown.today.tasks)).toEqual(["c000", "x"]);
+		const listed = ids(shown.completed.tasks);
+		expect(listed).toHaveLength(199);
+		expect(listed[0]).toBe("c001");
+		expect(listed.at(-1)).toBe("c199");
+		expect(counts(shown)).toEqual({
+			overdue: 0,
+			today: 2,
+			completed: 199,
+			progress: { done: 199, total: 201, left: 2 },
+		});
+	});
+
+	it("a tomorrow task toggle is a no-op with no call", async () => {
+		const context = await loaded(
+			data({ tomorrow: group(task("m", { dueDate: "2026-11-30" })) }),
+		);
+		const shown = context.store.getSnapshot();
+
+		await context.store.toggle("m", true);
+		await context.store.toggle("unknown", true);
+		await context.store.toggle("a", false);
+
+		expect(context.port.writes).toHaveLength(0);
+		expect(context.store.getSnapshot()).toBe(shown);
+
+		void context.store.toggle("a", true);
+		expect(context.port.writes.map(({ id }) => id)).toEqual(["a"]);
+	});
+
+	it("a reopened task due before today returns to overdue at its place", async () => {
+		const early = task("early", { dueDate: "2026-11-24" });
+		const late = task("late", { dueDate: "2026-11-26" });
+		const context = await loaded(
+			data({
+				overdue: group(early, late),
+				completed: group(
+					task("y", { dueDate: "2026-11-25", completedAt: DONE_AT }),
+				),
+				progress: { done: 1, total: 4, left: 3 },
+			}),
+		);
+
+		void context.store.toggle("y", false);
+
+		const shown = shownData(context);
+		expect(ids(shown.overdue.tasks)).toEqual(["early", "y", "late"]);
+		expect(ids(shown.today.tasks)).toEqual(["a"]);
+		expect(counts(shown)).toEqual({
+			overdue: 3,
+			today: 1,
+			completed: 0,
+			progress: { done: 0, total: 4, left: 4 },
+		});
+	});
+
+	it("unauthorized from a toggle surfaces as error unauthorized and clears the moves", async () => {
+		const context = await loaded(twoOpen());
+		const first = context.store.toggle("x", true);
+		const second = context.store.toggle("y", true);
+		const read = context.store.refresh();
+
+		write(context, 0).resolve(UNAUTHORIZED);
+		await Promise.all([first, second, read]);
+
+		const refused = { status: "error", error: "unauthorized" };
+		expect(context.store.getSnapshot()).toEqual(refused);
+		expect(context.clock.timer(0).cancelled).toBe(true);
+		expect(context.port.reads).toHaveLength(1);
+		const notified = context.seen.length;
+		accept(context, 1);
+		await flush();
+		expect(context.seen).toHaveLength(notified);
+		expect(context.port.reads).toHaveLength(1);
+
+		await refreshWith(context, { ok: true, value: twoOpen() });
+		expect(context.store.getSnapshot()).toEqual(ready(twoOpen()));
+	});
+
+	it("a read in flight when a toggle starts is dropped", async () => {
+		const context = await loaded(twoOpen());
+		const read = context.store.refresh();
+		const toggled = context.store.toggle("x", true);
+
+		context.port.read(1).resolve({ ok: true, value: twoOpen() });
+		await read;
+
+		expect(ids(shownData(context).completed.tasks)).toEqual(["x"]);
+		expect(readySnapshot(context).pending).toEqual(new Set(["x"]));
+		accept(context, 0);
+		await toggled;
+		expect(context.port.reads).toHaveLength(3);
+	});
+
+	it("toggle after dispose makes no call", async () => {
+		const context = await loaded(twoOpen());
+		const pending = context.store.toggle("x", true);
+		const queued = context.store.toggle("x", false);
+		const read = context.store.refresh();
+		const shown = context.store.getSnapshot();
+		const notified = context.seen.length;
+
+		context.store.dispose();
+		// No write has answered: dispose alone settles every promise.
+		await Promise.all([pending, queued, read]);
+		await context.store.toggle("y", true);
+		accept(context, 0);
+		await flush();
+		await context.store.refresh();
+
+		expect(context.port.writes.map(({ id }) => id)).toEqual(["x"]);
+		expect(context.port.reads).toHaveLength(1);
+		expect(context.seen).toHaveLength(notified);
+		expect(context.store.getSnapshot()).toBe(shown);
+	});
+});
+
 describe("today store bundle", () => {
 	it("the today store loads no TypeBox at runtime", async () => {
 		vi.resetModules();
