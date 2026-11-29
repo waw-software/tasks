@@ -3,18 +3,16 @@
 // It runs the built server (build core-server, core-worker, web and api-contract first),
 // writes the mobile env file and takes its commands from sim-server.control beside it.
 // Its output carries no credential and no error message.
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { open, readFile, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, lstat, open, rename, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
-import {
-	type ServerProcess,
-	spawnServer,
-	withDatabase,
-} from "../tests/support/server.ts";
+import { type ServerProcess, spawnServer } from "../tests/support/server.ts";
 import { setupCodeFrom } from "../tests/support/setup.ts";
 import {
 	type Command,
@@ -40,6 +38,11 @@ const CONTROL_PATH = beside("sim-server.control");
 // A command file is renamed before it is read, so a new one cannot change it meanwhile.
 const TAKING_PATH = beside("sim-server.control.taking");
 const DEFAULT_ENV_PATH = beside("../../../apps/mobile/.env.development.local");
+// The harness writes and deletes these, so none of them can be the env file.
+const RESERVED_PATHS = [PID_PATH, CONTROL_PATH, TAKING_PATH].map((path) =>
+	resolve(path),
+);
+const MAX_CONTROL_BYTES = 4096;
 const DEFAULT_PORT = 3100;
 const POLL_MS = 200;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -150,6 +153,12 @@ interface EnvFile {
 async function reserveEnvFile(path: string): Promise<EnvFile | null> {
 	try {
 		const handle = await open(path, "wx", 0o600);
+		// The identity of the created file: another one may take its path later.
+		const created = await handle.stat().catch(async (error: unknown) => {
+			await handle.close();
+			await rm(path, { force: true });
+			throw error;
+		});
 		let present = true;
 		return {
 			async write(content) {
@@ -159,7 +168,19 @@ async function reserveEnvFile(path: string): Promise<EnvFile | null> {
 			async remove() {
 				if (!present) return;
 				await handle.close();
-				await rm(path, { force: true });
+				const found = await lstat(path).catch((error: unknown) => {
+					if (errorCode(error) === "ENOENT") return null;
+					throw error;
+				});
+				if (
+					found?.isFile() &&
+					found.dev === created.dev &&
+					found.ino === created.ino
+				) {
+					await rm(path, { force: true });
+				} else {
+					fail("error the env file was replaced; left in place");
+				}
 				present = false;
 			},
 		};
@@ -433,6 +454,30 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 	}
 }
 
+/** The text of the taken control file; null unless it is a regular file within the size limit. */
+async function readTakenFile(): Promise<string | null> {
+	let handle: FileHandle;
+	try {
+		// No following a symlink, and no waiting for the writer of a FIFO.
+		handle = await open(
+			TAKING_PATH,
+			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+		);
+	} catch (error) {
+		if (errorCode(error) === "ELOOP") return null;
+		throw error;
+	}
+	try {
+		const stats = await handle.stat();
+		if (!stats.isFile() || stats.size > MAX_CONTROL_BYTES) return null;
+		const buffer = Buffer.alloc(MAX_CONTROL_BYTES);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		return buffer.toString("utf8", 0, bytesRead);
+	} finally {
+		await handle.close();
+	}
+}
+
 /** The lines of the control file, which is deleted; none when there is no file. */
 async function takeCommands(): Promise<string[]> {
 	try {
@@ -441,9 +486,10 @@ async function takeCommands(): Promise<string[]> {
 		if (errorCode(error) === "ENOENT") return [];
 		throw error;
 	}
-	const text = await readFile(TAKING_PATH, "utf8");
+	const text = await readTakenFile();
+	if (text === null) println("error unknown command");
 	await rm(TAKING_PATH);
-	return text.split("\n").filter((line) => line.trim() !== "");
+	return (text ?? "").split("\n").filter((line) => line.trim() !== "");
 }
 
 /** Runs the control commands until `exit` or a signal. */
@@ -528,6 +574,37 @@ async function serve(
 	}
 }
 
+/** Runs one statement on an admin connection of its own: one held for the whole run could break while idle. */
+async function asAdmin(statement: string): Promise<void> {
+	const admin = new Client({ connectionString: process.env.DATABASE_URL });
+	// A broken connection must not end the process; the awaited call reports it.
+	admin.on("error", () => {});
+	await admin.connect();
+	try {
+		await admin.query(statement);
+	} finally {
+		await admin.end();
+	}
+}
+
+/** Creates a database waw_e2e_<12 hex>, runs `run` with its URL, then drops it. Throws when it cannot create it. */
+async function withOwnDatabase(
+	run: (databaseUrl: string) => Promise<void>,
+): Promise<void> {
+	// The name form of withDatabase in tests/support/server.ts.
+	const name = `waw_e2e_${randomBytes(6).toString("hex")}`;
+	const url = new URL(process.env.DATABASE_URL ?? "");
+	url.pathname = `/${name}`;
+	await asAdmin(`CREATE DATABASE ${name}`);
+	try {
+		await run(url.href);
+	} finally {
+		await cleanUp("a database query failed", () =>
+			asAdmin(`DROP DATABASE ${name} WITH (FORCE)`),
+		);
+	}
+}
+
 async function main(): Promise<void> {
 	// A signal only sets the flag, so the cleanup always runs; a second one is ignored.
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -539,7 +616,7 @@ async function main(): Promise<void> {
 	process.stdout.on("error", () => {});
 
 	const options = parseArguments(process.argv.slice(2));
-	if (options === null) {
+	if (options === null || RESERVED_PATHS.includes(resolve(options.envPath))) {
 		fail("error unknown argument");
 		return;
 	}
@@ -559,12 +636,12 @@ async function main(): Promise<void> {
 		envFile = await reserveEnvFile(options.envPath);
 		if (envFile === null) return;
 		const reserved = envFile;
-		await withDatabase(async (databaseUrl) => {
+		await withOwnDatabase(async (databaseUrl) => {
 			created = true;
 			ready = await serve(databaseUrl, options.port, reserved);
 		});
 	} catch (error) {
-		// serve reports its own errors, so this is creating or dropping the database.
+		// serve and the drop report their own errors, so this is mostly the create.
 		fail(
 			failureLine(
 				created
@@ -574,7 +651,7 @@ async function main(): Promise<void> {
 			),
 		);
 	} finally {
-		// Again here for a failure before or inside withDatabase.
+		// Again here for a failure before or inside withOwnDatabase.
 		await cleanUp("the env file could not be written", async () => {
 			await envFile?.remove();
 		});

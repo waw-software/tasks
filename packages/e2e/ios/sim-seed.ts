@@ -246,6 +246,12 @@ function isHttpStatus(value: unknown): value is number {
 const METHOD = /^[A-Z]{3,7}$/;
 const ROUTE = /^(\(no route\)|\/[A-Za-z0-9/:*._-]*)$/;
 
+// A credential in a path passes ROUTE, so the prefix of every WAW one is refused too.
+function allowedRoute(value: unknown): string {
+	const route = allowed(value, ROUTE);
+	return route.includes("waw_") ? "?" : route;
+}
+
 /** Turns the server's log into "server: METHOD route -> status" lines. Only these three fields leave it, each through an allowlist. `push` takes complete lines. */
 export function createRequestLog(): { push(text: string): string[] } {
 	// The method and route of each request that has no outcome yet, by reqId.
@@ -258,7 +264,7 @@ export function createRequestLog(): { push(text: string): string[] } {
 				if (entry === null) continue;
 				if (entry.msg === "incoming request") {
 					const method = allowed(entry.req?.method, METHOD);
-					const route = allowed(entry.req?.route, ROUTE);
+					const route = allowedRoute(entry.req?.route);
 					pending.set(entry.reqId, `${method} ${route}`);
 				} else if (
 					entry.msg === "request completed" ||

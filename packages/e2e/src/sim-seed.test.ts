@@ -158,10 +158,16 @@ describe("sim-seed", () => {
 			{ reqId: "req-1", res: { statusCode: 201 }, msg: "request completed" },
 			{
 				reqId: "req-2",
-				req: { method: "POST", route: "/pair/waw_pair_abc?token=1" },
+				req: { method: "POST", route: "/pair/waw_pair_abc" },
 				msg: "incoming request",
 			},
 			{ reqId: "req-2", res: { statusCode: 200 }, msg: "request completed" },
+			{
+				reqId: "req-3",
+				req: { method: "POST", route: "/tasks/:id/complete" },
+				msg: "incoming request",
+			},
+			{ reqId: "req-3", res: { statusCode: 200 }, msg: "request completed" },
 		]
 			.map((entry) => `${JSON.stringify(entry)}\n`)
 			.join("");
@@ -169,6 +175,7 @@ describe("sim-seed", () => {
 		expect(requests).toEqual([
 			"server: POST /tasks -> 201",
 			"server: POST ? -> 200",
+			"server: POST /tasks/:id/complete -> 200",
 		]);
 		lines.push(...requests);
 
