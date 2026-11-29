@@ -268,7 +268,7 @@ test("REQ-011 AC-37 REQ-011 AC-39 starts the server and Postgres from the compos
 		expect(health.status).toBe(200);
 		expect(await health.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today"],
+			capabilities: ["connect", "today", "quick-add"],
 		});
 
 		const fresh = await fetch(`${baseUrl}/`, { redirect: "manual" });
