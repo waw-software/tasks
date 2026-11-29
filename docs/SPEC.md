@@ -184,7 +184,7 @@ REST, JSON, token in the `Authorization` header. The task routes also accept the
 - `GET /health`
 - `GET /sync?after=<sequence>` and `POST /sync` (batch of client operations)
 - `GET|POST /tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/complete`, `POST /tasks/:id/uncomplete`
-- `GET /today?date=<YYYY-MM-DD>&tz=<IANA zone>` returns the Today groups (overdue, today, completed today, tomorrow), each with its listed tasks and its full count, and the progress. It lists at most 500, 500, 200 and 20 tasks in those groups. An impossible date, an unknown zone, or a date whose local day falls outside the years 0001 to 9999 is a 400.
+- `GET /today?date=<YYYY-MM-DD>&tz=<IANA zone>` returns the Today groups (overdue, today, completed today, tomorrow), each with its listed tasks and its full count, and the progress. It lists at most 500, 500, 200 and 20 tasks in those groups. An impossible date, an unknown zone, or a date whose local day (its start and end in UTC) or next calendar day falls outside the years 0001 to 9999 is a 400 `invalid_query`.
 - `GET|POST /projects`, `PATCH|DELETE /projects/:id`
 - `GET|POST /sections`, `PATCH|DELETE /sections/:id`
 - `GET|POST /labels`, `PATCH|DELETE /labels/:id`
