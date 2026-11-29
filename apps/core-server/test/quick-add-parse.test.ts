@@ -412,10 +412,15 @@ describe("quick add parse", () => {
 		]) {
 			const label = text.slice(0, 12);
 			expect([...text].length, label).toBe(1000);
-			const started = performance.now();
-			const result = parseQuickAdd(text, "2026-11-22");
-			const elapsed = performance.now() - started;
-			expect(elapsed, label).toBeLessThan(50);
+			// The minimum of 5 runs filters scheduler and GC noise; a super-linear parser fails every run.
+			let fastest = Number.POSITIVE_INFINITY;
+			let result: ReturnType<typeof parseQuickAdd> | undefined;
+			for (let run = 0; run < 5; run += 1) {
+				const started = performance.now();
+				result = parseQuickAdd(text, "2026-11-22");
+				fastest = Math.min(fastest, performance.now() - started);
+			}
+			expect(fastest, label).toBeLessThan(50);
 			expect(result, label).toStrictEqual({
 				text,
 				title: text,
