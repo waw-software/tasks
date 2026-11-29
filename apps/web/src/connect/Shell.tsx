@@ -8,6 +8,7 @@ export type ShellProps = {
 	signOutPending?: boolean;
 	signOutError?: string;
 	onCheckAgain?: () => void;
+	children?: React.ReactNode;
 };
 
 export function Shell({
@@ -16,6 +17,7 @@ export function Shell({
 	signOutPending = false,
 	signOutError,
 	onCheckAgain,
+	children,
 }: ShellProps): React.JSX.Element {
 	return (
 		<main
@@ -70,6 +72,7 @@ export function Shell({
 						: {})}
 				/>
 			) : null}
+			{children}
 		</main>
 	);
 }
