@@ -103,6 +103,20 @@ describe("quick add parse", () => {
 				{ kind: "date", start: 9, end: 14 },
 			],
 		});
+		expect(
+			parseQuickAdd("Pay at 9 Dec", "2026-11-22"),
+			"no later date",
+		).toStrictEqual({
+			text: "Pay at 9 Dec",
+			title: "Pay Dec",
+			dueDate: null,
+			dueTime: "09:00",
+			recurrence: null,
+			priority: null,
+			project: null,
+			labels: [],
+			tokens: [{ kind: "time", start: 4, end: 8 }],
+		});
 	});
 
 	it("REQ-005 AC-21 an explicit date with a recurrence keeps the date and adds a date token", () => {
