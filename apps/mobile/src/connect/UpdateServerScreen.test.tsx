@@ -9,7 +9,7 @@ function props(
 	overrides: Partial<UpdateServerScreenProps> = {},
 ): UpdateServerScreenProps {
 	return {
-		health: { apiVersion: 1, capabilities: ["connect"] },
+		health: { apiVersion: 1, capabilities: ["connect", "today"] },
 		appApiVersion: 2,
 		pending: false,
 		onRetry: jest.fn(),

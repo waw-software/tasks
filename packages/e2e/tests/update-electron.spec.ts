@@ -1,5 +1,5 @@
 // The desktop update screen against a real server without "connect", then against
-// the same server once it lists it.
+// the same server once it lists every known capability.
 import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
 import { type Defer, withCleanup } from "../src/cleanup.ts";
@@ -104,7 +104,7 @@ test("REQ-010 AC-35 desktop: a server without connect shows the update screen, c
 			await second.close();
 
 			await oldServer.stop();
-			await serverAt(defer, databaseUrl, port, origin, ["connect"]);
+			await serverAt(defer, databaseUrl, port, origin, ["connect", "today"]);
 
 			const third = await launch();
 			await expect(heading(third.win, SHELL_H1)).toBeVisible();

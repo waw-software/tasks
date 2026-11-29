@@ -13,10 +13,10 @@ describe("v1 client decoders", () => {
 		expect(
 			decodeHealth({
 				apiVersion: 1,
-				capabilities: ["connect"],
+				capabilities: ["connect", "today"],
 				serverName: "x",
 			}),
-		).toStrictEqual({ apiVersion: 1, capabilities: ["connect"] });
+		).toStrictEqual({ apiVersion: 1, capabilities: ["connect", "today"] });
 		expect(decodeDeviceIdentity({ id: ID, label: "phone" })).toStrictEqual({
 			id: ID,
 		});

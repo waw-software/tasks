@@ -16,7 +16,7 @@ const SECRET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL01_-9";
 const TOKEN = `waw_dev_${SECRET}`;
 const PAIRING = `waw_pair_${SECRET}`;
 const LINK = `https://tasks.example.com/pair#token=${PAIRING}`;
-const HEALTH = { apiVersion: 1, capabilities: ["connect"] };
+const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
 const SIGNAL = { name: "caller signal" };
 
 type Reply =

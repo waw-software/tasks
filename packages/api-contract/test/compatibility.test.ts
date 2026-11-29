@@ -27,7 +27,7 @@ describe("client compatibility policy", () => {
 
 	it.each([
 		{ capabilities: [], needsUpdate: true, missing: ["connect", "today"] },
-		{ capabilities: ["connect"], needsUpdate: false, missing: [] },
+		{ capabilities: ["connect", "today"], needsUpdate: false, missing: [] },
 		{ capabilities: ["connect"], needsUpdate: true, missing: ["today"] },
 		{
 			capabilities: ["future-x"],
@@ -46,13 +46,13 @@ describe("client compatibility policy", () => {
 	it("REQ-010 AC-35 triggers on a lower API version", () => {
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 1, capabilities: ["connect"] },
+				{ apiVersion: 1, capabilities: ["connect", "today"] },
 				2,
 			),
 		).toBe(true);
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 2, capabilities: ["connect"] },
+				{ apiVersion: 2, capabilities: ["connect", "today"] },
 				1,
 			),
 		).toBe(false);
@@ -133,7 +133,7 @@ describe("client compatibility policy", () => {
 				ack,
 				url: origin,
 				version: 1,
-				list: ["connect"],
+				list: ["connect", "today"],
 				want: stale,
 			},
 			{
