@@ -130,27 +130,33 @@ function useLeavingRow(
 	}>({ data: null, justMoved: null });
 	const [leaving, setLeaving] = useState<Leaving | null>(null);
 	const done = () => setLeaving(null);
-	if (snapshot.status !== "ready") return [null, done];
+	if (snapshot.status !== "ready") {
+		if (leaving !== null) setLeaving(null);
+		return [null, done];
+	}
 
 	const { data, justMoved } = snapshot;
+	// A row that is back in its list has no copy next to it.
+	const dropped =
+		leaving !== null &&
+		(reducedMotion ||
+			data[leaving.group].tasks.some((task) => task.id === leaving.id));
+	// A read clears justMoved at once, so only another id ends a running copy.
+	const started = justMoved !== null && justMoved !== seen.justMoved;
 	// Adjusted during the render, so the copy is there in the same frame.
 	if (data !== seen.data || justMoved !== seen.justMoved) {
-		if (justMoved !== seen.justMoved) {
-			setLeaving(
-				justMoved !== null && seen.data !== null && !reducedMotion
-					? leavingRow(seen.data, data, justMoved, showCompleted)
-					: null,
-			);
-		}
 		setSeen({ data, justMoved });
 	}
-	// A row that is back in its list has no copy next to it.
-	const visible =
-		leaving !== null &&
-		leaving.id === justMoved &&
-		!reducedMotion &&
-		!data[leaving.group].tasks.some((task) => task.id === leaving.id);
-	return [visible ? leaving : null, done];
+	if (started) {
+		setLeaving(
+			seen.data !== null && !reducedMotion
+				? leavingRow(seen.data, data, justMoved, showCompleted)
+				: null,
+		);
+	} else if (dropped) {
+		setLeaving(null);
+	}
+	return [dropped ? null : leaving, done];
 }
 
 /** The rows of a group, with the leaving copy at its old place. */

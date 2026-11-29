@@ -358,6 +358,34 @@ test("REQ-004 the same justMoved does not animate again", () => {
 	expect(leavingRows(container)).toHaveLength(0);
 });
 
+test("REQ-004 the moving row keeps animating after the read clears justMoved", () => {
+	const { container, props, rerender } = movePayRent();
+	onlyLeaving(container);
+
+	rerender(<TodayView {...props} snapshot={readySnapshot(payRentMoved())} />);
+
+	const row = onlyLeaving(container);
+	expect(row.textContent).toContain("Pay rent");
+
+	fireEvent.animationEnd(row);
+
+	expect(leavingRows(container)).toHaveLength(0);
+});
+
+test("REQ-004 a rolled-back move drops the copy", () => {
+	const { container, props, rerender } = movePayRent();
+
+	rerender(<TodayView {...props} snapshot={readySnapshot(mixedData)} />);
+
+	expect(leavingRows(container)).toHaveLength(0);
+	expect(screen.getByRole("checkbox", { name: "Pay rent" })).toBeTruthy();
+
+	// A later read without the row does not bring the dropped copy back.
+	rerender(<TodayView {...props} snapshot={readySnapshot(payRentMoved())} />);
+
+	expect(leavingRows(container)).toHaveLength(0);
+});
+
 test("REQ-004 the last open task animates out into the all-done state", () => {
 	const earlier = mixedData.completed.tasks.slice(0, 1);
 	const before: TodayData = {

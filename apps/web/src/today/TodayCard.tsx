@@ -20,14 +20,13 @@ export function TodayCard(props: TodayCardProps): React.JSX.Element {
 			style={{
 				display: "flex",
 				flexDirection: "column",
-				alignItems: "center",
+				alignItems: "flex-start",
 				gap: theme.space.overlayGap,
 				padding: theme.space.dialogPadding,
 				borderRadius: theme.radius.card,
 				backgroundColor: allDone
 					? theme.color["success-tint"]
 					: theme.color.surface,
-				textAlign: "center",
 			}}
 		>
 			{allDone ? (

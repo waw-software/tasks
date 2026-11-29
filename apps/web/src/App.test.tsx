@@ -371,7 +371,7 @@ test.each([
 	},
 );
 
-test("REQ-004 App: the today gallery's Show toggles the completed rows", () => {
+test("REQ-004 App: the today gallery's Show and Hide toggle the completed rows", () => {
 	vi.stubEnv("DEV", false);
 	vi.stubEnv("VITE_WAW_GALLERY", "1");
 	window.location.hash = "#/gallery/today";
@@ -385,6 +385,15 @@ test("REQ-004 App: the today gallery's Show toggles the completed rows", () => {
 		screen.getByRole("button", { name: "2 completed today · Hide" }),
 	).toBeDefined();
 	expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+
+	fireEvent.click(
+		screen.getByRole("button", { name: "2 completed today · Hide" }),
+	);
+
+	expect(
+		screen.getByRole("button", { name: "2 completed today · Show" }),
+	).toBeDefined();
+	expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
 });
 
 test("REQ-001 AC-03 App: a file: location renders the shell without calling fetch", () => {
