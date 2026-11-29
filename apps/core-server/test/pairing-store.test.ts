@@ -1,7 +1,7 @@
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import Fastify from "fastify";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app.js";
 import { type AppDb, hashDeviceToken } from "../src/auth/device-store.js";
 // A namespace import, so that a missing export fails its own cases only.
@@ -41,9 +41,9 @@ function fakeDb(consumed: () => Promise<unknown[]>) {
 /**
  * A database for the capped issue. It has only `transaction`, so a statement outside the
  * transaction throws. It records the statements in order, with their rendered SQL, and
- * the config of each transaction.
+ * the config of each transaction. `onLock` runs while the lock statement is pending.
  */
-function fakeCapTx(open: number) {
+function fakeCapTx(open: number, onLock?: () => void) {
 	const dialect = new PgDialect();
 	const render = (query: SQL) => {
 		const { sql, params } = dialect.sqlToQuery(query);
@@ -59,6 +59,7 @@ function fakeCapTx(open: number) {
 	const tx = {
 		execute: async (query: SQL) => {
 			record("lock", query);
+			onLock?.();
 		},
 		delete: () => ({
 			where: async (condition: SQL) => {
@@ -193,6 +194,28 @@ describe("capped pairing tokens", () => {
 				expiresAt: issued?.expiresAt,
 			},
 		]);
+	});
+
+	it("REQ-007 AC-28 the capped issue reads the clock after the lock", async () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date("2026-01-02T03:04:05.000Z"));
+			// The wait for the lock lasts until 05:00.
+			const { db, queries } = fakeCapTx(0, () => {
+				vi.setSystemTime(new Date("2026-01-02T05:00:00.000Z"));
+			});
+
+			const issued = await pairingStore.issueCappedPairingToken(db);
+
+			expect(issued?.expiresAt.toISOString()).toBe("2026-01-02T06:00:00.000Z");
+			expect(queries.delete?.params).toEqual([
+				"2026-01-01T05:00:00.000Z",
+				"2026-01-01T05:00:00.000Z",
+			]);
+			expect(queries.count?.params).toEqual(["2026-01-02T05:00:00.000Z"]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("REQ-007 AC-28 pruning removes rows expired or consumed over 24 h ago", async () => {
