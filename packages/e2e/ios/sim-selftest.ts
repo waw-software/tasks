@@ -95,14 +95,29 @@ async function withClient<T>(
 	}
 }
 
-/** The names of the databases a harness may have created. */
+/** The names of the databases a harness may have created: only the admin's own. */
 function databases(): Promise<string[]> {
 	return withClient(adminUrl, async (admin) => {
 		const { rows } = await admin.query<{ datname: string }>(
-			"select datname from pg_database where datname ~ '^waw_e2e_[0-9a-f]{12}$'",
+			"select datname from pg_catalog.pg_database where datname ~ '^waw_e2e_[0-9a-f]{12}$' and datdba = (select oid from pg_catalog.pg_roles where rolname = current_user)",
 		);
 		return rows.map((row) => row.datname);
 	});
+}
+
+/** How many device tokens have the hash. A view or another role's table is not read: it could run its owner's code as the admin. */
+async function countTokens(client: Client, hash: string): Promise<number> {
+	await client.query("set search_path = pg_catalog");
+	const { rows } = await client.query<{ relkind: string; own: boolean }>(
+		"select c.relkind, pg_catalog.pg_get_userbyid(c.relowner) = current_user as own from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'device_tokens'",
+	);
+	const [table] = rows;
+	if (rows.length !== 1 || table?.relkind !== "r" || !table.own) return 0;
+	const found = await client.query<{ n: number }>(
+		"select count(*)::int as n from public.device_tokens where token_hash = $1",
+		[hash],
+	);
+	return found.rows[0]?.n ?? 0;
 }
 
 /** The one database, new since `before`, that knows the run's device token. */
@@ -117,13 +132,10 @@ async function harnessDatabase(
 		const url = new URL(adminUrl);
 		url.pathname = `/${name}`;
 		try {
-			const { rows } = await withClient(url.href, (client) =>
-				client.query<{ n: number }>(
-					"select count(*)::int as n from device_tokens where token_hash = $1",
-					[hash],
-				),
+			const found = await withClient(url.href, (client) =>
+				countTokens(client, hash),
 			);
-			if (rows[0]?.n === 1) matches.push(name);
+			if (found === 1) matches.push(name);
 		} catch {
 			// Another run's database: it may be gone or not migrated yet.
 		}
@@ -241,11 +253,21 @@ async function waitFor(
 	}
 }
 
-/** Written beside and renamed, so the harness never takes a half-written file. */
-async function command(text: string): Promise<void> {
-	const draft = `${CONTROL_PATH}.selftest-${process.pid}`;
-	await fs.writeFile(draft, `${text}\n`);
-	await fs.rename(draft, CONTROL_PATH);
+/** Sends a command to the run's harness. The control file is shared, so only the pid file's owner gets one. It is written beside and renamed, so the harness never takes a half-written file. */
+async function command(run: Run, text: string): Promise<void> {
+	check(
+		(await ownsPidFile(run)) && !run.closed(),
+		"the harness is not this run's",
+	);
+	// A new name, created exclusively: nothing placed there beforehand is followed.
+	const draft = `${CONTROL_PATH}.selftest-${randomBytes(8).toString("hex")}`;
+	try {
+		await fs.writeFile(draft, `${text}\n`, { flag: "wx", mode: 0o600 });
+		await fs.rename(draft, CONTROL_PATH);
+	} catch (error) {
+		await fs.rm(draft, { force: true });
+		throw error;
+	}
 }
 
 /** Reads the env file's token into memory, for the database and the scan. */
@@ -278,8 +300,8 @@ async function cleanup(run: Run): Promise<{ ok: boolean; lines: string[] }> {
 async function settle(run: Run): Promise<void> {
 	if (run.settled) return;
 	if (!run.closed()) {
-		// The control file is shared: only the pid file's owner may be told to exit.
-		if (await ownsPidFile(run)) await command("exit");
+		// A harness without the pid file cannot be told to exit; the signals end it.
+		if (await ownsPidFile(run)) await command(run, "exit");
 		const kill = (signal: NodeJS.Signals) => () => {
 			run.forced = true;
 			run.child.kill(signal);
@@ -353,11 +375,11 @@ async function sharedCases(): Promise<void> {
 		return started;
 	};
 	const send = async (text: string, ...replies: string[]) => {
-		await command(text);
+		await command(harness(), text);
 		for (const reply of replies) await waitFor(harness(), reply);
 	};
 	const counts = async (expected: string) => {
-		await command("tasks");
+		await command(harness(), "tasks");
 		const line = await waitFor(harness(), (l) => l.startsWith("tasks "));
 		check(line === expected, "unexpected task counts");
 	};
@@ -491,7 +513,7 @@ async function badUrl(name: string, urlWith: BadUrl) {
 	);
 	if (first === "ready") {
 		await readToken(run);
-		await command("exit");
+		await command(run, "exit");
 		await run.exited();
 		// Only the password can be accepted all the same (trust authentication).
 		check(name === "bad-url-password", "the harness got ready");
