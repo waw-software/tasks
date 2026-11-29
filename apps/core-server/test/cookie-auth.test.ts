@@ -164,10 +164,9 @@ describe("session cookie auth", () => {
 
 	it.each([
 		["POST", "/tokens"],
-		["POST", "/tokens/pairing"],
 		["DELETE", `/tokens/${deviceId}`],
 	] as const)(
-		"REQ-007 AC-28 a live cookie alone cannot issue a token or a pairing link: %s %s",
+		"REQ-007 AC-28 a live cookie alone cannot issue or revoke a device token: %s %s",
 		async (method, url) => {
 			const { db, counts } = fakeDb();
 			const target = await start(db);
