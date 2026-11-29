@@ -40,7 +40,8 @@ function fakeDb(consumed: () => Promise<unknown[]>) {
 
 /**
  * A database for the capped issue. It has only `transaction`, so a statement outside the
- * transaction throws. It records the statements in order, with their rendered SQL.
+ * transaction throws. It records the statements in order, with their rendered SQL, and
+ * the config of each transaction.
  */
 function fakeCapTx(open: number) {
 	const dialect = new PgDialect();
@@ -79,10 +80,17 @@ function fakeCapTx(open: number) {
 			},
 		}),
 	};
+	const configs: unknown[] = [];
 	const db = {
-		transaction: async (run: (inner: typeof tx) => unknown) => run(tx),
+		transaction: async (
+			run: (inner: typeof tx) => unknown,
+			config?: unknown,
+		) => {
+			configs.push(config);
+			return run(tx);
+		},
 	} as unknown as AppDb;
-	return { db, tx, steps, queries, rows };
+	return { db, tx, steps, queries, rows, configs };
 }
 
 describe("pairing store", () => {
@@ -164,10 +172,12 @@ describe("capped pairing tokens", () => {
 	const now = new Date("2026-01-02T03:04:05.000Z");
 
 	it("REQ-007 AC-28 the cap takes pg_advisory_xact_lock before counting", async () => {
-		const { db, steps, queries, rows } = fakeCapTx(9);
+		const { db, steps, queries, rows, configs } = fakeCapTx(9);
 
 		const issued = await pairingStore.issueCappedPairingToken(db, now);
 
+		// Under a stricter default, the count after the lock would use an older snapshot.
+		expect(configs).toEqual([{ isolationLevel: "read committed" }]);
 		expect(steps).toEqual(["lock", "delete", "count", "insert"]);
 		expect(queries.lock).toEqual({
 			sql: "select pg_advisory_xact_lock($1)",
