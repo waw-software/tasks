@@ -130,7 +130,11 @@ function adminOf(text: string | undefined): string | null {
 	) {
 		return null;
 	}
-	return `127.0.0.1:${url.port || 5432}`;
+	// The port pg connects to: without one in the URL it takes PGPORT.
+	const port = url.port || process.env.PGPORT || "5432";
+	return /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65_535
+		? `127.0.0.1:${port}`
+		: null;
 }
 
 /** Replaces the pid file with the current record. */

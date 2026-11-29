@@ -114,10 +114,10 @@ The pid file (mode 0600) holds the run record, one JSON line:
 
     {"pid":<harness pid>,"serverPid":<pid|null>,"database":"waw_e2e_<12 hex>"|null,"admin":"127.0.0.1:<port>"|null,"port":<server port>}
 
-`admin` is `null` unless `DATABASE_URL` names Postgres on loopback. The harness rewrites the
-record, through `sim-server.pid.tmp` and a rename, after it creates its database and after
-each server start. The cleanup removes the control files, `sim-server.pid.tmp` and the stale
-pid file.
+`admin` is `null` unless `DATABASE_URL` names Postgres on loopback; its port is the port of
+`DATABASE_URL`, else `PGPORT`, else 5432. The harness rewrites the record, through
+`sim-server.pid.tmp` and a rename, after it creates its database and after each server start.
+The cleanup removes the control files, `sim-server.pid.tmp` and the stale pid file.
 
 When the record names a database, the cleanup uses it, with or without the env file. It acts
 only when `DATABASE_URL` is the record's admin server:
@@ -127,8 +127,8 @@ only when `DATABASE_URL` is the record's admin server:
   a server and more than one other process is, it stops none.
 - It drops only the record's database, and only when the admin role owns it. It lists every
   other `waw_e2e_*` database, a restored copy of the run's included, as `left`.
-- It removes an env file in the harness's form with the record's port, once the database is
-  gone.
+- It removes an env file in the harness's form with the record's port whose token the
+  record's database holds, once that database is gone.
 
 It keeps the pid file (last line `incomplete`) until that server and database are gone, so
 you can run it again. The harness refuses to start while the pid file exists.
@@ -151,6 +151,10 @@ listed database by hand, first check that no e2e run is active: its databases ha
 name form.
 
     psql postgres://postgres:postgres@127.0.0.1:<port>/postgres -c 'DROP DATABASE "<name>" WITH (FORCE)'
+
+A cleanup that was interrupted, or raced by another one, can leave
+`sim-server.pid.stale-<pid>` holding the run record; that file is not git-ignored. When no
+harness and no cleanup runs, rename it to `sim-server.pid` and run the cleanup again.
 
 A process of the same user that replaces the env file between the script's last check and
 the removal can lose its file; the harness has the same window.

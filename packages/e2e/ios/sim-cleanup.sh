@@ -3,10 +3,11 @@
 #   [DATABASE_URL=<admin url>] bash packages/e2e/ios/sim-cleanup.sh [--env-path <p>] [--dry-run]
 # Removes: the stale pid file, the pid temp file and the control files. When the stale
 # pid file's run record names a database and DATABASE_URL is the record's admin server:
-# the run's one orphan server, that database, and the env file with the record's port;
-# the pid file stays until that server and database are gone. Otherwise, when the env
-# file is the harness's: its orphan server process, the database holding its token, and
-# the env file (last, only once that server and database are gone).
+# the run's one orphan server, that database, and the env file with the record's port
+# whose token that database holds; the pid file stays until that server and database
+# are gone. Otherwise, when the env file is the harness's: its orphan server process,
+# the database holding its token, and the env file (last, only once that server and
+# database are gone).
 # Never touches: anything while a harness or another cleanup runs, an env file it did
 # not write, a database or process it cannot tie to the record or, without one, to the
 # env file's token (it then keeps an env file whose token no database holds). To find
@@ -198,8 +199,9 @@ function takeLock() {
 		handle = fs.openSync(PID_PATH, "wx", 0o600);
 	} catch (error) {
 		if (error.code !== "EEXIST") throw error;
-		// The newer pid file stays; the stale one is of no use beside it.
-		if (aside !== null) fs.unlinkSync(aside);
+		// The newer pid file stays. A record aside is never deleted; anything else is of no use.
+		if (record !== null) println("left pid file: its record kept aside");
+		else if (aside !== null) fs.unlinkSync(aside);
 		fail("error a harness started meanwhile");
 		return null;
 	}
@@ -212,7 +214,10 @@ function takeLock() {
 		release(keep) {
 			const own = sameFile(lstat(PID_PATH), created);
 			if (keep) {
-				if (!own) return;
+				if (!own) {
+					println("left pid file: its record kept aside");
+					return;
+				}
 				fs.renameSync(aside, PID_PATH);
 				println("left pid file: kept until the server and database are gone");
 				return;
@@ -321,6 +326,15 @@ async function holdsToken(client, hash) {
 	return found.rows.length > 0;
 }
 
+const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
+
+/** holdsToken for the named database of the admin URL's server. */
+function databaseHoldsToken(adminUrl, name, hash) {
+	const url = new URL(adminUrl);
+	url.pathname = `/${name}`;
+	return withClient(url.href, (client) => holdsToken(client, hash));
+}
+
 /** The harness-named databases of the server: all of them, and the admin role's own. */
 function listDatabases(adminUrl) {
 	return withClient(adminUrl, async (client) => {
@@ -353,14 +367,12 @@ async function findDatabases(adminUrl, env) {
 	}
 	try {
 		const { all, owned } = await listDatabases(adminUrl);
-		const hash = env && createHash("sha256").update(env.token).digest("hex");
+		const hash = env && tokenHash(env.token);
 		const matches = [];
 		let unread = false;
 		for (const name of env ? owned : []) {
-			const url = new URL(adminUrl);
-			url.pathname = `/${name}`;
 			try {
-				if (await withClient(url.href, (client) => holdsToken(client, hash))) matches.push(name);
+				if (await databaseHoldsToken(adminUrl, name, hash)) matches.push(name);
 			} catch {
 				unread = true;
 			}
@@ -566,8 +578,8 @@ function removeEnvFile(envPath, env) {
  * It acts only on the record's admin server.
  */
 async function cleanByRecord(record, env, envPath, adminUrl) {
-	const envMatches = env !== null && env.port === record.port;
-	if (env !== null && !envMatches) println("left env file: not this run's");
+	const samePort = env !== null && env.port === record.port;
+	if (env !== null && !samePort) println("left env file: not this run's");
 	if (!adminUrl) {
 		println("left databases: DATABASE_URL is not set");
 		return false;
@@ -576,7 +588,8 @@ async function cleanByRecord(record, env, envPath, adminUrl) {
 		fail("error DATABASE_URL is not a local server without options; databases left");
 		return false;
 	}
-	if (record.admin !== `127.0.0.1:${new URL(adminUrl).port || "5432"}`) {
+	// The port pg connects to: without one in the URL it takes PGPORT.
+	if (record.admin !== `127.0.0.1:${new URL(adminUrl).port || process.env.PGPORT || "5432"}`) {
 		fail("error DATABASE_URL is not the run's server; databases left");
 		return false;
 	}
@@ -587,11 +600,23 @@ async function cleanByRecord(record, env, envPath, adminUrl) {
 		stepFailed("database", error);
 		return false;
 	}
+	const { database } = record;
+	// The port alone also fits an older run's env file; asked before the drop.
+	let envMatches = false;
+	if (samePort) {
+		try {
+			envMatches =
+				names.owned.includes(database) &&
+				(await databaseHoldsToken(adminUrl, database, tokenHash(env.token)));
+		} catch {
+			// Unread: not proven to be this run's.
+		}
+		if (!envMatches) println("left env file: not this run's");
+	}
 	const killed = await killRecordedServer(record, adminUrl);
 	// The database stays while the run's server may run.
 	if (killed === null) return false;
 	reportListeners(record.port, killed);
-	const { database } = record;
 	// Absent from the server: already gone.
 	let gone = true;
 	if (names.owned.includes(database)) {
