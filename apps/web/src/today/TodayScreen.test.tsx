@@ -21,6 +21,7 @@ vi.hoisted(() => {
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
 const FAILED = "Something went wrong. Try again.";
@@ -277,6 +278,8 @@ test("REQ-004 unmount disposes: focus after unmount reads nothing", async () => 
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date("2026-11-22T12:00:00Z"));
 	const { tasks, today } = fakeTasks();
+	const added = vi.spyOn(window, "addEventListener");
+	const removed = vi.spyOn(window, "removeEventListener");
 	const { unmount } = await mount(tasks);
 	const reads = today.mock.calls.length;
 
@@ -285,4 +288,13 @@ test("REQ-004 unmount disposes: focus after unmount reads nothing", async () => 
 	await focusWindow();
 
 	expect(today).toHaveBeenCalledTimes(reads);
+	// A disposed store ignores a focus, so only this shows a listener left behind.
+	const focusListeners = (calls: readonly (readonly unknown[])[]) =>
+		calls.filter(([type]) => type === "focus").map(([, listener]) => listener);
+	const focusAdded = focusListeners(added.mock.calls);
+	const focusRemoved = focusListeners(removed.mock.calls);
+	expect(focusAdded).not.toHaveLength(0);
+	expect(
+		focusAdded.filter((listener) => !focusRemoved.includes(listener)),
+	).toHaveLength(0);
 });
