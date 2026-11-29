@@ -1,0 +1,133 @@
+# iOS simulator harness
+
+A claimed WAW Tasks server on a disposable database, for running the mobile app on the iOS
+simulator on your Mac. Nothing here runs in CI. Run every command from the repository root.
+
+- [sim-server.ts](sim-server.ts): the harness. Its output rules are in [sim-seed.ts](sim-seed.ts).
+- [sim-selftest.ts](sim-selftest.ts): the harness's self-test.
+- [sim-cleanup.sh](sim-cleanup.sh): removes what a killed harness leaves.
+
+## Before you start
+
+Start a disposable Postgres 17 on loopback, on a free `<port>`, then build the server:
+
+    docker run --rm -d --name waw-sim-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:<port>:5432 postgres:17
+    scripts/project/pnpm.sh --filter @waw/api-contract --filter @waw/core-worker --filter @waw/core-server --filter @waw/web build
+
+Start the harness and wait for `ready`:
+
+    DATABASE_URL=postgres://postgres:postgres@127.0.0.1:<port>/postgres node packages/e2e/ios/sim-server.ts --port 3100
+
+It writes `apps/mobile/.env.development.local` and refuses to start while that file exists.
+
+## Self-test
+
+With no harness running, after the build:
+
+    DATABASE_URL=postgres://postgres:postgres@127.0.0.1:<port>/postgres node packages/e2e/ios/sim-selftest.ts
+
+It runs the harness on a free port with a temporary env file. Each case prints `PASS <case>`,
+`FAIL <case>: <reason>` or `SKIP <case>: <reason>`; `FAIL preflight: <reason>` means that no
+case ran. It exits 0 without a `FAIL` line, 1 with one, and 2 on a usage error.
+
+## Control commands
+
+Write a command to the control file, then wait for its line:
+
+    echo "seed mixed" > packages/e2e/ios/sim-server.control
+
+| command                                                                           | result line                                                                                                              |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `up`, `up-no-today` (`["connect"]`), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                           |
+| `reset` (`TRUNCATE tasks`)                                                        | `reset tasks=0`                                                                                                          |
+| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)        | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
+| `tasks`                                                                           | `tasks open=<n> completed=<n>`                                                                                           |
+| `devices`                                                                         | `devices active=<n> revoked=<n>`                                                                                         |
+| `exit` (or SIGINT, SIGTERM, SIGHUP)                                               | `state exit`, then `stopped` after the cleanup                                                                           |
+
+## Mobile journey
+
+With the harness ready, start Metro in a second terminal:
+
+    CI=1 pnpm --filter @waw/mobile start --localhost --port 8081
+
+Check that `curl -s http://127.0.0.1:8081/status` answers and that the same request to the
+Mac's LAN address does not.
+
+For each app step, run the action, then take a screenshot:
+
+    xcrun simctl openurl <udid> exp://127.0.0.1:8081/--/dev/do/<action>
+    xcrun simctl io <udid> screenshot <file>
+
+To terminate the app, run the first line below; to relaunch it, run both:
+
+    xcrun simctl terminate <udid> host.exp.Exponent
+    xcrun simctl openurl <udid> exp://127.0.0.1:8081
+
+The actions are defined in [dev-routes.ts](../../../apps/mobile/src/dev/dev-routes.ts).
+`today-complete-first`, `today-show-completed`, `today-reopen-first` and `today-refresh` are
+added by P14. In the steps, `reset`, `seed …`, `tasks`, `up` and `up-no-today` are control
+commands; the other names are actions.
+
+- J1: `reset`, `seed mixed`; `connect-local` → Today.
+- J2 (AC-15): screenshot: OVERDUE first, P1 first, "2 of 7 done", "Sun … · 5 tasks left".
+- J3 (complete, AC-16): `today-complete-first` five times → the all-done card with "Tomorrow
+  starts with two tasks." and TOMORROW. `tasks` shows completed 7. Terminate and relaunch the
+  app → still all done.
+- J4 (undo): `today-show-completed`, `today-reopen-first` → the task is back in its group.
+  Relaunch → still back. `tasks` confirms open 1.
+- J5 (AC-34/35): `up-no-today` → `check-again` → the update screen lists "Today view";
+  `continue-limited` → the shell without Today; the server lines show no `GET /today` after
+  the switch. `up`, `check-again` → Today again.
+- J6 (AC-16 variants): `reset`, `seed done-before-due` (note the printed `stored completed_at`)
+  → `today-refresh` → "Nothing left for today", no tomorrow sentence. `reset`, `seed empty` →
+  `today-refresh` → "Nothing planned for today", no progress bar.
+
+### End of the journey
+
+1. Write `exit` to the control file; wait for `stopped` and for the harness process to end.
+2. Stop Metro.
+3.  Check for leftovers; the last line must be `clean`:
+
+        DATABASE_URL=postgres://postgres:postgres@127.0.0.1:<port>/postgres bash packages/e2e/ios/sim-cleanup.sh
+
+4. `pgrep -fl sim-server` and `pgrep -fl expo` print nothing.
+
+## Simulator facts
+
+- iPhone 17, `<udid>` = `105C1BA2-CF8B-4CBB-98B5-0DADF2B1B470`, iOS 27.2, Expo Go 58.0.7.
+- The simulator runs headless, without taps.
+- On iPhone 18 Pro, `openurl` stops at an "Open in Expo Go?" prompt.
+
+## Cleanup after a killed run
+
+    DATABASE_URL=postgres://postgres:postgres@127.0.0.1:<port>/postgres bash packages/e2e/ios/sim-cleanup.sh [--env-path <p>] [--dry-run]
+
+Pass `--env-path` if the harness ran with one; `--dry-run` changes nothing. `DATABASE_URL`
+must name a loopback host and have no query or fragment. The script refuses while a harness
+runs. It exits 0 after `clean` (or a dry run), 1 after `incomplete` or a refusal, and 2 on a
+usage error.
+
+It removes the stale pid file and the control files. It acts on the rest only through an env
+file in the exact form the harness writes: it kills that run's orphan server, drops the
+database that holds the file's token, and removes the env file last. While the server or the
+database may remain (`DATABASE_URL` not set, for example), it keeps the env file, so you can
+run it again.
+
+It leaves, with a `left …` line, any other env file (the empty one of a harness killed before
+`ready` included: remove that one by hand), any other database, and a process on the env
+file's port that is not that run's server. A database or server whose env file is gone cannot
+be identified. To drop a listed database by hand, first check that no e2e run is active:
+its databases have the same name form.
+
+    psql postgres://postgres:postgres@127.0.0.1:<port>/postgres -c 'DROP DATABASE "<name>" WITH (FORCE)'
+
+A process of the same user that replaces the env file between the script's last check and
+the removal can lose its file; the harness has the same window.
+
+## Files the harness writes
+
+While it runs: `sim-server.pid` and `sim-server.control` (with `sim-server.control.taking`
+while it reads a command) in this directory, and the env file. Never commit them. The pid and
+control files are not in `.gitignore`; they exist only while a run is active, or after a
+killed one until the cleanup.
