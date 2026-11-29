@@ -72,6 +72,8 @@ const bodyErrors: preHandlerAsyncHookHandler = async (request, reply) => {
 const BODY_FIELD_TYPES = [
 	["title", "string"],
 	["dueDate", "string"],
+	["dueTime", "string"],
+	["recurrence", "string"],
 	["priority", "number"],
 ] as const;
 
@@ -139,7 +141,7 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 			},
 		},
 		async (request, reply) => {
-			const { title, dueDate, priority } = request.body;
+			const { title, dueDate, dueTime, recurrence, priority } = request.body;
 			// The raw value is bounded by bodyLimit.
 			const checked = checkTaskTitle(title);
 			if (!checked.ok) {
@@ -150,9 +152,18 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 					.code(400)
 					.send(badRequest("body/dueDate must be a real calendar date"));
 			}
+			if (dueTime !== undefined && dueDate === undefined) {
+				return reply
+					.code(400)
+					.send(
+						badRequest("body/dueTime must not be set without body/dueDate"),
+					);
+			}
 			const task = await createTask(db, {
 				title: checked.title,
 				dueDate: dueDate ?? null,
+				dueTime: dueTime ?? null,
+				recurrence: recurrence ?? null,
 				priority: toPriority(priority ?? 4),
 			});
 			return reply.code(201).send(task);
