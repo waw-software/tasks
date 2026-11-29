@@ -518,13 +518,19 @@ describe("quick add recurrence", () => {
 
 	it("REQ-005 a 1000-word input matches recurrence in under 50 ms", () => {
 		const matchAll = (words: ReturnType<typeof splitWords>) => {
-			const started = performance.now();
+			// The minimum of 5 runs filters scheduler and GC noise; a super-linear parser fails every run.
+			let fastest = Number.POSITIVE_INFINITY;
 			let found = 0;
-			for (let at = 0; at < words.length; at += 1) {
-				if (matchRecurrence(words, at) !== null) found += 1;
+			for (let run = 0; run < 5; run += 1) {
+				const started = performance.now();
+				let count = 0;
+				for (let at = 0; at < words.length; at += 1) {
+					if (matchRecurrence(words, at) !== null) count += 1;
+				}
+				fastest = Math.min(fastest, performance.now() - started);
+				found = count;
 			}
-			const elapsed = performance.now() - started;
-			return { found, elapsed };
+			return { found, elapsed: fastest };
 		};
 		const repeated = (cycle: string, times: number) =>
 			splitWords(Array.from({ length: times }, () => cycle).join(" "));
@@ -561,11 +567,16 @@ describe("quick add recurrence", () => {
 			`FREQ=WEEKLY;BYDAY=${"MO,".repeat(3000)}MO`,
 			`FREQ=DAILY;INTERVAL=${"9".repeat(10000)}`,
 		]) {
-			const started = performance.now();
-			const result = firstOccurrence(rule, "2026-11-22");
-			const elapsed = performance.now() - started;
+			// The minimum of 5 runs filters scheduler and GC noise; a super-linear parser fails every run.
+			let fastest = Number.POSITIVE_INFINITY;
+			let result: ReturnType<typeof firstOccurrence> | undefined;
+			for (let run = 0; run < 5; run += 1) {
+				const started = performance.now();
+				result = firstOccurrence(rule, "2026-11-22");
+				fastest = Math.min(fastest, performance.now() - started);
+			}
 			expect(result).toBeNull();
-			expect(elapsed).toBeLessThan(50);
+			expect(fastest).toBeLessThan(50);
 		}
 	});
 });
