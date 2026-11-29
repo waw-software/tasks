@@ -164,6 +164,13 @@ describe("task write routes", () => {
 		});
 
 		expect(longest.statusCode).toBe(201);
+
+		const emoji = await post(target, "/tasks", bearer, {
+			title: "😀".repeat(500),
+		});
+
+		expect(emoji.statusCode).toBe(201);
+		expect(emoji.json().title).toBe("😀".repeat(500));
 	});
 
 	it.each([
