@@ -160,6 +160,25 @@ describe("today store reads", () => {
 		expect(seen.at(-1)).toBe(store.getSnapshot());
 	});
 
+	it("the first refresh keeps the loading snapshot", async () => {
+		const { port, store, seen } = setup();
+		const initial = store.getSnapshot();
+
+		void store.refresh();
+		expect(store.getSnapshot()).toBe(initial);
+		const second = store.refresh();
+		expect(store.getSnapshot()).toBe(initial);
+		expect(seen).toHaveLength(0);
+
+		port.read(1).resolve(UNREACHABLE);
+		await second;
+		void store.refresh();
+
+		expect(store.getSnapshot()).toEqual(LOADING);
+		expect(seen.at(-1)).toBe(store.getSnapshot());
+		expect(seen).toHaveLength(2);
+	});
+
 	it("a failed read with data keeps the data and sets toggleFailed", async () => {
 		const context = setup();
 		await refreshWith(context, { ok: true, value: data() });
@@ -626,18 +645,65 @@ describe("today store toggles", () => {
 		expect(context.port.reads).toHaveLength(2);
 	});
 
-	it("a failed toggle drops the queued toggle of the same task", async () => {
+	// The write may have reached the server, with only its reply lost.
+	it("a completion whose reply is lost still sends the queued reopen", async () => {
 		const context = await loaded(twoOpen());
 
 		const first = context.store.toggle("x", true);
 		const second = context.store.toggle("x", false);
 		write(context, 0).resolve(UNREACHABLE);
-		await Promise.all([first, second]);
+		await flush();
 
-		expect(context.port.writes).toHaveLength(1);
-		expect(shownData(context)).toEqual(twoOpen());
+		expect(
+			context.port.writes.map(({ id, completed }) => [id, completed]),
+		).toEqual([
+			["x", true],
+			["x", false],
+		]);
+		expect(readySnapshot(context).pending).toEqual(new Set(["x"]));
+		expect(context.port.reads).toHaveLength(1);
+
+		accept(context, 1);
+		await Promise.all([first, second]);
+		context.port.read(1).resolve({ ok: true, value: twoOpen() });
+		await flush();
+
+		expect(ids(shownData(context).today.tasks)).toEqual(["x", "y"]);
 		expect(readySnapshot(context).pending).toEqual(new Set());
 		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("a task its own move pushed past the cap can still be toggled back", async () => {
+		const open = Array.from({ length: 500 }, (_, index) =>
+			task(numbered("t", index), { priority: 1 }),
+		);
+		const context = await loaded(
+			data({
+				today: group(...open),
+				completed: group(task("y", { priority: 4, completedAt: DONE_AT })),
+				progress: { done: 1, total: 501, left: 500 },
+			}),
+		);
+		void context.store.toggle("y", false);
+		expect(ids(shownData(context).today.tasks)).not.toContain("y");
+		expect(shownData(context).completed.tasks).toEqual([]);
+		expect(shownData(context).today.count).toBe(501);
+
+		// The state it has already is no new toggle.
+		await context.store.toggle("y", false);
+		void context.store.toggle("y", true);
+
+		expect(ids(shownData(context).completed.tasks)).toEqual(["y"]);
+		expect(shownData(context).today.count).toBe(500);
+		expect(context.port.writes).toHaveLength(1);
+		accept(context, 0);
+		await flush();
+		expect(
+			context.port.writes.map(({ id, completed }) => [id, completed]),
+		).toEqual([
+			["y", false],
+			["y", true],
+		]);
 	});
 
 	it("two different tasks toggled, only the first fails: the first returns, the second stays moved", async () => {

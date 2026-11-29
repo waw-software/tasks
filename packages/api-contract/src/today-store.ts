@@ -229,7 +229,8 @@ export function createTodayStore(
 		const startedIn = epoch;
 		if (base === null) {
 			failure = null;
-			publish();
+			// Already loading: a new snapshot would be no change.
+			if (snapshot.status !== "loading") publish();
 		}
 		const result = await settle(() => {
 			const tz = clock.timeZone();
@@ -276,22 +277,15 @@ export function createTodayStore(
 			toggleFailed = true;
 			justMoved = null;
 		}
-		const queued = findEntry(entry.id, "queued");
-		let next: Entry | null = null;
-		if (queued !== undefined) {
-			// The task's state, not its list: a cap can leave it out of every list.
-			const state = result.ok ? entry.completed : !entry.completed;
-			if (queued.completed === state) {
-				remove(queued);
-			} else {
-				queued.state = "sending";
-				next = queued;
-			}
-		}
+		// A queued choice always differs from the call it waited for. It is sent after a
+		// failure too: the write may have reached the server, with only its reply lost,
+		// and both routes are idempotent.
+		const next = findEntry(entry.id, "queued");
+		if (next !== undefined) next.state = "sending";
 		publish();
 		// A listener may have disposed the store.
 		if (startedIn !== epoch) return;
-		if (next !== null) void send(next);
+		if (next !== undefined) void send(next);
 		const pending = pendingIds();
 		if (!pending.has(entry.id)) {
 			waiters.get(entry.id)?.resolve();
@@ -308,14 +302,18 @@ export function createTodayStore(
 		const shown = disposed ? null : display();
 		if (shown === null) return Promise.resolve();
 		const group = SHOWN_GROUPS.find((name) => lists(shown, name, id));
-		const row = group && shown[group].tasks.find((task) => task.id === id);
-		// Not listed: a task of tomorrow only, or an unknown one.
-		if (row === undefined) return Promise.resolve();
-		const queued = findEntry(id, "queued");
-		if ((group === "completed") === completed && queued === undefined) {
-			return Promise.resolve();
-		}
 		const sending = findEntry(id, "sending");
+		const queued = findEntry(id, "queued");
+		// A cap can leave a task out of every list while its call is open.
+		const row = group
+			? shown[group].tasks.find((task) => task.id === id)
+			: sending?.row;
+		// Not listed and no call open: a task of tomorrow only, or an unknown one.
+		if (row === undefined) return Promise.resolve();
+		const state = group
+			? group === "completed"
+			: (queued ?? sending)?.completed;
+		if (state === completed && queued === undefined) return Promise.resolve();
 		if (queued !== undefined) remove(queued);
 		const entry: Entry = {
 			id,
