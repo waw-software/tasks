@@ -6,8 +6,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { resolveWebRoot } from "../src/web-root.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const INDEX = "<!doctype html><title>shell</title>";
+
+beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 describe("REQ-001 AC-03 the web client on the server origin", () => {
 	let base: string;

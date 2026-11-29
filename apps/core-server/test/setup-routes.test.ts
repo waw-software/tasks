@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import type { SetupClaimResult, SetupService } from "../src/auth/setup.js";
 import { publicAddressTrustProxy } from "../src/public-url.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const INDEX = "<!doctype html><title>shell</title>";
 const CODE = `waw_setup_${"c".repeat(43)}`;
@@ -16,6 +17,8 @@ const DATA = {
 	pairingLink: `${PUBLIC_URL}/pair#token=waw_pair_${"p".repeat(43)}`,
 	qrDataUrl: "data:image/png;base64,AAAA",
 };
+
+beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 describe("REQ-011 AC-39 the first-run setup routes", () => {
 	let webRoot: string;

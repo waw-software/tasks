@@ -1,9 +1,10 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { loggerOptions } from "../src/auth/device-auth.js";
 import type { AppDb } from "../src/auth/device-store.js";
 import { publicAddressTrustProxy } from "../src/public-url.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const deviceId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
 const taskId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -95,6 +96,8 @@ function fakeDb() {
 
 describe("task write routes", () => {
 	let server: FastifyInstance | undefined;
+
+	beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 	afterEach(async () => {
 		await server?.close();

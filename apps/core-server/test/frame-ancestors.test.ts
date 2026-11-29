@@ -6,8 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import type { AppDb } from "../src/auth/device-store.js";
 import type { SetupService } from "../src/auth/setup.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const CSP = "frame-ancestors 'none'";
+
+beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 describe("#50 the app refuses to be framed", () => {
 	let webRoot: string;
