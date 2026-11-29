@@ -7,6 +7,8 @@ import { tasks } from "../db/schema.ts";
 export type NewTask = {
 	title: string;
 	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
 	priority: 1 | 2 | 3 | 4;
 };
 
@@ -24,6 +26,9 @@ export function toTask(row: typeof tasks.$inferSelect): Task {
 		title: row.title,
 		priority: row.priority,
 		dueDate: row.dueDate,
+		// Postgres returns a time column as HH:MM:SS.
+		dueTime: row.dueTime?.slice(0, 5) ?? null,
+		recurrence: row.recurrence ?? null,
 		completedAt: row.completedAt?.toISOString() ?? null,
 		createdAt: row.createdAt.toISOString(),
 	};
@@ -36,6 +41,8 @@ export async function createTask(db: AppDb, input: NewTask): Promise<Task> {
 			id: randomUUID(),
 			title: input.title,
 			dueDate: input.dueDate,
+			dueTime: input.dueTime,
+			recurrence: input.recurrence,
 			priority: input.priority,
 		})
 		.returning()

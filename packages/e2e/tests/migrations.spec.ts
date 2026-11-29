@@ -158,7 +158,7 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(4);
+			expect(await journalCount(client)).toBe(5);
 			expect(await tableExists(client, "public.tasks")).toBe(true);
 			const deviceTokens = await client.query(
 				"SELECT token_hash FROM public.device_tokens",
@@ -204,6 +204,74 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 			expect(completedAt?.indexdef).not.toContain("WHERE");
 			expect(openDue?.indexdef).toContain("(due_date)");
 			expect(openDue?.indexdef).toContain("WHERE (completed_at IS NULL)");
+		});
+	});
+});
+
+test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
+	await withDatabase(async (url) => {
+		await withClient(url, async (client) => {
+			await migrateTo(client, "0003_tasks");
+			expect(await journalCount(client)).toBe(4);
+			await client.query(
+				"INSERT INTO public.tasks (id, title, due_date, priority) VALUES (gen_random_uuid(), 'Kept', '2026-12-01', 2)",
+			);
+
+			const server = spawnServer(url);
+			try {
+				await expectHealthy(await server.listening());
+			} finally {
+				await server.stop();
+			}
+
+			expect(await journalCount(client)).toBe(5);
+			const kept = await client.query(
+				"SELECT title, priority, due_date::text AS due_date, due_time, recurrence FROM public.tasks",
+			);
+			expect(kept.rows).toEqual([
+				{
+					title: "Kept",
+					priority: 2,
+					due_date: "2026-12-01",
+					due_time: null,
+					recurrence: null,
+				},
+			]);
+
+			const timed = await client.query(
+				"INSERT INTO public.tasks (id, title, due_date, due_time) VALUES (gen_random_uuid(), 'Timed', '2026-12-01', '09:00') RETURNING due_time::text AS due_time",
+			);
+			expect(timed.rows).toEqual([{ due_time: "09:00:00" }]);
+			await expect(
+				client.query(
+					"INSERT INTO public.tasks (id, title, due_time) VALUES (gen_random_uuid(), 'Plan', '09:00')",
+				),
+				"due_time without due_date",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"INSERT INTO public.tasks (id, title, recurrence) VALUES (gen_random_uuid(), 'Plan', repeat('a', 201))",
+				),
+				"a recurrence of 201 characters",
+			).rejects.toMatchObject({ code: "23514" });
+			const longest = await client.query(
+				"INSERT INTO public.tasks (id, title, recurrence) VALUES (gen_random_uuid(), 'Plan', repeat('a', 200)) RETURNING char_length(recurrence) AS n",
+			);
+			expect(longest.rows).toEqual([{ n: 200 }]);
+			const untimed = await client.query(
+				"INSERT INTO public.tasks (id, title) VALUES (gen_random_uuid(), 'Plan') RETURNING due_time, recurrence",
+			);
+			expect(untimed.rows).toEqual([{ due_time: null, recurrence: null }]);
+
+			const constraints = await client.query<{ conname: string }>(
+				"SELECT conname FROM pg_constraint WHERE conrelid = 'public.tasks'::regclass",
+			);
+			expect(constraints.rows.map((constraint) => constraint.conname)).toEqual(
+				expect.arrayContaining([
+					"tasks_due_time_needs_date",
+					"tasks_recurrence_length",
+				]),
+			);
 		});
 	});
 });
