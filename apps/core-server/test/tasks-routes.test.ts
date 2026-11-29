@@ -497,7 +497,8 @@ describe("task write routes", () => {
 		await server.register(app, { db: fakeDb().db });
 		await server.ready();
 
-		expect(bodySchema).toBe(CreateTaskBodySchema);
+		// Deep equality: under vitest the route and this test hold two instances of the module.
+		expect(bodySchema).toStrictEqual(CreateTaskBodySchema);
 	});
 
 	it("REQ-005 an empty title is checked after the other fields and after authentication", async () => {
