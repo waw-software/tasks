@@ -22,9 +22,12 @@ export const TaskSchema = Type.Object({
 
 export const CreateTaskBodySchema = Type.Object(
 	{
-		title: Type.String({ minLength: 1, maxLength: 500 }),
 		dueDate: Type.Optional(CalendarDateSchema),
 		priority: Type.Optional(Type.Integer({ minimum: 1, maximum: 4 })),
+		// The rule is checkTaskTitle (trimmed, 1..500 code points). title is last so an
+		// invalid other field is reported first and the route can answer an empty title
+		// as blank.
+		title: Type.String({ minLength: 1 }),
 	},
 	{ additionalProperties: false },
 );

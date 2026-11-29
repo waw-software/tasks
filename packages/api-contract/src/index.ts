@@ -5,4 +5,5 @@ export * from "./health.js";
 export * from "./pairing.js";
 export * from "./session.js";
 export * from "./setup.js";
+export * from "./task-title.js";
 export * from "./tasks.js";
