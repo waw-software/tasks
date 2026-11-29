@@ -15,6 +15,10 @@
 		"./connection": {
 			"types": "./dist/connection.d.ts",
 			"default": "./dist/connection.js"
+		},
+		"./today": {
+			"types": "./dist/today.d.ts",
+			"default": "./dist/today.js"
 		}
 	},
 	"scripts": {
