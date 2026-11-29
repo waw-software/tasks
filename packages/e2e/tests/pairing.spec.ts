@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
 import { spawnServer, withDatabase } from "./support/server.ts";
+import { withSetupServer } from "./support/setup.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -32,6 +33,7 @@ interface Credential {
 interface Pairing {
 	pairingLink: string;
 	expiresAt: string;
+	qrDataUrl: string;
 }
 
 /** Issues a device token with the compiled operator CLI; a non-zero exit rejects. */
@@ -167,7 +169,12 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 		expect(response.status, response.body).toBe(201);
 		expect(response.headers["cache-control"]).toContain("no-store");
 		const first = JSON.parse(response.body) as Pairing;
-		expect(Object.keys(first).sort()).toEqual(["expiresAt", "pairingLink"]);
+		expect(Object.keys(first).sort()).toEqual([
+			"expiresAt",
+			"pairingLink",
+			"qrDataUrl",
+		]);
+		expect(/^data:image\/png;base64,/.test(first.qrDataUrl)).toBe(true);
 		expect(first.pairingLink).toMatch(
 			/^https:\/\/tasks\.example\.test\/pair#token=waw_pair_[A-Za-z0-9_-]{43}$/,
 		);
@@ -289,6 +296,129 @@ test("REQ-011 AC-39 stores only digests of pairing tokens", async () => {
 		expect(rows.map((row) => row.token_hash)).toEqual([digest(token)]);
 		// Neither the whole token nor its secret part, in any column.
 		expect(JSON.stringify(rows)).not.toContain(token.slice("waw_pair_".length));
+	});
+});
+
+/** Inserts `count` unexpired, unconsumed pairing rows named seed-1 … seed-<count>. */
+async function seedOpenLinks(databaseUrl: string, count: number) {
+	await withClient(databaseUrl, async (client) => {
+		const { rowCount } = await client.query(
+			"INSERT INTO public.pairing_tokens (token_hash, expires_at) SELECT 'seed-' || g, now() + interval '1 hour' FROM generate_series(1, $1::int) g",
+			[count],
+		);
+		expect(rowCount).toBe(count);
+	});
+}
+
+test("REQ-007 12 concurrent issues with 8 open links give 2 links and 10 × 429", async () => {
+	await withServer(async (baseUrl, databaseUrl) => {
+		const device = await issueWithCli(databaseUrl);
+		await seedOpenLinks(databaseUrl, 8);
+
+		const responses = await Promise.all(
+			Array.from({ length: 12 }, async () => {
+				const response = await fetch(`${baseUrl}/tokens/pairing`, {
+					method: "POST",
+					headers: bearer(device.token),
+				});
+				return {
+					status: response.status,
+					cacheControl: response.headers.get("cache-control"),
+					body: (await response.json()) as Record<string, unknown>,
+				};
+			}),
+		);
+
+		expect(responses.map(({ status }) => status).sort()).toEqual([
+			201,
+			201,
+			...Array<number>(10).fill(429),
+		]);
+		for (const { status, cacheControl, body } of responses) {
+			if (status === 429) {
+				expect(body).toEqual({ error: "too_many_pairing_links" });
+				expect(cacheControl).toContain("no-store");
+			} else {
+				// Keys only: the values hold a live pairing link.
+				expect(Object.keys(body).sort()).toEqual([
+					"expiresAt",
+					"pairingLink",
+					"qrDataUrl",
+				]);
+			}
+		}
+		const open = await withClient(databaseUrl, async (client) => {
+			const result = await client.query<{ open: number }>(
+				"SELECT count(*)::int AS open FROM public.pairing_tokens WHERE consumed_at IS NULL AND expires_at > now()",
+			);
+			return result.rows[0]?.open;
+		});
+		expect(open).toBe(10);
+	});
+});
+
+test("REQ-007 AC-28 issuing prunes links expired or consumed over 24 h ago", async () => {
+	await withServer(async (baseUrl, databaseUrl) => {
+		const device = await issueWithCli(databaseUrl);
+		const seeds = [
+			"old-expired",
+			"recent-expired",
+			"old-consumed",
+			"recent-consumed",
+			"open",
+		];
+		await withClient(databaseUrl, async (client) => {
+			const { rowCount } = await client.query(
+				`INSERT INTO public.pairing_tokens (token_hash, expires_at, consumed_at) VALUES
+					('old-expired', now() - interval '25 hours', NULL),
+					('recent-expired', now() - interval '1 hour', NULL),
+					('old-consumed', now() + interval '1 hour', now() - interval '25 hours'),
+					('recent-consumed', now() + interval '1 hour', now() - interval '1 hour'),
+					('open', now() + interval '1 hour', NULL)`,
+			);
+			expect(rowCount).toBe(seeds.length);
+		});
+
+		await issuePairing(baseUrl, device);
+
+		const remaining = await withClient(databaseUrl, async (client) => {
+			const result = await client.query<{ token_hash: string }>(
+				"SELECT token_hash FROM public.pairing_tokens WHERE token_hash = ANY($1::text[])",
+				[seeds],
+			);
+			return result.rows.map((row) => row.token_hash).sort();
+		});
+		expect(remaining).toEqual(["open", "recent-consumed", "recent-expired"]);
+	});
+});
+
+test("REQ-011 AC-39 setup still issues its link inside its claim", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		await seedOpenLinks(databaseUrl, 10);
+
+		const claimed = await fetch(`${origin}/setup/claim`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ code: setupCode }),
+		});
+		expect(claimed.status).toBe(201);
+		const { accessToken, pairingLink } = (await claimed.json()) as {
+			accessToken: string;
+			pairingLink: string;
+		};
+		const token = new URLSearchParams(new URL(pairingLink).hash.slice(1)).get(
+			"token",
+		);
+		// A boolean: a failed pattern match would print the token.
+		expect(PAIRING_TOKEN_PATTERN.test(token ?? "")).toBe(true);
+		expect((await redeem(origin, token ?? "")).status).toBe(201);
+
+		// The setup's link is consumed, so the 10 seeded ones are still the open ones.
+		const capped = await fetch(`${origin}/tokens/pairing`, {
+			method: "POST",
+			headers: bearer(accessToken),
+		});
+		expect(capped.status).toBe(429);
 	});
 });
 

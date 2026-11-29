@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
+import jsQR from "jsqr";
 import { spawnServer } from "./support/server.ts";
 import { withSetupServer } from "./support/setup.ts";
 
@@ -113,6 +114,29 @@ async function signIn(
 	await page.goto(`${origin}/`);
 	await expectConnect(page);
 	await submitToken(page, token);
+}
+
+/** The RGBA pixels of an image source, as the page's Chromium draws them. */
+function pixelsOf(page: Page, source: string) {
+	return page.evaluate(async (src) => {
+		const image = new Image();
+		image.src = src;
+		await image.decode();
+		const canvas = document.createElement("canvas");
+		canvas.width = image.naturalWidth;
+		canvas.height = image.naturalHeight;
+		const context = canvas.getContext("2d");
+		if (!context) {
+			throw new Error("No 2d canvas context");
+		}
+		context.drawImage(image, 0, 0);
+		const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+		return {
+			data: Array.from(pixels.data),
+			width: pixels.width,
+			height: pixels.height,
+		};
+	}, source);
 }
 
 /** The names of the browser's cookies; unlike the cookies, safe to print. */
@@ -286,16 +310,73 @@ test("REQ-007 AC-28 a cross-origin request with the live cookie is refused", asy
 		await page.reload();
 		await expectShell(page);
 
-		// The server's own Origin: only the missing Bearer token can refuse these.
-		for (const path of ["/tokens", "/tokens/pairing"]) {
-			const response = await fetch(`${origin}${path}`, {
-				method: "POST",
-				headers: { cookie, origin },
-			});
-			expect({ path, status: response.status }).toEqual({ path, status: 401 });
-		}
+		// The server's own Origin: only the missing Bearer token, or for pairing the
+		// missing Sec-Fetch-Site, can refuse these.
+		const issued = await fetch(`${origin}/tokens`, {
+			method: "POST",
+			headers: { cookie, origin },
+		});
+		expect(issued.status).toBe(401);
+
+		// Node's fetch sends no Sec-Fetch-Site.
+		const pairing = await fetch(`${origin}/tokens/pairing`, {
+			method: "POST",
+			headers: { cookie, origin },
+		});
+		expect(pairing.status).toBe(403);
+		expect(await pairing.json()).toEqual({ error: "csrf_forbidden" });
+		expect(pairing.headers.has("set-cookie")).toBe(false);
 		// The refusals above came from a cookie that was still live.
 		expect(await currentStatus(origin, { cookie })).toBe(200);
+	});
+});
+
+test("REQ-007 AC-28 a signed-in browser gets a pairing link whose QR decodes to it", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		await signIn(page, origin, token);
+		await expectShell(page);
+
+		// From the page: the browser itself sends the cookie, Origin and Sec-Fetch-Site.
+		const { status, cacheControl, body } = await page.evaluate(async () => {
+			const response = await fetch("/tokens/pairing", { method: "POST" });
+			return {
+				status: response.status,
+				cacheControl: response.headers.get("cache-control"),
+				body: (await response.json()) as {
+					pairingLink: string;
+					qrDataUrl: string;
+				},
+			};
+		});
+
+		expect(status).toBe(201);
+		// Keys only: the values hold a live pairing link.
+		expect(Object.keys(body).sort()).toEqual([
+			"expiresAt",
+			"pairingLink",
+			"qrDataUrl",
+		]);
+		expect(cacheControl).toContain("no-store");
+
+		const { data, width, height } = await pixelsOf(page, body.qrDataUrl);
+		const link = body.pairingLink;
+		// jsqr is CommonJS: its default import is the module, the decoder its `default`.
+		const decoded = jsQR.default(Uint8ClampedArray.from(data), width, height);
+		expect(decoded?.data === link).toBe(true);
+
+		const [, pairingToken = ""] = link.split("/pair#token=");
+		expect(/^waw_pair_[A-Za-z0-9_-]{43}$/.test(pairingToken)).toBe(true);
+		const redeem = () =>
+			fetch(`${origin}/tokens/pairing/redeem`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ token: pairingToken }),
+			});
+		expect((await redeem()).status).toBe(201);
+		expect((await redeem()).status).toBe(401);
 	});
 });
 
