@@ -197,7 +197,7 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 		expect(health.status).toBe(200);
 		expect(await health.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect"],
+			capabilities: ["connect", "today"],
 		});
 	});
 });

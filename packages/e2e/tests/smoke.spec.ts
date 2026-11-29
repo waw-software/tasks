@@ -25,7 +25,7 @@ test("REQ-001 AC-01 REQ-010 AC-36 serves GET /health over HTTP", async ({
 	expect(response.headers()["content-type"]).toContain("application/json");
 	expect(await response.json()).toEqual({
 		apiVersion: 1,
-		capabilities: ["connect"],
+		capabilities: ["connect", "today"],
 	});
 });
 
@@ -101,7 +101,7 @@ test.describe("on a claimed server", () => {
 		expect(response.status()).toBe(200);
 		expect(await response.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect"],
+			capabilities: ["connect", "today"],
 		});
 	});
 

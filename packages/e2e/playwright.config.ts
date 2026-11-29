@@ -21,6 +21,7 @@ export default defineConfig({
 		"capability-fixture.spec.ts",
 		"connect-web.spec.ts",
 		"tasks-api.spec.ts",
+		"today-api.spec.ts",
 	],
 	retries: 0,
 	workers: 1,
