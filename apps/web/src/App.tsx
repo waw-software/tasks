@@ -1,5 +1,5 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
-import type { DesktopBridge } from "@waw/api-contract/connect";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
 import type { TodayData } from "@waw/api-contract/today";
 import { useEffect, useState } from "react";
 import { defaultBrowserConnectAdapter } from "./connect/browser.ts";
@@ -7,7 +7,9 @@ import { ConnectFlow } from "./connect/ConnectFlow.tsx";
 import { ConnectView } from "./connect/ConnectView.tsx";
 import {
 	createDesktopConnectAdapter,
+	createDesktopTasksAdapter,
 	findDesktopBridge,
+	findDesktopTasks,
 } from "./connect/desktop.ts";
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
@@ -47,8 +49,17 @@ function WebApp() {
 
 function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
 	const [adapter] = useState(() => createDesktopConnectAdapter(bridge));
+	// Created once: the Today store is rebuilt whenever the port changes.
+	const [tasks] = useState<TasksBridge | null>(() => {
+		const found = findDesktopTasks(window as { wawDesktop?: unknown });
+		return found === null ? null : createDesktopTasksAdapter(found);
+	});
 	return (
-		<ConnectFlow adapter={adapter} probe={(origin) => adapter.probe(origin)} />
+		<ConnectFlow
+			adapter={adapter}
+			probe={(origin) => adapter.probe(origin)}
+			tasks={tasks}
+		/>
 	);
 }
 

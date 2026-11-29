@@ -4,6 +4,7 @@ import {
 	registerConnectHandlers,
 } from "./ipc";
 import { createShutdown, type Shutdown } from "./lifecycle";
+import { registerTasksHandlers } from "./tasks-ipc";
 import type { DesktopConnection } from "./types";
 
 /**
@@ -22,10 +23,9 @@ export function wireConnection(deps: {
 		quit: deps.quit,
 		...(deps.timeoutMs === undefined ? {} : { timeoutMs: deps.timeoutMs }),
 	});
-	registerConnectHandlers(
-		deps.ipc,
-		deps.connection,
-		(event) => !shutdown.isShuttingDown() && deps.isTrustedSender(event),
-	);
+	const isTrusted = (event: IpcEventLike) =>
+		!shutdown.isShuttingDown() && deps.isTrustedSender(event);
+	registerConnectHandlers(deps.ipc, deps.connection, isTrusted);
+	registerTasksHandlers(deps.ipc, deps.connection.tasks, isTrusted);
 	return shutdown;
 }

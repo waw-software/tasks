@@ -15,6 +15,7 @@ export default defineConfig({
 	testMatch: [
 		"connect-electron.spec.ts",
 		"pairing-electron.spec.ts",
+		"today-electron.spec.ts",
 		"update-electron.spec.ts",
 	],
 	retries: 0,

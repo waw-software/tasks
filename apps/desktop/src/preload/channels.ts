@@ -9,3 +9,11 @@ export const CONNECT_CHANNELS = {
 } as const;
 
 export type ConnectMethod = keyof typeof CONNECT_CHANNELS;
+
+/** One IPC channel per task call of the desktop bridge. */
+export const TASKS_CHANNELS = {
+	today: "waw:tasks:today",
+	setCompleted: "waw:tasks:set-completed",
+} as const;
+
+export type TasksMethod = keyof typeof TASKS_CHANNELS;
