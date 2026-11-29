@@ -105,14 +105,16 @@ commands; the other names are actions.
 
 Pass `--env-path` if the harness ran with one; `--dry-run` changes nothing. `DATABASE_URL`
 must name a loopback host and have no query or fragment. The script refuses while a harness
-runs. It exits 0 after `clean` (or a dry run), 1 after `incomplete` or a refusal, and 2 on a
-usage error.
+or another cleanup runs. It exits 0 after `clean` (or a dry run), 1 after `incomplete` or a
+refusal, and 2 on a usage error.
 
 It removes the stale pid file and the control files. It acts on the rest only through an env
 file in the exact form the harness writes: it kills that run's orphan server, drops the
 database that holds the file's token, and removes the env file last. While the server or the
 database may remain (`DATABASE_URL` not set, for example), it keeps the env file, so you can
-run it again.
+run it again. It also keeps an env file in that form whose token no database holds
+(`DATABASE_URL` names the wrong server, or the database is already gone): once you are sure
+which, remove that file by hand.
 
 It leaves, with a `left …` line, any other env file (the empty one of a harness killed before
 `ready` included: remove that one by hand), any other database, and a process on the env

@@ -4,8 +4,10 @@
 # Removes: the stale pid file, the control files, and, when the env file is the
 # harness's, its orphan server process, the database holding its token, and the env
 # file (last, only once that server and database are gone).
-# Never touches: anything while a harness runs, an env file it did not write, a
-# database or process it cannot tie to the env file's token.
+# Never touches: anything while a harness or another cleanup runs, an env file it did
+# not write or whose token no database holds, a database or process it cannot tie to
+# that token. It connects only to databases the admin role owns, and reads only a
+# table of that role's own there.
 # Residual race: a process of the same user that swaps the env file between the last
 # identity check and the unlink can lose its file; the harness has the same window.
 # It prints fixed lines only: no given path, token, URL or error message.
@@ -69,25 +71,67 @@ function lstat(path) {
 
 const sameFile = (a, b) => a !== undefined && a.dev === b.dev && a.ino === b.ino;
 
+/** The error line when the pid is a live holder of the pid file; else null. */
+function lockHolder(pid) {
+	const command = output("ps", ["-o", "command=", "-p", pid]);
+	if (command.includes("packages/e2e/ios/sim-server.ts")) {
+		return "error a harness is running; write exit to packages/e2e/ios/sim-server.control";
+	}
+	if (command === "") return null;
+	// A cleanup of this checkout: its wrapper sets WAW_ROOT. The environment is never printed.
+	const withEnv = `${output("ps", ["eww", "-o", "command=", "-p", pid])} `;
+	return withEnv.includes(" --input-type=module -") && withEnv.includes(` WAW_ROOT=${root} `)
+		? "error a cleanup is running"
+		: null;
+}
+
+/**
+ * Removes the stale pid file that was inspected; false when another one took its
+ * place meanwhile, which is then put back.
+ */
+function removeStaleLock(found, text) {
+	const aside = `${PID_PATH}.stale-${process.pid}`;
+	try {
+		fs.renameSync(PID_PATH, aside);
+	} catch (error) {
+		if (error.code === "ENOENT") return false;
+		throw error;
+	}
+	if (sameFile(fs.lstatSync(aside), found) && fs.readFileSync(aside, "utf8") === text) {
+		fs.unlinkSync(aside);
+		return true;
+	}
+	try {
+		// A link never replaces: with a still newer pid file in place, the one aside stays.
+		fs.linkSync(aside, PID_PATH);
+		fs.unlinkSync(aside);
+	} catch (error) {
+		if (error.code !== "EEXIST") throw error;
+	}
+	return false;
+}
+
 /** Takes the pid file, so no harness starts meanwhile; null after an error line. */
 function takeLock() {
 	const found = lstat(PID_PATH);
+	let text;
 	if (found !== undefined) {
 		if (!found.isFile()) {
 			fail("error the pid file is not a regular file; left in place");
 			return null;
 		}
-		const pid = fs.readFileSync(PID_PATH, "utf8").trim();
+		text = fs.readFileSync(PID_PATH, "utf8");
+		const pid = text.trim();
 		if (/^[0-9]+$/.test(pid)) {
-			let command;
+			let refusal;
 			try {
-				command = output("ps", ["-o", "command=", "-p", pid]);
+				refusal = lockHolder(pid);
 			} catch (error) {
 				stepFailed("server", error);
 				return null;
 			}
-			if (command.includes("packages/e2e/ios/sim-server.ts")) {
-				fail("error a harness is running; write exit to packages/e2e/ios/sim-server.control");
+			if (refusal !== null) {
+				fail(refusal);
 				return null;
 			}
 		}
@@ -96,10 +140,9 @@ function takeLock() {
 	if (dryRun) return { stale, release() {
 		if (stale) println("would remove pid file");
 	} };
-	if (stale) {
-		const aside = `${PID_PATH}.stale-${process.pid}`;
-		fs.renameSync(PID_PATH, aside);
-		fs.unlinkSync(aside);
+	if (stale && !removeStaleLock(found, text)) {
+		fail("error a harness started meanwhile");
+		return null;
 	}
 	let handle;
 	try {
@@ -196,56 +239,96 @@ async function withClient(connectionString, run) {
 }
 
 /**
+ * Whether the database's device_tokens holds the hash. The admin role may be a
+ * superuser, so only an ordinary table it owns is read: a view or another role's
+ * table could run that role's code as the admin. Throws for such a table.
+ */
+async function holdsToken(client, hash) {
+	await client.query("set search_path = pg_catalog");
+	const { rows } = await client.query(
+		"select c.relkind, pg_catalog.pg_get_userbyid(c.relowner) = current_user as own from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'device_tokens'",
+	);
+	// No such table, so not the database of a server that issued a token.
+	if (rows.length === 0) return false;
+	if (rows.length !== 1 || rows[0].relkind !== "r" || rows[0].own !== true) {
+		throw new Error("not an ordinary table of the admin role");
+	}
+	const found = await client.query(
+		"select 1 from public.device_tokens where token_hash = $1 limit 1",
+		[hash],
+	);
+	return found.rows.length > 0;
+}
+
+/**
  * Looks for the database that holds the env file's token and lists the others.
- * `settled` is false while such a database may exist and is not the target.
+ * `searched` says whether the lookup ran to its end.
  */
 async function findDatabases(adminUrl, env) {
-	const unsettled = { target: null, settled: false };
+	const notSearched = { target: null, searched: false };
 	if (!adminUrl) {
 		println("left databases: DATABASE_URL is not set");
-		return unsettled;
+		return notSearched;
 	}
 	if (!isLocalAdminUrl(adminUrl)) {
 		fail("error DATABASE_URL is not a local server without options; databases left");
-		return unsettled;
+		return notSearched;
 	}
 	try {
-		const { rows } = await withClient(adminUrl, (client) =>
-			client.query("select datname from pg_database order by datname"),
-		);
-		const names = rows.map((row) => row.datname).filter((name) => OWN_NAME.test(name));
+		const { all, owned } = await withClient(adminUrl, async (client) => {
+			const names = async (query) =>
+				(await client.query(query)).rows
+					.map((row) => row.datname)
+					.filter((name) => OWN_NAME.test(name));
+			return {
+				all: await names("select datname from pg_catalog.pg_database order by datname"),
+				owned: await names(
+					"select datname from pg_catalog.pg_database where datdba = (select oid from pg_catalog.pg_roles where rolname = current_user)",
+				),
+			};
+		});
 		const hash = env && createHash("sha256").update(env.token).digest("hex");
 		const matches = [];
 		let unread = false;
-		for (const name of env ? names : []) {
+		for (const name of env ? owned : []) {
 			const url = new URL(adminUrl);
 			url.pathname = `/${name}`;
 			try {
-				const found = await withClient(url.href, (client) =>
-					client.query("select 1 from device_tokens where token_hash = $1 limit 1", [hash]),
-				);
-				if (found.rows.length > 0) matches.push(name);
-			} catch (error) {
-				// 42P01: no such table, so not the database of a server that issued a token.
-				if (error.code !== "42P01") unread = true;
+				if (await withClient(url.href, (client) => holdsToken(client, hash))) matches.push(name);
+			} catch {
+				unread = true;
 			}
 		}
+		// An unread candidate may hold the token too, but only one match is proven.
 		const target = matches.length === 1 ? matches[0] : null;
-		for (const name of names) {
+		for (const name of all) {
 			if (name !== target) println(`left database ${name}: not identified as this harness's`);
 		}
-		return { target, settled: target !== null || (matches.length === 0 && !unread) };
+		return { target, searched: true };
 	} catch (error) {
 		stepFailed("database", error);
-		return unsettled;
+		return notSearched;
 	}
 }
 
 /** The pid's start time and parent: unchanged only while it is the same orphan or child. */
 const stampOf = (pid) => output("ps", ["-o", "lstart=,ppid=", "-p", String(pid)]);
 
+/** Whether the text is a URL of this database on a loopback host and the admin URL's port. */
+function isDatabaseOf(text, adminUrl, database) {
+	if (!URL.canParse(text)) return false;
+	const url = new URL(text);
+	const admin = new URL(adminUrl);
+	return (
+		// Both are loopback: one Postgres per port, however the host is spelled.
+		["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+		(url.port || "5432") === (admin.port || "5432") &&
+		url.pathname === `/${database}`
+	);
+}
+
 /** Whether the process is the orphan server this harness left; its environment is never printed. */
-function isRunServer(pid, stamp, port, database) {
+function isRunServer(pid, stamp, port, adminUrl, database) {
 	if (!/\s1$/.test(stamp)) return false;
 	const command = output("ps", ["-o", "command=", "-p", String(pid)]);
 	if (!SERVER_ENTRIES.some((entry) => command.endsWith(` ${entry}`))) return false;
@@ -256,10 +339,11 @@ function isRunServer(pid, stamp, port, database) {
 	const words = output("ps", ["eww", "-o", "command=", "-p", String(pid)]).split(/\s+/);
 	return (
 		words.includes(`PORT=${port}`) &&
-		words.some((word) => {
-			const url = word.startsWith("DATABASE_URL=") ? word.slice("DATABASE_URL=".length) : "";
-			return URL.canParse(url) && new URL(url).pathname === `/${database}`;
-		})
+		words.some(
+			(word) =>
+				word.startsWith("DATABASE_URL=") &&
+				isDatabaseOf(word.slice("DATABASE_URL=".length), adminUrl, database),
+		)
 	);
 }
 
@@ -292,33 +376,38 @@ async function killServer(pid, stamp) {
 	println(`killed server pid=${pid}`);
 }
 
-/** Kills every orphan server of this run; false when that could not be done. */
-async function killServers(port, database) {
+/** Kills every orphan server of this run and returns their pids; null when that failed. */
+async function killServers(port, adminUrl, database) {
+	const killed = new Set();
 	try {
 		const candidates = new Set(
 			SERVER_ENTRIES.flatMap((entry) => output("pgrep", ["-f", entry]).split("\n"))
 				.filter(Boolean)
 				.map(Number),
 		);
-		const others = [];
 		for (const pid of candidates) {
 			const stamp = stampOf(pid);
-			if (stamp === "") continue;
-			if (isRunServer(pid, stamp, port, database)) await killServer(pid, stamp);
-			else others.push(pid);
-		}
-		if (others.length > 0) {
-			const listening = output("lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"]).split("\n");
-			for (const pid of others) {
-				if (listening.includes(String(pid))) {
-					println(`left server pid=${pid}: not this harness's server`);
-				}
+			if (stamp !== "" && isRunServer(pid, stamp, port, adminUrl, database)) {
+				await killServer(pid, stamp);
+				killed.add(pid);
 			}
 		}
-		return true;
+		return killed;
 	} catch (error) {
 		stepFailed("server", error);
-		return false;
+		return null;
+	}
+}
+
+/** Names every process that still listens on the env file's port and was not killed. */
+function reportListeners(port, killed) {
+	try {
+		const listening = output("lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"]);
+		for (const pid of listening.split("\n").filter(Boolean).map(Number)) {
+			if (!killed.has(pid)) println(`left server pid=${pid}: not this harness's server`);
+		}
+	} catch (error) {
+		stepFailed("server", error);
 	}
 }
 
@@ -355,17 +444,26 @@ function removeControlFiles() {
 async function clean(envPath) {
 	const adminUrl = process.env.DATABASE_URL;
 	const env = readEnvFile(envPath);
-	const { target, settled } = await findDatabases(adminUrl, env);
-	let gone = settled;
-	if (target !== null) {
-		// The database stays while a server may run: it is what identifies that server.
-		gone = (await killServers(env.port, target)) && (await dropDatabase(adminUrl, target));
+	const { target, searched } = await findDatabases(adminUrl, env);
+	let gone = false;
+	if (env !== null && searched) {
+		const killed = target === null ? new Set() : await killServers(env.port, adminUrl, target);
+		if (killed !== null) {
+			reportListeners(env.port, killed);
+			// The database stays while a server may run: it is what identifies that server.
+			gone = target !== null && (await dropDatabase(adminUrl, target));
+		}
 	}
 	removeControlFiles();
 	if (env === null) return;
 	// Last: the env file is the only proof of what is this harness's, so a re-run can retry.
 	if (!gone) {
-		println("left env file: kept until the server and database are gone");
+		// No match proves nothing: DATABASE_URL may name another Postgres.
+		println(
+			searched && target === null
+				? "left env file: no database holds its token; check DATABASE_URL"
+				: "left env file: kept until the server and database are gone",
+		);
 		if (!dryRun) failed = true;
 	} else if (!sameFile(lstat(envPath), env)) {
 		println("left env file: replaced during cleanup");
