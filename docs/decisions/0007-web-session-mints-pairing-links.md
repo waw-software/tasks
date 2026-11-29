@@ -32,8 +32,9 @@ Chosen option: "The session cookie on `POST /tokens/pairing`, with the server's 
 `Sec-Fetch-Site: same-origin`", because the web can pair a phone while page scripts still cannot read
 what the browser keeps.
 
-* The cookie is accepted only when the request has no `Authorization` header, under the https rule
-  of ADR 0003, with the server's own `Origin` and `Sec-Fetch-Site: same-origin`; otherwise the
+* A request with an `Authorization` header is authenticated by it alone, as before, and never
+  falls back to the cookie. Without one, the cookie is accepted only under the https rule of
+  ADR 0003, with the server's own `Origin` and `Sec-Fetch-Site: same-origin`; otherwise the
   request is refused with 403. The cookie still cannot issue or revoke device tokens directly, and
   the session token is still refused as a Bearer token.
 * At most 10 unexpired, unconsumed links are open across all callers of the route; the next request
