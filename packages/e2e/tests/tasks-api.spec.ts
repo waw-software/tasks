@@ -17,6 +17,8 @@ interface Task {
 	title: string;
 	priority: number;
 	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
 	completedAt: string | null;
 }
 
@@ -154,6 +156,58 @@ test("REQ-004 a created task is completed and reopened, and both survive a serve
 			);
 			expect(reopened.completedAt).toBeNull();
 		});
+	});
+});
+
+test("REQ-005 a task with time and recurrence reads back on /today", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const token = await claim(origin, setupCode);
+		const auth = { authorization: `Bearer ${token}` };
+
+		const created = await expectTask(
+			await post(origin, "/tasks", auth, {
+				title: "Standup",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			}),
+			201,
+		);
+		expect(created).toMatchObject({
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+		});
+
+		const response = await fetch(`${origin}/today?date=2026-12-01&tz=UTC`, {
+			headers: auth,
+		});
+		expect(response.status).toBe(200);
+		const { today } = (await response.json()) as { today: { tasks: Task[] } };
+		expect(today.tasks.find((task) => task.id === created.id)).toMatchObject({
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			dueDate: "2026-12-01",
+		});
+
+		expect(
+			await queryTasks(
+				databaseUrl,
+				"select due_time::text as due_time, recurrence from tasks",
+			),
+		).toEqual([{ due_time: "09:00:00", recurrence: "FREQ=WEEKLY;BYDAY=MO" }]);
+
+		const completed = await expectTask(
+			await post(origin, `/tasks/${created.id}/complete`, auth),
+			200,
+		);
+		expect(completed).toMatchObject({
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+		});
+		// Completing creates no next occurrence.
+		expect(
+			await queryTasks(databaseUrl, "select count(*)::int as n from tasks"),
+		).toEqual([{ n: 1 }]);
 	});
 });
 

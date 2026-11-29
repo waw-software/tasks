@@ -140,6 +140,8 @@ describe("task write routes", () => {
 			title: "Buy milk",
 			priority: 4,
 			dueDate: null,
+			dueTime: null,
+			recurrence: null,
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
 		});
@@ -148,6 +150,8 @@ describe("task write routes", () => {
 			id: expect.stringMatching(uuid),
 			title: "Buy milk",
 			dueDate: null,
+			dueTime: null,
+			recurrence: null,
 			priority: 4,
 		});
 
@@ -229,8 +233,10 @@ describe("task write routes", () => {
 		expect(res.statusCode).toBe(201);
 		expect(Object.keys(inserted[0] ?? {}).sort()).toEqual([
 			"dueDate",
+			"dueTime",
 			"id",
 			"priority",
+			"recurrence",
 			"title",
 		]);
 		expect(inserted[0]?.id).not.toBe(sentId);
@@ -540,5 +546,203 @@ describe("task write routes", () => {
 			message: "body/priority must be <= 4",
 		});
 		expect(inserted).toHaveLength(0);
+
+		const badRecurrenceAnonymous = await post(
+			target,
+			"/tasks",
+			{},
+			{ title: "", dueDate: "2026-12-01", recurrence: "FREQ=HOURLY" },
+		);
+
+		expect(badRecurrenceAnonymous.statusCode).toBe(400);
+		expect(badRecurrenceAnonymous.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: expect.stringMatching(/^body\/recurrence must match pattern/),
+		});
+		expect(inserted).toHaveLength(0);
+
+		const badTimeAnonymous = await post(
+			target,
+			"/tasks",
+			{},
+			{ title: "", dueDate: "2026-12-01", dueTime: "24:00" },
+		);
+
+		expect(badTimeAnonymous.statusCode).toBe(400);
+		expect(badTimeAnonymous.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: expect.stringMatching(/^body\/dueTime must match pattern/),
+		});
+		expect(inserted).toHaveLength(0);
 	});
+
+	it("REQ-002 AC-11 POST /tasks stores dueTime and recurrence and keeps dueDate", async () => {
+		const { db, inserted } = fakeDb();
+		const target = await start(db);
+
+		const res = await post(target, "/tasks", bearer, {
+			title: "Standup",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+		});
+
+		expect(res.statusCode).toBe(201);
+		expect(res.json()).toMatchObject({
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+		});
+		expect(inserted[0]).toMatchObject({
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+		});
+
+		for (const field of [
+			{ dueTime: "00:00" },
+			{ dueTime: "23:59" },
+			{ recurrence: "FREQ=MONTHLY;BYMONTHDAY=31" },
+			{ recurrence: "FREQ=DAILY;INTERVAL=999" },
+			{ recurrence: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
+		]) {
+			const boundary = await post(target, "/tasks", bearer, {
+				title: "x",
+				dueDate: "2026-12-01",
+				...field,
+			});
+
+			expect(boundary.statusCode, JSON.stringify(field)).toBe(201);
+			expect(boundary.json(), JSON.stringify(field)).toMatchObject(field);
+			expect(inserted.at(-1), JSON.stringify(field)).toMatchObject(field);
+		}
+	});
+
+	it("REQ-005 a body of only title is 201 with dueTime/recurrence null", async () => {
+		const { db, inserted } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Buy milk",
+		});
+
+		expect(res.statusCode).toBe(201);
+		expect(res.json()).toEqual({
+			id: expect.stringMatching(uuid),
+			title: "Buy milk",
+			priority: 4,
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: "2026-11-29T10:00:00.000Z",
+		});
+		expect(inserted[0]).toEqual({
+			id: expect.any(String),
+			title: "Buy milk",
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: 4,
+		});
+	});
+
+	it("REQ-002 AC-11 dueTime without dueDate is 400", async () => {
+		const { db, inserted } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "x",
+			dueTime: "09:00",
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: "body/dueTime must not be set without body/dueDate",
+		});
+		expect(inserted).toHaveLength(0);
+	});
+
+	it.each([
+		["dueTime null", { dueTime: null }, "body/dueTime must be string"],
+		["dueTime 900", { dueTime: 900 }, "body/dueTime must be string"],
+		[
+			'dueTime ["09:00"]',
+			{ dueTime: ["09:00"] },
+			"body/dueTime must be string",
+		],
+		["recurrence null", { recurrence: null }, "body/recurrence must be string"],
+		["recurrence 1", { recurrence: 1 }, "body/recurrence must be string"],
+		[
+			'recurrence ["FREQ=DAILY"]',
+			{ recurrence: ["FREQ=DAILY"] },
+			"body/recurrence must be string",
+		],
+	])("REQ-005 null dueTime is 400: %s", async (_name, field, message) => {
+		const { db, inserted } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "x",
+			dueDate: "2026-12-01",
+			...field,
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message,
+		});
+		expect(inserted).toHaveLength(0);
+	});
+
+	const recurrencePattern = /^body\/recurrence must match pattern/;
+	const timePattern = /^body\/dueTime must match pattern/;
+
+	it.each([
+		["FREQ=HOURLY", { recurrence: "FREQ=HOURLY" }, recurrencePattern],
+		[
+			"FREQ=DAILY;INTERVAL=1",
+			{ recurrence: "FREQ=DAILY;INTERVAL=1" },
+			recurrencePattern,
+		],
+		["freq=daily", { recurrence: "freq=daily" }, recurrencePattern],
+		// Any schema error of the field will do for the empty string.
+		["an empty rule", { recurrence: "" }, /^body\/recurrence /],
+		["a trailing newline", { recurrence: "FREQ=DAILY\n" }, recurrencePattern],
+		[
+			"201 characters",
+			{ recurrence: "x".repeat(201) },
+			/^body\/recurrence must NOT have more than 200 characters$/,
+		],
+		["dueTime 9:00", { dueTime: "9:00" }, timePattern],
+		["dueTime 24:00", { dueTime: "24:00" }, timePattern],
+		["dueTime 09:00:00", { dueTime: "09:00:00" }, timePattern],
+	])(
+		"REQ-005 unknown recurrence rule is 400: %s",
+		async (_name, field, message) => {
+			const { db, inserted } = fakeDb();
+
+			const res = await post(await start(db), "/tasks", bearer, {
+				title: "x",
+				dueDate: "2026-12-01",
+				...field,
+			});
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toEqual({
+				statusCode: 400,
+				code: "FST_ERR_VALIDATION",
+				error: "Bad Request",
+				message: expect.stringMatching(message),
+			});
+			expect(inserted).toHaveLength(0);
+		},
+	);
 });
