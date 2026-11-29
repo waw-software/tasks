@@ -257,6 +257,141 @@ describe("today store reads", () => {
 		expect(context.port.read(1).query.date).toBe("2026-11-30");
 	});
 
+	it("REQ-004 onResume after a failed first read reads again only on a new local day", async () => {
+		const context = setup("2026-11-29T10:00:00.000Z");
+		await refreshWith(context, UNREACHABLE);
+		const failed = { status: "error", error: "unreachable" };
+		expect(context.store.getSnapshot()).toEqual(failed);
+
+		context.clock.set("2026-11-29T21:59:59.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(1);
+		expect(context.store.getSnapshot()).toEqual(failed);
+
+		context.clock.set("2026-11-29T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+		expect(context.port.read(1).query).toEqual({
+			date: "2026-11-30",
+			tz: "Europe/Kyiv",
+		});
+		expect(context.store.getSnapshot()).toEqual(LOADING);
+
+		// The read of the new day is still open.
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+	});
+
+	it("REQ-004 a failed first read that settles after midnight is judged by the day it asked for", async () => {
+		const context = setup("2026-11-29T21:59:59.000Z");
+		const done = context.store.refresh();
+		expect(context.port.read(0).query.date).toBe("2026-11-29");
+		context.clock.set("2026-11-29T22:00:01.000Z");
+		context.port.read(0).resolve(UNREACHABLE);
+		await done;
+
+		context.store.onResume();
+
+		expect(context.port.reads).toHaveLength(2);
+		expect(context.port.read(1).query.date).toBe("2026-11-30");
+	});
+
+	it("REQ-004 a re-read after a failed first read that succeeds shows the new day", async () => {
+		const context = setup("2026-11-29T10:00:00.000Z");
+		await refreshWith(context, UNREACHABLE);
+		context.clock.set("2026-11-29T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+
+		const next = data({ date: "2026-11-30" });
+		context.port.read(1).resolve({ ok: true, value: next });
+
+		await vi.waitFor(() =>
+			expect(context.store.getSnapshot()).toEqual(ready(next)),
+		);
+		expect(context.clock.timers).toHaveLength(1);
+		expect(context.clock.timer(0)).toMatchObject({
+			ms: 86_400_000,
+			cancelled: false,
+		});
+	});
+
+	it("REQ-004 onResume never reads after unauthorized or dispose, even on a new day", async () => {
+		const context = setup("2026-11-29T10:00:00.000Z");
+		await refreshWith(context, UNREACHABLE);
+		context.clock.set("2026-11-29T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+		const refused = { status: "error", error: "unauthorized" };
+		context.port.read(1).resolve(UNAUTHORIZED);
+		await vi.waitFor(() =>
+			expect(context.store.getSnapshot()).toEqual(refused),
+		);
+
+		context.clock.set("2026-11-30T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+		expect(context.store.getSnapshot()).toEqual(refused);
+
+		// Retry still recovers.
+		const next = data({ date: "2026-12-01" });
+		await refreshWith(context, { ok: true, value: next });
+		expect(context.store.getSnapshot()).toEqual(ready(next));
+
+		const disposed = setup();
+		await refreshWith(disposed, UNREACHABLE);
+		disposed.store.dispose();
+		disposed.clock.set("2026-11-30T10:00:00.000Z");
+		disposed.store.onResume();
+		expect(disposed.port.reads).toHaveLength(1);
+	});
+
+	it("REQ-004 the latest failed read before a success sets the day", async () => {
+		const context = setup("2026-11-29T10:00:00.000Z");
+		await refreshWith(context, UNREACHABLE);
+		context.clock.set("2026-11-29T22:30:00.000Z");
+		await refreshWith(context, UNREACHABLE);
+		expect(context.port.read(1).query.date).toBe("2026-11-30");
+
+		// Still the day the Retry asked for.
+		context.clock.set("2026-11-29T23:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+
+		context.clock.set("2026-11-30T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(3);
+		expect(context.port.read(2).query.date).toBe("2026-12-01");
+	});
+
+	it("REQ-004 an older failed read that settles last does not set the day", async () => {
+		const context = setup("2026-11-29T21:00:00.000Z");
+		const first = context.store.refresh();
+		expect(context.port.read(0).query.date).toBe("2026-11-29");
+		context.clock.set("2026-11-29T22:30:00.000Z");
+		const retry = context.store.refresh();
+		expect(context.port.read(1).query.date).toBe("2026-11-30");
+
+		context.port.read(1).resolve(UNREACHABLE);
+		await retry;
+		context.port.read(0).resolve(UNREACHABLE);
+		await first;
+		expect(context.store.getSnapshot()).toEqual({
+			status: "error",
+			error: "unreachable",
+		});
+
+		// Still the day the Retry asked for.
+		context.clock.set("2026-11-29T23:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(2);
+
+		context.clock.set("2026-11-30T22:00:00.000Z");
+		context.store.onResume();
+		expect(context.port.reads).toHaveLength(3);
+		expect(context.port.read(2).query.date).toBe("2026-12-01");
+	});
+
 	it("dispose cancels the timer", async () => {
 		const context = setup();
 		await refreshWith(context, { ok: true, value: data() });

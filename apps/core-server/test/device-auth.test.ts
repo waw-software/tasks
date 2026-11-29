@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { loggerOptions, notFound } from "../src/auth/device-auth.js";
 import {
@@ -7,6 +7,7 @@ import {
 	hashDeviceToken,
 	issueDeviceToken,
 } from "../src/auth/device-store.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const deviceId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
 const token = `waw_dev_${"A".repeat(43)}`;
@@ -30,6 +31,8 @@ function fakeDb(): { db: AppDb; lookups: () => number } {
 
 describe("device auth", () => {
 	let server: FastifyInstance | undefined;
+
+	beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 	afterEach(async () => {
 		await server?.close();

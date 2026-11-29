@@ -1,9 +1,12 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type AppOptions, app } from "../src/app.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 describe("GET /health", () => {
 	let server: FastifyInstance;
+
+	beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 	afterEach(async () => {
 		await server.close();

@@ -1,10 +1,11 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { loggerOptions } from "../src/auth/device-auth.js";
 import type { AppDb } from "../src/auth/device-store.js";
 import { sessionRequestError } from "../src/auth/session-cookie.js";
 import { publicAddressTrustProxy } from "../src/public-url.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const deviceId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
 const token = `waw_ses_${"A".repeat(43)}`;
@@ -41,6 +42,8 @@ function fakeDb(options: { revoked?: boolean } = {}) {
 
 describe("session cookie auth", () => {
 	let server: FastifyInstance | undefined;
+
+	beforeAll(warmApp, WARM_APP_TIMEOUT);
 
 	afterEach(async () => {
 		await server?.close();

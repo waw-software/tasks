@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { type AppDb, hashDeviceToken } from "../src/auth/device-store.js";
 import {
@@ -7,6 +7,7 @@ import {
 	PAIRING_TTL_MS,
 	redeemPairingToken,
 } from "../src/auth/pairing-store.js";
+import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
 const pairingToken = `waw_pair_${"A".repeat(43)}`;
 
@@ -94,6 +95,8 @@ describe("pairing store", () => {
 });
 
 describe("pairing routes", () => {
+	beforeAll(warmApp, WARM_APP_TIMEOUT);
+
 	it("a malformed body is not reported as a bad public address", async () => {
 		const server = Fastify();
 		await server.register(app, { db: {} as AppDb });

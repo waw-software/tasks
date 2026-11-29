@@ -4,6 +4,8 @@ import { withSetupServer } from "./support/setup.ts";
 // The server serves the API and the web client on one origin. This one stays unclaimed.
 const ORIGIN = "http://127.0.0.1:3000";
 
+const FRAME_ANCESTORS = "frame-ancestors 'none'";
+
 const faces = [
 	{ family: "Inter", weight: "400" },
 	{ family: "Inter", weight: "500" },
@@ -49,6 +51,17 @@ test("REQ-001 AC-03 answers 404 for missing assets and unknown API paths", async
 		const response = await request.get(`${ORIGIN}${path}`);
 		expect({ path, status: response.status() }).toEqual({ path, status: 404 });
 	}
+});
+
+test("#50 the shell and the setup page refuse to be framed", async ({
+	request,
+}) => {
+	const root = await request.get(`${ORIGIN}/`, { maxRedirects: 0 });
+	expect(root.status()).toBe(302);
+	expect(root.headers()["content-security-policy"]).toBe(FRAME_ANCESTORS);
+	const setup = await request.get(`${ORIGIN}/setup`);
+	expect(setup.status()).toBe(200);
+	expect(setup.headers()["content-security-policy"]).toBe(FRAME_ANCESTORS);
 });
 
 // The shell is behind the setup page until a server is claimed, so these tests run on their own.
@@ -115,6 +128,27 @@ test.describe("on a claimed server", () => {
 				.getByRole("main")
 				.getByRole("heading", { level: 1, name: "WAW Tasks", exact: true }),
 		).toBeVisible();
+	});
+
+	test("#50 the claimed shell answers frame-ancestors 'none'", async ({
+		page,
+	}) => {
+		await signIn(page);
+		const shell = await page.request.get(`${claimedOrigin}/`);
+		expect(shell.status()).toBe(200);
+		expect(shell.headers()["content-security-policy"]).toBe(FRAME_ANCESTORS);
+	});
+
+	test("#50 a page of another origin cannot frame the shell", async ({
+		page,
+	}) => {
+		await signIn(page);
+		await page.setContent(`<iframe src="${claimedOrigin}/"></iframe>`);
+		await expect.poll(() => page.frames().length).toBe(2);
+		// Chromium puts its error page in a blocked frame; an allowed one keeps the server's URL.
+		await expect
+			.poll(() => page.frames()[1]?.url(), { timeout: 10_000 })
+			.toMatch(/^chrome-error:/);
 	});
 
 	for (const viewport of viewports) {

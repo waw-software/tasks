@@ -42,7 +42,7 @@ export type TodayStore = {
 	refresh(): Promise<void>;
 	/** Moves the task at once; resolves when no call for it is left. Never rejects. */
 	toggle(id: string, completed: boolean): Promise<void>;
-	/** For focus or foreground: reads when the local date changed. */
+	/** For focus or foreground: reads when the local date changed since the last read, also after a failed first read; never after unauthorized. */
 	onResume(): void;
 	dispose(): void;
 };
@@ -124,6 +124,7 @@ export function createTodayStore(
 ): TodayStore {
 	let base: TodayData | null = null; // the last successful read
 	let failure: ConnectError | null = null; // only without a base
+	let failedDay: string | null = null; // the local date the latest failed first read asked for
 	let toggleFailed = false;
 	let justMoved: string | null = null;
 	let readSeq = 0; // a read that is not the latest is dropped
@@ -210,6 +211,7 @@ export function createTodayStore(
 		epoch += 1;
 		base = null;
 		failure = "unauthorized";
+		failedDay = null;
 		stopTimer();
 		releaseToggles();
 		publish();
@@ -232,15 +234,18 @@ export function createTodayStore(
 			// Already loading: a new snapshot would be no change.
 			if (snapshot.status !== "loading") publish();
 		}
+		let asked: string | null = null;
 		const result = await settle(() => {
 			const tz = clock.timeZone();
-			return port.today({ date: localToday(clock.now(), tz), tz });
+			asked = localToday(clock.now(), tz);
+			return port.today({ date: asked, tz });
 		});
 		if (disposed || startedIn !== epoch || seq !== readSeq) return;
 		if (result.ok) {
 			base = result.value;
 			entries = []; // all confirmed: a toggle drops the reads before it
 			failure = null;
+			failedDay = null;
 			// The read that follows the toggles must not hide a failure of one of them.
 			if (!afterToggles) toggleFailed = false;
 			justMoved = null;
@@ -252,6 +257,7 @@ export function createTodayStore(
 		} else {
 			if (base === null) {
 				failure = result.error;
+				failedDay = asked;
 			} else {
 				toggleFailed = true;
 			}
@@ -347,8 +353,19 @@ export function createTodayStore(
 		refresh,
 		toggle,
 		onResume() {
-			if (disposed || base === null) return;
-			if (localToday(clock.now(), clock.timeZone()) !== base.date) {
+			if (disposed) return;
+			const today = localToday(clock.now(), clock.timeZone());
+			if (base !== null) {
+				if (today !== base.date) void refresh();
+				return;
+			}
+			// After a failed first read: once a new local day has begun since the day it asked for.
+			if (
+				failure !== null &&
+				failure !== "unauthorized" &&
+				failedDay !== null &&
+				today !== failedDay
+			) {
 				void refresh();
 			}
 		},
