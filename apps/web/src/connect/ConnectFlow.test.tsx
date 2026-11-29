@@ -22,7 +22,7 @@ const origin = "https://tasks.example.com";
 const token = `waw_dev_${"c".repeat(43)}`;
 
 function connection(
-	capabilities: string[] = ["connect"],
+	capabilities: string[] = ["connect", "today"],
 	limitedAccepted = false,
 ): ConnectionView {
 	return {
@@ -486,7 +486,7 @@ test("REQ-010 AC-35 desktop: an old server shows the update screen and continue 
 	cleanup();
 
 	await openDesktop(
-		fakeAdapter({ load: [ok(connection(["connect"]))] }).adapter,
+		fakeAdapter({ load: [ok(connection(["connect", "today"]))] }).adapter,
 	);
 	expect(heading()).toBe("WAW Tasks");
 	expect(screen.queryByText(limitedMessage)).toBeNull();
@@ -504,14 +504,14 @@ test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supe
 	await press("Continue with limited features");
 	expect(heading()).toBe("Your server needs an update");
 
-	await act(async () => check.resolve(ok(connection(["connect"]))));
+	await act(async () => check.resolve(ok(connection(["connect", "today"]))));
 	expect(heading()).toBe("WAW Tasks");
 	expect(screen.queryByText(limitedMessage)).toBeNull();
 	expect(calls).toEqual(["load", "recheck"]);
 });
 
 test.each<[string, ConnectionView, boolean]>([
-	["compatible", connection(["connect"], true), false],
+	["compatible", connection(["connect", "today"], true), false],
 	["still old", connection([], true), true],
 ])(
 	"REQ-010 AC-35 desktop: Continue follows the acknowledgement reply (%s)",

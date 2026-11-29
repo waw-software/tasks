@@ -1,11 +1,12 @@
 import { API_VERSION } from "./api-version.js";
 import type { HealthResponse } from "./health.js";
 
-export const KNOWN_CAPABILITIES = ["connect"] as const;
+export const KNOWN_CAPABILITIES = ["connect", "today"] as const;
 export type KnownCapability = (typeof KNOWN_CAPABILITIES)[number];
 export const APP_API_VERSION: number = API_VERSION;
 export const CAPABILITY_LABELS: Readonly<Record<KnownCapability, string>> = {
 	connect: "Connecting new devices",
+	today: "Today view",
 };
 
 export function capabilitiesFromHealth(health: HealthResponse): {

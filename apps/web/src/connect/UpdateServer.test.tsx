@@ -40,15 +40,28 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Connecting new devices"]);
+	).toEqual(["Connecting new devices", "Today view"]);
 	expect(container.querySelector("pre")?.textContent).toBe(
 		"docker compose pull\ndocker compose up -d",
 	);
 
-	rerender(view({ health: { apiVersion: 1, capabilities: ["connect"] } }));
+	rerender(
+		view({ health: { apiVersion: 1, capabilities: ["connect", "today"] } }),
+	);
 
 	expect(screen.queryByText("Waiting for the update")).toBeNull();
 	expect(screen.queryByRole("listitem")).toBeNull();
+});
+
+test("REQ-010 AC-35 an M4 server lists Today view", () => {
+	render(view({ health: { apiVersion: 1, capabilities: ["connect"] } }));
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toEqual(["Today view"]);
 });
 
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {

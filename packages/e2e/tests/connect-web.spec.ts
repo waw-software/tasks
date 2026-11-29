@@ -315,14 +315,43 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 			await expect(page.getByText("Connecting new devices")).toBeVisible();
 
 			await server.stop();
-			await withRestartedServer(databaseUrl, origin, ["connect"], async () => {
-				await page
-					.getByRole("button", { name: "Check again", exact: true })
-					.click();
-				await expectFullShell(page);
-			});
+			await withRestartedServer(
+				databaseUrl,
+				origin,
+				["connect", "today"],
+				async () => {
+					await page
+						.getByRole("button", { name: "Check again", exact: true })
+						.click();
+					await expectFullShell(page);
+				},
+			);
 		},
 		{ capabilities: [] },
+	);
+});
+
+test("REQ-010 AC-35 an M4 server lists Today view", async ({ page }) => {
+	await withSetupServer(
+		async ({ origin, setupCode }) => {
+			const token = await claim(origin, setupCode);
+			await signIn(page, origin, token);
+
+			await expect(updateHeading(page)).toBeVisible();
+			await expect(shellHeading(page)).toHaveCount(0);
+			await expect(page.getByText("Waiting for the update")).toBeVisible();
+			await expect(page.getByText("Today view", { exact: true })).toBeVisible();
+			await expect(page.getByText("Connecting new devices")).toHaveCount(0);
+
+			await page
+				.getByRole("button", {
+					name: "Continue with limited features",
+					exact: true,
+				})
+				.click();
+			await expectLimitedShell(page);
+		},
+		{ capabilities: ["connect"] },
 	);
 });
 
