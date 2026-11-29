@@ -28,7 +28,11 @@ export type DevAction =
 	| "try-again"
 	| "back"
 	| "scan-not-pairing"
-	| "scan-pairing-unreachable";
+	| "scan-pairing-unreachable"
+	| "today-complete-first"
+	| "today-show-completed"
+	| "today-reopen-first"
+	| "today-refresh";
 
 const SCREENS: readonly DevScreenName[] = [
 	"connect",
@@ -72,8 +76,26 @@ const ACTIONS: Record<
 		on: ["scan"],
 		act: (control) => control.scan(UNREACHABLE_PAIRING_QR),
 	},
+	"today-complete-first": {
+		on: ["shell"],
+		act: (control) => control.today?.completeFirst(),
+	},
+	"today-show-completed": {
+		on: ["shell"],
+		act: (control) => control.today?.showCompleted(),
+	},
+	"today-reopen-first": {
+		on: ["shell"],
+		act: (control) => control.today?.reopenFirstCompleted(),
+	},
+	"today-refresh": {
+		on: ["shell"],
+		act: (control) => control.today?.refresh(),
+	},
 };
 
+// The only scheme an action is taken from: Expo's own, never a web link.
+const ACTION_SCHEME = "exp:";
 // The only origin an action is taken from: Metro on this machine's loopback.
 const ACTION_HOST = "127.0.0.1:8081";
 
@@ -101,7 +123,12 @@ export function devRoute(
 	);
 	if (screen) return { kind: "screen", screen };
 
-	if (link.host !== ACTION_HOST || !actionsEnabled()) return null;
+	if (
+		link.protocol !== ACTION_SCHEME ||
+		link.host !== ACTION_HOST ||
+		!actionsEnabled()
+	)
+		return null;
 	const action = (Object.keys(ACTIONS) as DevAction[]).find((name) =>
 		link.pathname.endsWith(`/--/dev/do/${name}`),
 	);
