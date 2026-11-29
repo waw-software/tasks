@@ -222,7 +222,7 @@ export function createTodayStore(
 		return read();
 	}
 
-	async function read(): Promise<void> {
+	async function read({ afterToggles = false } = {}): Promise<void> {
 		if (disposed) return;
 		readSeq += 1;
 		const seq = readSeq;
@@ -240,7 +240,8 @@ export function createTodayStore(
 			base = result.value;
 			entries = []; // all confirmed: a toggle drops the reads before it
 			failure = null;
-			toggleFailed = false;
+			// The read that follows the toggles must not hide a failure of one of them.
+			if (!afterToggles) toggleFailed = false;
 			justMoved = null;
 			// Armed first: a listener may dispose the store, which cancels the timer.
 			armTimer(base.date);
@@ -299,7 +300,7 @@ export function createTodayStore(
 		if (pending.size === 0 && afterToggles !== null) {
 			const round = afterToggles;
 			afterToggles = null;
-			void read().then(round.resolve);
+			void read({ afterToggles: true }).then(round.resolve);
 		}
 	}
 

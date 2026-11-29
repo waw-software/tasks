@@ -517,6 +517,23 @@ describe("today store toggles", () => {
 		expect(ids(shownData(context).completed.tasks)).toEqual(["x"]);
 	});
 
+	it("a failed toggle keeps toggleFailed after the read that follows it", async () => {
+		const context = await loaded(twoOpen());
+
+		const failed = context.store.toggle("x", true);
+		write(context, 0).resolve(UNREACHABLE);
+		await failed;
+		context.port.read(1).resolve({ ok: true, value: twoOpen() });
+		await flush();
+
+		expect(context.store.getSnapshot()).toEqual(ready(twoOpen(), true));
+		expect(ids(shownData(context).today.tasks)).toEqual(["x", "y"]);
+
+		await refreshWith(context, { ok: true, value: twoOpen() });
+
+		expect(context.store.getSnapshot()).toEqual(ready(twoOpen()));
+	});
+
 	it("completing into a completed list at its cap of 200: the newest is listed, the oldest leaves the list, completed.count is 201, more.completed is 1", async () => {
 		const context = await loaded(atCompletedCap());
 
