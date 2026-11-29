@@ -8,19 +8,45 @@ import {
 	DeviceCredentialSchema,
 	PairingLinkSchema,
 	PairingRedeemBodySchema,
+	SessionForbiddenSchema,
+	type TooManyPairingLinks,
+	TooManyPairingLinksSchema,
 	UnauthorizedSchema,
 } from "@waw/api-contract";
 import type { FastifyPluginAsync, onRequestAsyncHookHandler } from "fastify";
+import QRCode from "qrcode";
 import type { AppOptions } from "../app.ts";
 import { requireDevice } from "../auth/device-auth.ts";
 import {
-	issuePairingToken,
+	issueCappedPairingToken,
 	redeemPairingToken,
 } from "../auth/pairing-store.ts";
+import {
+	hasSessionCookie,
+	sessionRequestError,
+} from "../auth/session-cookie.ts";
 import { makePairingLink, resolvePublicUrl } from "../public-url.ts";
+
+// The DNS limit on a hostname. It also keeps the link within a QR code's capacity, so
+// drawing the code cannot fail after the link is committed.
+const MAX_HOSTNAME_LENGTH = 253;
 
 const noStore: onRequestAsyncHookHandler = async (_request, reply) => {
 	reply.header("cache-control", "no-store");
+};
+
+// The cookie path of requireDevice, refused before the body and before any lookup. The
+// cookie also needs the browser's word that the page is same-origin (ADR 0007).
+const sameOriginCookie: onRequestAsyncHookHandler = async (request, reply) => {
+	const { authorization, cookie } = request.headers;
+	if (authorization !== undefined || !hasSessionCookie(cookie)) return;
+	const error =
+		sessionRequestError(request, true) ??
+		(request.headers["sec-fetch-site"] === "same-origin"
+			? null
+			: ({ error: "csrf_forbidden" } as const));
+	// Returning the reply stops the request here.
+	if (error) return reply.code(403).send(error);
 };
 
 // The serializer writes a literal over whatever it is given, and Fastify's own 400 (a
@@ -45,28 +71,41 @@ const pairing: FastifyPluginAsync<AppOptions> = async (
 		"/tokens/pairing",
 		{
 			...limited,
+			onRequest: [noStore, sameOriginCookie],
 			// Authenticates after the body has arrived, like the other writes.
-			preHandler: requireDevice(db),
+			preHandler: requireDevice(db, { mode: "either" }),
 			schema: {
 				response: {
 					201: PairingLinkSchema,
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
+					403: SessionForbiddenSchema,
+					429: TooManyPairingLinksSchema,
 				},
 			},
 		},
 		async (request, reply) => {
 			const origin = resolvePublicUrl(request, publicUrl);
-			if (origin === null) {
+			// A trailing dot names the same host, so it does not count.
+			if (
+				origin === null ||
+				new URL(origin).hostname.replace(/\.$/, "").length > MAX_HOSTNAME_LENGTH
+			) {
 				const body: Static<typeof BadPublicAddressSchema> = {
 					error: "invalid_public_address",
 				};
 				return reply.code(400).send(body);
 			}
-			const { token, expiresAt } = await issuePairingToken(db);
+			const issued = await issueCappedPairingToken(db);
+			if (issued === null) {
+				const body: TooManyPairingLinks = { error: "too_many_pairing_links" };
+				return reply.code(429).send(body);
+			}
+			const pairingLink = makePairingLink(origin, issued.token);
 			return reply.code(201).send({
-				pairingLink: makePairingLink(origin, token),
-				expiresAt: expiresAt.toISOString(),
+				pairingLink,
+				expiresAt: issued.expiresAt.toISOString(),
+				qrDataUrl: await QRCode.toDataURL(pairingLink),
 			});
 		},
 	);
