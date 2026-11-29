@@ -20,7 +20,10 @@ describe("GET /health", () => {
 
 		expect(res.statusCode).toBe(200);
 		expect(res.headers["content-type"]).toMatch(/^application\/json/);
-		expect(res.json()).toEqual({ apiVersion: 1, capabilities: ["connect"] });
+		expect(res.json()).toEqual({
+			apiVersion: 1,
+			capabilities: ["connect", "today"],
+		});
 	});
 
 	it("REQ-001 AC-01: GET /health answers only the contract fields", async () => {
@@ -48,7 +51,10 @@ describe("GET /health", () => {
 	it("REQ-010 AC-34 serves the capability list it was given: none means the default", async () => {
 		const res = await getHealth();
 
-		expect(res.json()).toEqual({ apiVersion: 1, capabilities: ["connect"] });
+		expect(res.json()).toEqual({
+			apiVersion: 1,
+			capabilities: ["connect", "today"],
+		});
 		expect(res.headers["cache-control"]).toBe("no-store");
 	});
 

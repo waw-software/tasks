@@ -1,1 +1,1 @@
-export const CAPABILITIES: readonly string[] = ["connect"];
+export const CAPABILITIES: readonly string[] = ["connect", "today"];
