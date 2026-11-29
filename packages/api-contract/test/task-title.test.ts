@@ -22,12 +22,28 @@ const TITLE_CASES = [
 		`${"a".repeat(499)}😀`,
 		{ ok: true, title: `${"a".repeat(499)}😀` },
 	],
+	[
+		"500 emoji with 50 spaces on each side",
+		`${" ".repeat(50)}${"😀".repeat(500)}${" ".repeat(50)}`,
+		{ ok: true, title: "😀".repeat(500) },
+	],
 	["501 code points", "a".repeat(501), { ok: false, error: "too-long" }],
 	["a tab inside", "a\tb", { ok: false, error: "control-character" }],
 	["a trailing tab", "title\t", { ok: false, error: "control-character" }],
 	["only spaces", "   ", { ok: false, error: "blank" }],
 	["empty", "", { ok: false, error: "blank" }],
 	["a lone high surrogate", "\uD800", { ok: false, error: "malformed" }],
+	[
+		"a tab and a lone surrogate",
+		"\t\uD800",
+		{ ok: false, error: "control-character" },
+	],
+	["only a tab", "\t", { ok: false, error: "control-character" }],
+	[
+		"a lone surrogate between spaces",
+		" \uD800 ",
+		{ ok: false, error: "malformed" },
+	],
 ] as const;
 
 describe("task title rule", () => {
@@ -57,7 +73,7 @@ describe("task title rule", () => {
 		["U+009F", "\u009f", true],
 		["a newline", "\n", true],
 		["a space", " ", false],
-		["a no-break space", " ", false],
+		["a no-break space", "\u{a0}", false],
 		["a letter", "a", false],
 		["empty", "", false],
 		["an emoji", "😀", false],

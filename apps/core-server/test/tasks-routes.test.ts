@@ -414,6 +414,11 @@ describe("task write routes", () => {
 			{ ok: true, title: `${"a".repeat(499)}😀` },
 		],
 		[
+			"500 emoji with 50 spaces on each side",
+			`${" ".repeat(50)}${"😀".repeat(500)}${" ".repeat(50)}`,
+			{ ok: true, title: "😀".repeat(500) },
+		],
+		[
 			"501 code points",
 			"a".repeat(501),
 			{
@@ -440,6 +445,21 @@ describe("task write routes", () => {
 		[
 			"a lone high surrogate",
 			"\uD800",
+			{ ok: false, message: "body/title must be well-formed text" },
+		],
+		[
+			"a tab and a lone surrogate",
+			"\t\uD800",
+			{ ok: false, message: "body/title must not contain control characters" },
+		],
+		[
+			"only a tab",
+			"\t",
+			{ ok: false, message: "body/title must not contain control characters" },
+		],
+		[
+			"a lone surrogate between spaces",
+			" \uD800 ",
 			{ ok: false, message: "body/title must be well-formed text" },
 		],
 	] as const)(
@@ -480,7 +500,7 @@ describe("task write routes", () => {
 		expect(bodySchema).toBe(CreateTaskBodySchema);
 	});
 
-	it("REQ-005 an empty title is checked after authentication and after the other fields", async () => {
+	it("REQ-005 an empty title is checked after the other fields and after authentication", async () => {
 		const { db, inserted } = fakeDb();
 		const target = await start(db);
 
@@ -497,6 +517,22 @@ describe("task write routes", () => {
 
 		expect(otherField.statusCode).toBe(400);
 		expect(otherField.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: "body/priority must be <= 4",
+		});
+		expect(inserted).toHaveLength(0);
+
+		const otherFieldAnonymous = await post(
+			target,
+			"/tasks",
+			{},
+			{ title: "", priority: 5 },
+		);
+
+		expect(otherFieldAnonymous.statusCode).toBe(400);
+		expect(otherFieldAnonymous.json()).toEqual({
 			statusCode: 400,
 			code: "FST_ERR_VALIDATION",
 			error: "Bad Request",
