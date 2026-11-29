@@ -52,6 +52,15 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/overlays/quick-add")) {
 		return "overlays-quick-add";
 	}
+	if (path.endsWith("/--/gallery/today")) {
+		return "today";
+	}
+	if (path.endsWith("/--/gallery/today-done")) {
+		return "today-done";
+	}
+	if (path.endsWith("/--/gallery/today-empty")) {
+		return "today-empty";
+	}
 	return path.endsWith("/--/gallery/navigation") ? "navigation" : null;
 }
 

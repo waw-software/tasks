@@ -196,6 +196,9 @@ describe("parseArgs", () => {
 		expect(needs("today-empty.web-390")).toBe(true);
 		expect(needs("today-empty.web-1440")).toBe(true);
 		expect(needs("today-empty.electron")).toBe(true);
+		expect(needs("today.ios")).toBe(false);
+		expect(needs("today-done.ios")).toBe(false);
+		expect(needs("today-empty.ios")).toBe(false);
 		expect(
 			needsGalleryBuild([
 				{
@@ -315,8 +318,11 @@ describe("manifest", () => {
 			"today-empty.web-390",
 			"today-empty.web-1440",
 			"today-empty.electron",
+			"today.ios",
+			"today-done.ios",
+			"today-empty.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(56);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(59);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -442,6 +448,8 @@ describe("manifest", () => {
 			["today-done.web-390", "docs/design/screens/mobile/EmptyToday.png"],
 			["today-done.web-1440", "docs/design/screens/desktop/States.png"],
 			["today-done.electron", "docs/design/screens/desktop/States.png"],
+			["today.ios", "docs/design/screens/mobile/Main.png"],
+			["today-done.ios", "docs/design/screens/mobile/EmptyToday.png"],
 		]);
 	});
 });

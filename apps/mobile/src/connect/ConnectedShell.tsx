@@ -1,4 +1,5 @@
 import { theme } from "@waw/design-tokens";
+import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { Banner } from "../ui/Banner";
@@ -12,6 +13,7 @@ export type ConnectedShellProps = {
 	signOutError?: string;
 	onCheckAgain(): void;
 	onOpenGallery?: () => void;
+	children?: ReactNode;
 };
 
 export function ConnectedShell({
@@ -22,6 +24,7 @@ export function ConnectedShell({
 	signOutError,
 	onCheckAgain,
 	onOpenGallery,
+	children,
 }: ConnectedShellProps): React.JSX.Element {
 	return (
 		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -57,6 +60,7 @@ export function ConnectedShell({
 					action={{ label: "Check again", onPress: onCheckAgain }}
 				/>
 			)}
+			{children}
 			{onOpenGallery && (
 				<Button
 					variant="text"
