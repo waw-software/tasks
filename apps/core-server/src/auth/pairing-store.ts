@@ -43,14 +43,16 @@ export async function issuePairingToken(
  */
 export function issueCappedPairingToken(
 	db: AppDb,
-	now: Date = new Date(),
+	now?: Date,
 ): Promise<{ token: string; expiresAt: Date } | null> {
 	return db.transaction(
 		async (tx) => {
 			await tx
 				.execute(sql`select pg_advisory_xact_lock(${PAIRING_CAP_LOCK_KEY})`)
 				.catch(hideQuery);
-			const cutoff = new Date(now.getTime() - PAIRING_PRUNE_AFTER_MS);
+			// Read after the lock: a wait neither shortens the new link nor leaves an old time.
+			const at = now ?? new Date();
+			const cutoff = new Date(at.getTime() - PAIRING_PRUNE_AFTER_MS);
 			await tx
 				.delete(pairingTokens)
 				.where(
@@ -66,12 +68,12 @@ export function issueCappedPairingToken(
 				.where(
 					and(
 						isNull(pairingTokens.consumedAt),
-						gt(pairingTokens.expiresAt, now),
+						gt(pairingTokens.expiresAt, at),
 					),
 				)
 				.catch(hideQuery);
 			if ((row?.open ?? 0) >= PAIRING_OPEN_LIMIT) return null;
-			return issuePairingToken(tx, now);
+			return issuePairingToken(tx, at);
 		},
 		{ isolationLevel: "read committed" },
 	);
