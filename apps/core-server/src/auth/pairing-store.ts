@@ -39,35 +39,42 @@ export async function issuePairingToken(
  * Issues a pairing token unless PAIRING_OPEN_LIMIT links are already open, and prunes
  * old rows. The advisory lock, held until commit, keeps concurrent calls from counting
  * the same open links. Returns null at the limit.
+ * The count must see the previous lock holder's rows, so the isolation is not the default's.
  */
 export function issueCappedPairingToken(
 	db: AppDb,
 	now: Date = new Date(),
 ): Promise<{ token: string; expiresAt: Date } | null> {
-	return db.transaction(async (tx) => {
-		await tx
-			.execute(sql`select pg_advisory_xact_lock(${PAIRING_CAP_LOCK_KEY})`)
-			.catch(hideQuery);
-		const cutoff = new Date(now.getTime() - PAIRING_PRUNE_AFTER_MS);
-		await tx
-			.delete(pairingTokens)
-			.where(
-				or(
-					lt(pairingTokens.expiresAt, cutoff),
-					lt(pairingTokens.consumedAt, cutoff),
-				),
-			)
-			.catch(hideQuery);
-		const [row] = await tx
-			.select({ open: count() })
-			.from(pairingTokens)
-			.where(
-				and(isNull(pairingTokens.consumedAt), gt(pairingTokens.expiresAt, now)),
-			)
-			.catch(hideQuery);
-		if ((row?.open ?? 0) >= PAIRING_OPEN_LIMIT) return null;
-		return issuePairingToken(tx, now);
-	});
+	return db.transaction(
+		async (tx) => {
+			await tx
+				.execute(sql`select pg_advisory_xact_lock(${PAIRING_CAP_LOCK_KEY})`)
+				.catch(hideQuery);
+			const cutoff = new Date(now.getTime() - PAIRING_PRUNE_AFTER_MS);
+			await tx
+				.delete(pairingTokens)
+				.where(
+					or(
+						lt(pairingTokens.expiresAt, cutoff),
+						lt(pairingTokens.consumedAt, cutoff),
+					),
+				)
+				.catch(hideQuery);
+			const [row] = await tx
+				.select({ open: count() })
+				.from(pairingTokens)
+				.where(
+					and(
+						isNull(pairingTokens.consumedAt),
+						gt(pairingTokens.expiresAt, now),
+					),
+				)
+				.catch(hideQuery);
+			if ((row?.open ?? 0) >= PAIRING_OPEN_LIMIT) return null;
+			return issuePairingToken(tx, now);
+		},
+		{ isolationLevel: "read committed" },
+	);
 }
 
 /**
