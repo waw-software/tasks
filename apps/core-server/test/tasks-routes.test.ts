@@ -1,3 +1,4 @@
+import { CreateTaskBodySchema } from "@waw/api-contract";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
@@ -397,5 +398,110 @@ describe("task write routes", () => {
 		expect(log).not.toContain("Secret plan");
 		expect(log).not.toContain(sessionToken);
 		expect(log).not.toContain("waw_session=");
+	});
+
+	// The same titles and verdicts are in packages/api-contract/test/task-title.test.ts,
+	// with each error written as the route's message.
+	it.each([
+		[
+			"500 code points with spaces around",
+			`  ${"a".repeat(500)}  `,
+			{ ok: true, title: "a".repeat(500) },
+		],
+		[
+			"499 ASCII and one emoji",
+			`${"a".repeat(499)}😀`,
+			{ ok: true, title: `${"a".repeat(499)}😀` },
+		],
+		[
+			"501 code points",
+			"a".repeat(501),
+			{
+				ok: false,
+				message: "body/title must NOT have more than 500 characters",
+			},
+		],
+		[
+			"a tab inside",
+			"a\tb",
+			{ ok: false, message: "body/title must not contain control characters" },
+		],
+		[
+			"a trailing tab",
+			"title\t",
+			{ ok: false, message: "body/title must not contain control characters" },
+		],
+		[
+			"only spaces",
+			"   ",
+			{ ok: false, message: "body/title must not be blank" },
+		],
+		["empty", "", { ok: false, message: "body/title must not be blank" }],
+		[
+			"a lone high surrogate",
+			"\uD800",
+			{ ok: false, message: "body/title must be well-formed text" },
+		],
+	] as const)(
+		"REQ-005 POST /tasks follows checkTaskTitle: %s",
+		async (_name, raw, verdict) => {
+			const { db, inserted } = fakeDb();
+
+			const res = await post(await start(db), "/tasks", bearer, { title: raw });
+
+			if (verdict.ok) {
+				expect(res.statusCode).toBe(201);
+				expect(res.json().title).toBe(verdict.title);
+				expect(inserted[0]?.title).toBe(verdict.title);
+			} else {
+				expect(res.statusCode).toBe(400);
+				expect(res.json()).toEqual({
+					statusCode: 400,
+					code: "FST_ERR_VALIDATION",
+					error: "Bad Request",
+					message: verdict.message,
+				});
+				expect(inserted).toHaveLength(0);
+			}
+		},
+	);
+
+	it("REQ-005 POST /tasks validates its body with CreateTaskBodySchema itself", async () => {
+		let bodySchema: unknown;
+		server = Fastify({ trustProxy: publicAddressTrustProxy });
+		server.addHook("onRoute", (route) => {
+			if (route.url === "/tasks" && route.method === "POST") {
+				bodySchema = route.schema?.body;
+			}
+		});
+		await server.register(app, { db: fakeDb().db });
+		await server.ready();
+
+		expect(bodySchema).toBe(CreateTaskBodySchema);
+	});
+
+	it("REQ-005 an empty title is checked after authentication and after the other fields", async () => {
+		const { db, inserted } = fakeDb();
+		const target = await start(db);
+
+		const anonymous = await post(target, "/tasks", {}, { title: "" });
+
+		expect(anonymous.statusCode).toBe(401);
+		expect(anonymous.json()).toEqual({ error: "unauthorized" });
+		expect(inserted).toHaveLength(0);
+
+		const otherField = await post(target, "/tasks", bearer, {
+			title: "",
+			priority: 5,
+		});
+
+		expect(otherField.statusCode).toBe(400);
+		expect(otherField.json()).toEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: "body/priority must be <= 4",
+		});
+		expect(inserted).toHaveLength(0);
 	});
 });
