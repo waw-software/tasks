@@ -18,10 +18,16 @@ import type {
 	ClientConnection,
 	ConnectSignal,
 	CredentialStore,
+	RequestFn,
 	StoredConnection,
 	Transport,
 } from "./connection-types.js";
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
+import {
+	fetchToday,
+	setTaskCompleted,
+	type TasksAuth,
+} from "./today-client.js";
 
 export { createRecordKeeper, type RecordKeeper } from "./connection-records.js";
 export * from "./connection-types.js";
@@ -48,7 +54,10 @@ const signedOut = (): { ok: true; value: null } => ({ ok: true, value: null });
 export function createClientConnection<S extends ConnectSignal>(opts: {
 	store: CredentialStore;
 	transport: Transport<S>;
-	/** Called once, at creation: the controller of the quit barrier. */
+	/**
+	 * Called at creation for the controller of the quit barrier, and once per
+	 * active credential for its task calls.
+	 */
 	makeController: AbortPort<S>;
 	/** A monotonic clock in milliseconds, for the discard budget. */
 	now: () => number;
@@ -65,6 +74,50 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	/** Aborted once the quit starts: it cancels every run and refuses later ones. */
 	const quit = opts.makeController();
 	const live = { cancel: quit.signal } as const;
+	/** Cancels the task calls of the active credential; null: none may start. */
+	let session: ReturnType<AbortPort<S>> | null = null;
+	/** Sign-outs called whose step has not settled: no task call starts. */
+	let signOutsPending = 0;
+
+	function endTaskCalls(): void {
+		session?.abort();
+		session = null;
+	}
+
+	/** A credential became active: the calls of the one it replaces end. */
+	function startSession(): void {
+		endTaskCalls();
+		session = quit.signal.aborted ? null : opts.makeController();
+	}
+
+	/**
+	 * One task call with the active credential, not queued behind connect steps.
+	 * No await comes before the run: a sign-out or a quit either refuses the call
+	 * here or finds the run registered on the signal it aborts.
+	 */
+	async function bound<T>(
+		call: (
+			request: RequestFn<S>,
+			signal: S,
+			serverUrl: string,
+			auth: TasksAuth,
+		) => Promise<ConnectResult<T>>,
+	): Promise<ConnectResult<T>> {
+		if (quit.signal.aborted) return { ok: false, error: "unreachable" };
+		const credential = active;
+		const current = session;
+		if (credential === null || current === null || signOutsPending > 0) {
+			return { ok: false, error: "unauthorized" };
+		}
+		return transport.run(
+			(request, signal) =>
+				call(request, signal, credential.serverUrl, {
+					kind: "bearer",
+					token: credential.token,
+				}),
+			{ cancel: current.signal },
+		);
+	}
 
 	/** Runs the steps one at a time, so writes and clears happen in call order. */
 	function queued<T>(step: () => Promise<T>): Promise<T> {
@@ -100,6 +153,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 
 	/** False when a removal that was needed failed. */
 	async function forget(credential: Active): Promise<boolean> {
+		endTaskCalls();
 		active = null;
 		return credential.persisted || records.removalPending
 			? records.remove()
@@ -179,6 +233,17 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	}
 
 	return {
+		tasks: Object.freeze<ClientConnection["tasks"]>({
+			today: (query) =>
+				bound((request, signal, serverUrl, auth) =>
+					fetchToday(request, signal, serverUrl, auth, query),
+				),
+			setCompleted: (id, completed) =>
+				bound((request, signal, serverUrl, auth) =>
+					setTaskCompleted(request, signal, serverUrl, auth, id, completed),
+				),
+		}),
+
 		load: () =>
 			queued(async () => {
 				if (!storeRead) {
@@ -191,6 +256,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 							saving: null,
 							health: null,
 						};
+						startSession();
 					}
 				}
 				if (active === null) return signedOut();
@@ -239,6 +305,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 					health,
 				};
 				active = credential;
+				startSession();
 				// A later load must not replace this credential with a stored one.
 				storeRead = true;
 				await saveNew(credential);
@@ -260,20 +327,39 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				return { ok: true, value: await view(credential, health) };
 			}),
 
-		signOut: () =>
-			queued(() => {
-				// Queued but not started at the quit: its runs are refused.
-				if (quit.signal.aborted) return endSession(live);
-				// A sign-out the user started must not be undone by the quit, or the
-				// next launch signs them in again: its runs keep only their timeout,
-				// and the quit waits for it.
-				const step = endSession();
-				const done = () => {
-					signingOut = null;
-				};
-				signingOut = step.then(done, done);
-				return step;
-			}),
+		signOut: () => {
+			// At the call, not at the queued step: calls in flight end now.
+			endTaskCalls();
+			signOutsPending += 1;
+			return queued(async () => {
+				const credential = active;
+				try {
+					// Queued but not started at the quit: its runs are refused.
+					if (quit.signal.aborted) return await endSession(live);
+					// A sign-out the user started must not be undone by the quit, or the
+					// next launch signs them in again: its runs keep only their timeout,
+					// and the quit waits for it.
+					const step = endSession();
+					const done = () => {
+						signingOut = null;
+					};
+					signingOut = step.then(done, done);
+					return await step;
+				} finally {
+					signOutsPending -= 1;
+					// A failed sign-out kept the credential: its calls run again.
+					if (
+						signOutsPending === 0 &&
+						credential !== null &&
+						active === credential &&
+						session === null &&
+						!quit.signal.aborted
+					) {
+						session = opts.makeController();
+					}
+				}
+			});
+		},
 
 		probe: async (text) => {
 			const link = parsePairingLink(text);
@@ -308,6 +394,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				}, timeoutMs);
 			});
 			quit.abort();
+			endTaskCalls();
 			const credential = active;
 			const revoke = async () => {
 				if (credential === null) return;
