@@ -19,6 +19,8 @@ export function useFlowRunner(): {
 	abandon(): void;
 	/** True while an abandoned submit has not settled. */
 	blocked: boolean;
+	/** Whether a run is pending or blocked right now, also before the next render. */
+	isBusy(): boolean;
 } {
 	const [pending, setPending] = useState<Action | null>(null);
 	const [blocked, setBlocked] = useState(false);
@@ -72,5 +74,10 @@ export function useFlowRunner(): {
 		setBlocked(true);
 	}, []);
 
-	return { pending, run, abandon, blocked };
+	const isBusy = useCallback(
+		() => current.current !== null || blockedRef.current,
+		[],
+	);
+
+	return { pending, run, abandon, blocked, isBusy };
 }

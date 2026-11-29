@@ -52,6 +52,17 @@ const ACTIONS: DevAction[] = [
 	"back",
 	"scan-not-pairing",
 	"scan-pairing-unreachable",
+	"today-complete-first",
+	"today-show-completed",
+	"today-reopen-first",
+	"today-refresh",
+];
+
+const TODAY_ACTIONS: DevAction[] = [
+	"today-complete-first",
+	"today-show-completed",
+	"today-reopen-first",
+	"today-refresh",
 ];
 
 describe("devRoute", () => {
@@ -101,6 +112,24 @@ describe("devRoute", () => {
 		["the runtime check", `${BASE}/dev/runtime-check`],
 		["text that is no URL", "dev/do/sign-out"],
 		["no link", null],
+		[
+			"a today action from a LAN address",
+			"exp://192.168.1.5:8081/--/dev/do/today-complete-first",
+		],
+		["a today action with a query", `${BASE}/dev/do/today-refresh?x=1`],
+		[
+			"a today action over https",
+			"https://127.0.0.1:8081/--/dev/do/today-complete-first",
+		],
+		[
+			"a today action over http",
+			"http://127.0.0.1:8081/--/dev/do/today-refresh",
+		],
+		[
+			"a today action over exps",
+			"exps://127.0.0.1:8081/--/dev/do/today-show-completed",
+		],
+		["an action over https", "https://127.0.0.1:8081/--/dev/do/sign-out"],
 	])("REQ-007 AC-28 refuses %s", (_name, url) => {
 		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
 
@@ -116,6 +145,27 @@ describe("devRoute", () => {
 			expect(devRoute(`${BASE}/dev/do/sign-out`)).toBeNull();
 		},
 	);
+
+	it("REQ-004 each today dev action acts only on shell and only from 127.0.0.1:8081 with the flag", () => {
+		for (const action of TODAY_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`exp://localhost:8081/--/dev/do/${action}`)).toBeNull();
+
+			const { control, calls } = fakeControl("shell");
+			delete control.today;
+
+			expect(() => runDevAction(action, control)).not.toThrow();
+			expect(calls).toEqual([]);
+		}
+	});
 
 	it("REQ-007 AC-28 enables actions for the flag 1", () => {
 		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
@@ -142,6 +192,12 @@ function fakeControl(name: ScreenName) {
 		continueLimited: record("continueLimited"),
 		checkAgain: record("checkAgain"),
 		tryAgain: record("tryAgain"),
+		today: {
+			completeFirst: record("today.completeFirst"),
+			showCompleted: record("today.showCompleted"),
+			reopenFirstCompleted: record("today.reopenFirstCompleted"),
+			refresh: record("today.refresh"),
+		},
 	};
 	return { control, calls };
 }
@@ -175,6 +231,10 @@ describe("runDevAction", () => {
 			["scan"],
 			["scan", `https://localhost:1/pair#token=waw_pair_${"x".repeat(43)}`],
 		],
+		["today-complete-first", ["shell"], ["today.completeFirst"]],
+		["today-show-completed", ["shell"], ["today.showCompleted"]],
+		["today-reopen-first", ["shell"], ["today.reopenFirstCompleted"]],
+		["today-refresh", ["shell"], ["today.refresh"]],
 	])(
 		"REQ-007 AC-28 %s acts only on a fitting screen",
 		(action, fitting, expected) => {

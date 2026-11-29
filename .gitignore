@@ -22,3 +22,7 @@ coverage/
 apps/mobile/ios/
 apps/mobile/android/
 .vite/
+
+# iOS simulator harness (packages/e2e/ios), only while a run is active
+packages/e2e/ios/sim-server.pid
+packages/e2e/ios/sim-server.control*

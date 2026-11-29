@@ -2,6 +2,7 @@
 // connection of one start of the app.
 import {
 	APP_API_VERSION,
+	capabilitiesFromHealth,
 	type ConnectError,
 	type ConnectInput,
 	type ConnectionView,
@@ -14,6 +15,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
+import { type TodayActions, TodayScreen } from "../today/TodayScreen";
 import { ConnectedShell } from "./ConnectedShell";
 import { Brand, ConnectScreen } from "./ConnectScreen";
 import type { CameraPort } from "./camera-port";
@@ -48,6 +50,8 @@ export type FlowControl = {
 	continueLimited(): void;
 	checkAgain(): void;
 	tryAgain(): void;
+	/** Present only while the shell shows Today; for the dev actions. */
+	today?: TodayActions;
 };
 
 type Screen =
@@ -94,8 +98,9 @@ export function ConnectFlow({
 	onOpenGallery?: () => void;
 }): React.JSX.Element {
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
-	const { pending, blocked, run, abandon } = useFlowRunner();
+	const { pending, blocked, run, abandon, isBusy } = useFlowRunner();
 	const startup = useRef<Startup | null>(null);
+	const todayActions = useRef<TodayActions | null>(null);
 	// A ref: a second code or press can come before the next render.
 	const submitting = useRef(false);
 	const checking = useRef(false);
@@ -241,14 +246,50 @@ export function ConnectFlow({
 				answered(() => active.recheck()).finally(() => {
 					checking.current = false;
 				}),
-			(result) => {
-				if (result.ok) setScreen(screenFor(result.value));
-				else if ("rejected" in result) {
-					setScreen({ name: "retry", error: result.error });
-				} else if (result.error === "unauthorized") {
-					setScreen({ name: "connect" });
-				}
-			},
+			applyRecheck,
+		);
+	}
+
+	function applyRecheck(
+		result: ConnectResult<ConnectionView> | typeof REJECTED,
+	) {
+		if (result.ok) setScreen(screenFor(result.value));
+		else if ("rejected" in result) {
+			setScreen({ name: "retry", error: result.error });
+		} else if (result.error === "unauthorized") {
+			setScreen({ name: "connect" });
+		}
+	}
+
+	/**
+	 * The recheck after a 401 on Today. It supersedes no running action, and
+	 * resolves when it is over, or at once when it is skipped.
+	 */
+	function recheckToday(): Promise<void> {
+		const active = connection();
+		// Not `pending`: it misses an action started since the last render.
+		if (screen.name !== "shell" || isBusy() || !active) {
+			return Promise.resolve();
+		}
+		checking.current = true;
+		return new Promise<void>((resolve) => {
+			run(
+				"recheck",
+				() =>
+					answered(() => active.recheck()).finally(() => {
+						checking.current = false;
+						resolve();
+					}),
+				applyRecheck,
+			);
+		});
+	}
+
+	function showsToday(s: Screen): boolean {
+		return (
+			s.name === "shell" &&
+			startup.current !== null &&
+			capabilitiesFromHealth(s.view.health).hasCapability("today")
 		);
 	}
 
@@ -287,6 +328,17 @@ export function ConnectFlow({
 			continueLimited,
 			checkAgain,
 			tryAgain,
+			...(showsToday(screen)
+				? {
+						today: {
+							completeFirst: () => todayActions.current?.completeFirst(),
+							showCompleted: () => todayActions.current?.showCompleted(),
+							reopenFirstCompleted: () =>
+								todayActions.current?.reopenFirstCompleted(),
+							refresh: () => todayActions.current?.refresh(),
+						},
+					}
+				: {}),
 		});
 	});
 
@@ -376,7 +428,15 @@ export function ConnectFlow({
 						: { signOutError: screen.signOutError })}
 					onCheckAgain={checkAgain}
 					{...(onOpenGallery === undefined ? {} : { onOpenGallery })}
-				/>
+				>
+					{showsToday(screen) && startup.current ? (
+						<TodayScreen
+							tasks={startup.current.connection.tasks}
+							onUnauthorized={recheckToday}
+							actions={todayActions}
+						/>
+					) : null}
+				</ConnectedShell>
 			);
 	}
 }
