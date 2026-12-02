@@ -108,11 +108,11 @@ function fakeTasks() {
 	return { tasks, parse, create, cancelParse, parses, creates };
 }
 
-function mount(capabilities: ReadonlySet<string> = M6) {
+async function mount(capabilities: ReadonlySet<string> = M6) {
 	const fake = fakeTasks();
 	const onUnauthorized = jest.fn(async () => undefined);
 	const onAdded = jest.fn();
-	const hook = renderHook(() =>
+	const hook = await renderHook(() =>
 		useQuickAdd({
 			tasks: fake.tasks,
 			hasCapability: (name) => capabilities.has(name),
@@ -125,7 +125,7 @@ function mount(capabilities: ReadonlySet<string> = M6) {
 	return { ...fake, ...hook, current, onUnauthorized, onAdded };
 }
 
-type Mounted = ReturnType<typeof mount>;
+type Mounted = Awaited<ReturnType<typeof mount>>;
 
 async function flush(run: () => void | Promise<void>) {
 	await act(async () => {
@@ -170,7 +170,7 @@ afterEach(() => {
 
 describe("useQuickAdd", () => {
 	it("REQ-010 AC-34 no parse call without quick-add", async () => {
-		const m = mount(M5);
+		const m = await mount(M5);
 		await open(m);
 		for (let length = 1; length <= SAMPLE.length; length++) {
 			const prefix = SAMPLE.slice(0, length);
@@ -189,7 +189,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-22 one parse per keystroke with the local date", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "P");
 		await type(m, "Pa");
@@ -201,7 +201,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-22 a superseded reply is ignored", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "Pay");
 		await type(m, "Pay rent");
@@ -224,7 +224,7 @@ describe("useQuickAdd", () => {
 		]);
 		expect(m.current().sheet.chips).toStrictEqual([]);
 
-		const other = mount();
+		const other = await mount();
 		await open(other);
 		await type(other, "Pay rent");
 		await answerParse(other, 0, {
@@ -244,7 +244,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-21 AC-22 AC-23 the sample highlights recurrence, time and p1 and shows three chips", async () => {
-		const m = mount();
+		const m = await mount();
 		await openAndApply(m, SAMPLE, SAMPLE_VIEW);
 
 		expect(m.current().sheet.segments).toStrictEqual([
@@ -392,7 +392,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-24 create sends the final values", async () => {
-		const m = mount();
+		const m = await mount();
 		await openAndApply(m, SAMPLE, SAMPLE_VIEW);
 		await flush(() => m.current().actions.chooseDate("tomorrow"));
 		await flush(() => m.current().actions.choosePriority(2));
@@ -409,7 +409,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-010 AC-34 without quick-add create sends exactly the title, or the manual date and priority", async () => {
-		const m = mount(M5);
+		const m = await mount(M5);
 		await open(m);
 		await type(m, "Buy milk");
 		await submit(m);
@@ -437,7 +437,7 @@ describe("useQuickAdd", () => {
 			["unreachable", UNREACHABLE_TEXT],
 			["invalid-response", FAILED_TEXT],
 		] as const)("%s", async (error, text) => {
-			const m = mount(M5);
+			const m = await mount(M5);
 			await open(m);
 			await type(m, "Buy milk");
 			await submit(m);
@@ -450,7 +450,7 @@ describe("useQuickAdd", () => {
 		});
 
 		it("a rejected create promise", async () => {
-			const m = mount(M5);
+			const m = await mount(M5);
 			await open(m);
 			await type(m, "Buy milk");
 			await submit(m);
@@ -465,7 +465,7 @@ describe("useQuickAdd", () => {
 
 	describe("REQ-005 unauthorized from parse or create starts the recheck", () => {
 		it("parse", async () => {
-			const m = mount();
+			const m = await mount();
 			await open(m);
 			await type(m, "Pay");
 			await answerParse(m, 0, { ok: false, error: "unauthorized" });
@@ -474,7 +474,7 @@ describe("useQuickAdd", () => {
 		});
 
 		it("create", async () => {
-			const m = mount(M5);
+			const m = await mount(M5);
 			await open(m);
 			await type(m, "Buy milk");
 			await submit(m);
@@ -525,7 +525,7 @@ describe("useQuickAdd", () => {
 				error: "The title has characters that cannot be saved.",
 			},
 		])("$name", async (row) => {
-			const m = mount(row.capabilities);
+			const m = await mount(row.capabilities);
 			await open(m);
 			await type(m, row.text);
 			if (row.parsed !== null) {
@@ -548,7 +548,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-23 a submit before the current parse answers waits for it", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "Pay rent p1");
 		await submit(m);
@@ -572,7 +572,7 @@ describe("useQuickAdd", () => {
 			priority: 1,
 		});
 
-		const failed = mount();
+		const failed = await mount();
 		await open(failed);
 		await type(failed, "Pay rent p1");
 		await flush(() => failed.current().actions.chooseDate("tomorrow"));
@@ -589,7 +589,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-23 a submit with no current view starts a parse and waits for it", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "Pay rent p1");
 		await answerParse(m, 0, { ok: false, error: "unreachable" });
@@ -615,7 +615,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 AC-22 an applied view keeps only the highlights whose text is unchanged until the next reply", async () => {
-		const m = mount();
+		const m = await mount();
 		await openAndApply(m, SAMPLE, SAMPLE_VIEW);
 		await type(m, `${SAMPLE}!`);
 
@@ -650,7 +650,7 @@ describe("useQuickAdd", () => {
 			jest.useFakeTimers({
 				doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
 			});
-			const m = mount(M5);
+			const m = await mount(M5);
 			await open(m);
 			await type(m, "Pay rent #Home @money");
 			await submit(m);
@@ -670,7 +670,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 no added line for a task due today", async () => {
-		const m = mount(M5);
+		const m = await mount(M5);
 		await open(m);
 		await type(m, "Buy milk");
 		await submit(m);
@@ -684,7 +684,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 one create at a time", async () => {
-		const m = mount(M5);
+		const m = await mount(M5);
 		await open(m);
 		await type(m, "Buy milk");
 		await submit(m);
@@ -700,7 +700,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 close cancels the parse", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "Pay rent p1");
 		await flush(() => m.current().sheet.onCancel());
@@ -726,10 +726,10 @@ describe("useQuickAdd", () => {
 
 	describe("REQ-005 unmount cancels the parse and drops late results", () => {
 		it("a late parse reply", async () => {
-			const m = mount();
+			const m = await mount();
 			await open(m);
 			await type(m, "Pay");
-			m.unmount();
+			await m.unmount();
 
 			expect(m.cancelParse).toHaveBeenCalled();
 
@@ -741,11 +741,11 @@ describe("useQuickAdd", () => {
 		});
 
 		it("a late create reply", async () => {
-			const m = mount(M5);
+			const m = await mount(M5);
 			await open(m);
 			await type(m, "Buy milk");
 			await submit(m);
-			m.unmount();
+			await m.unmount();
 
 			expect(m.cancelParse).toHaveBeenCalled();
 
@@ -759,7 +759,7 @@ describe("useQuickAdd", () => {
 	});
 
 	it("REQ-005 open starts empty", async () => {
-		const m = mount();
+		const m = await mount();
 		await open(m);
 		await type(m, "Pay rent p1");
 		await flush(() => m.current().actions.choosePriority(2));
