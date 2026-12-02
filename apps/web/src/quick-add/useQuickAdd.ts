@@ -1,0 +1,347 @@
+import type { ConnectResult, QuickAddTasks } from "@waw/api-contract/connect";
+import {
+	dueDayLabel,
+	type HighlightSegment,
+	highlightSegments,
+	type ManualFields,
+	type ParseView,
+	type QuickAddChip,
+	type QuickAddToken,
+	type QuickAddTokenKind,
+	quickAddChips,
+	shownKinds,
+	type TaskView,
+	type TitleError,
+	taskInputOf,
+} from "@waw/api-contract/today";
+import { useEffect, useRef, useState } from "react";
+import { QUICK_ADD_HINT, type QuickAddViewProps } from "./QuickAddView.tsx";
+
+export const UNREACHABLE_TEXT = "The server did not answer. Try again.";
+export const FAILED_TEXT = "Something went wrong. Try again.";
+export const TITLE_ERROR_TEXT: Record<TitleError, string> = {
+	blank: "Type a title for the task.",
+	"too-long": "The title is too long. Use at most 500 characters.",
+	"control-character": "The title has characters that cannot be saved.",
+	malformed: "The title has characters that cannot be saved.",
+};
+export const ADDED_MS = 4000;
+
+/** Requests to open the dialog from outside the shell button (P16's desktop shortcut). */
+export type QuickAddRequests = { subscribe(listener: () => void): () => void };
+
+export type UseQuickAddOptions = {
+	tasks: QuickAddTasks;
+	hasCapability(name: string): boolean;
+	today(): string;
+	onAdded(task: TaskView): void;
+	onUnauthorized(): Promise<void>;
+};
+
+export type QuickAdd = {
+	open: boolean;
+	show(): void;
+	view: QuickAddViewProps;
+	added: string | null;
+};
+
+type Flight = {
+	seq: number;
+	text: string;
+	promise: Promise<ConnectResult<ParseView>>;
+};
+
+function commonPrefixLength(a: string, b: string): number {
+	let index = 0;
+	while (index < a.length && index < b.length && a[index] === b[index]) {
+		index += 1;
+	}
+	return index;
+}
+
+function segmentsOf(
+	applied: ParseView | null,
+	parsing: boolean,
+	text: string,
+	shown: ReadonlySet<QuickAddTokenKind>,
+	quickAdd: boolean,
+): HighlightSegment[] {
+	if (!quickAdd || applied === null) return highlightSegments(text, [], shown);
+	if (applied.text === text) {
+		return highlightSegments(text, applied.tokens, shown);
+	}
+	if (!parsing) return highlightSegments(text, [], shown);
+	const prefix = commonPrefixLength(applied.text, text);
+	const kept: QuickAddToken[] = applied.tokens.filter(
+		(token) => token.end <= prefix,
+	);
+	return highlightSegments(text, kept, shown);
+}
+
+function finalChips(
+	applied: ParseView | null,
+	text: string,
+	manual: ManualFields,
+	today: string,
+	shown: ReadonlySet<QuickAddTokenKind>,
+	quickAdd: boolean,
+): QuickAddChip[] {
+	if (!quickAdd) return [];
+	const input = taskInputOf(applied, text, manual, shown, true);
+	if ("error" in input) return [];
+	const base =
+		applied !== null && applied.text === text
+			? quickAddChips(applied, today, shown)
+			: [];
+	const chips: QuickAddChip[] = [];
+	if (manual.dueDate === undefined) {
+		const date = base.find((chip) => chip.kind === "date");
+		if (date !== undefined) chips.push(date);
+	} else if (manual.dueDate !== "none") {
+		chips.push({ kind: "date", text: dueDayLabel(manual.dueDate, today) });
+	}
+	if (input.recurrence !== undefined) {
+		const recurrence = base.find((chip) => chip.kind === "recurrence");
+		if (recurrence !== undefined) chips.push(recurrence);
+	}
+	if (input.dueTime !== undefined) {
+		chips.push({ kind: "time", text: input.dueTime });
+	}
+	if (input.priority !== undefined) {
+		chips.push({
+			kind: "priority",
+			text: `Priority ${input.priority}`,
+			priority: input.priority,
+		});
+	}
+	for (const chip of base) {
+		if (chip.kind === "project" || chip.kind === "label") chips.push(chip);
+	}
+	return chips;
+}
+
+export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
+	const [open, setOpen] = useState(false);
+	const [text, setText] = useState("");
+	const [manual, setManual] = useState<ManualFields>({});
+	const [error, setError] = useState<string | undefined>(undefined);
+	const [pending, setPending] = useState(false);
+	const [applied, setApplied] = useState<ParseView | null>(null);
+	const [parsing, setParsing] = useState(false);
+	const [added, setAdded] = useState<string | null>(null);
+
+	const optionsRef = useRef(options);
+	optionsRef.current = options;
+	const textRef = useRef("");
+	const manualRef = useRef<ManualFields>({});
+	const appliedRef = useRef<ParseView | null>(null);
+	const seqRef = useRef(0);
+	const flightRef = useRef<Flight | null>(null);
+	const sessionRef = useRef(0);
+	const pendingRef = useRef(false);
+	const mountedRef = useRef(true);
+	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (timerRef.current !== null) clearTimeout(timerRef.current);
+			void optionsRef.current.tasks.cancelParse();
+		};
+	}, []);
+
+	const apply = (view: ParseView | null) => {
+		appliedRef.current = view;
+		setApplied(view);
+	};
+
+	const startParse = (parseText: string): Flight => {
+		const o = optionsRef.current;
+		seqRef.current += 1;
+		const seq = seqRef.current;
+		setParsing(true);
+		const flight: Flight = {
+			seq,
+			text: parseText,
+			promise: o.tasks
+				.parse({ text: parseText, date: o.today() })
+				.then((reply) => {
+					if (!mountedRef.current || seqRef.current !== seq) return reply;
+					if (flightRef.current === flight) flightRef.current = null;
+					setParsing(false);
+					if (reply.ok) {
+						if (reply.value.text === textRef.current) apply(reply.value);
+					} else if (reply.error === "unauthorized") {
+						void optionsRef.current.onUnauthorized();
+					}
+					return reply;
+				}),
+		};
+		flightRef.current = flight;
+		return flight;
+	};
+
+	const supersedeParse = () => {
+		seqRef.current += 1;
+		flightRef.current = null;
+		setParsing(false);
+	};
+
+	const reset = () => {
+		textRef.current = "";
+		manualRef.current = {};
+		setText("");
+		setManual({});
+		setError(undefined);
+		apply(null);
+	};
+
+	const show = () => {
+		sessionRef.current += 1;
+		supersedeParse();
+		reset();
+		setOpen(true);
+	};
+
+	const quickAdd = options.hasCapability("quick-add");
+	const shown = shownKinds(options.hasCapability);
+
+	const onTextChange = (next: string) => {
+		textRef.current = next;
+		setText(next);
+		setError(undefined);
+		if (quickAdd && next.trim() !== "") {
+			startParse(next);
+		} else {
+			supersedeParse();
+		}
+	};
+
+	const onManualChange = (next: ManualFields) => {
+		manualRef.current = next;
+		setManual(next);
+		setError(undefined);
+	};
+
+	const onCancel = () => {
+		sessionRef.current += 1;
+		void optionsRef.current.tasks.cancelParse();
+		supersedeParse();
+		reset();
+		setOpen(false);
+	};
+
+	const showAdded = (task: TaskView) => {
+		const today = optionsRef.current.today();
+		if (task.dueDate !== null && task.dueDate === today) return;
+		if (timerRef.current !== null) clearTimeout(timerRef.current);
+		setAdded(`Added “${task.title}”.`);
+		timerRef.current = setTimeout(() => {
+			timerRef.current = null;
+			if (mountedRef.current) setAdded(null);
+		}, ADDED_MS);
+	};
+
+	const submit = async () => {
+		if (pendingRef.current) return;
+		pendingRef.current = true;
+		setPending(true);
+		const session = sessionRef.current;
+		const submitted = textRef.current;
+		const submittedManual = manualRef.current;
+		const o = optionsRef.current;
+		const isQuickAdd = o.hasCapability("quick-add");
+		const kinds = shownKinds(o.hasCapability);
+		const finish = () => {
+			pendingRef.current = false;
+			if (mountedRef.current) setPending(false);
+		};
+
+		let view: ParseView | null = appliedRef.current;
+		if (view !== null && view.text !== submitted) view = null;
+		if (isQuickAdd && view === null && submitted.trim() !== "") {
+			let flight = flightRef.current;
+			if (flight === null || flight.text !== submitted) {
+				flight = startParse(submitted);
+			}
+			const reply = await flight.promise;
+			if (!mountedRef.current || sessionRef.current !== session) {
+				pendingRef.current = false;
+				return;
+			}
+			view = reply.ok && reply.value.text === submitted ? reply.value : null;
+		}
+
+		const input = taskInputOf(
+			view,
+			submitted,
+			submittedManual,
+			kinds,
+			isQuickAdd,
+		);
+		if ("error" in input) {
+			setError(TITLE_ERROR_TEXT[input.error]);
+			finish();
+			return;
+		}
+
+		const result = await o.tasks.create(input);
+		if (!mountedRef.current) {
+			pendingRef.current = false;
+			return;
+		}
+		const sameSession = sessionRef.current === session;
+		if (result.ok) {
+			optionsRef.current.onAdded(result.value);
+			if (sameSession) {
+				supersedeParse();
+				reset();
+				setOpen(false);
+			}
+			showAdded(result.value);
+			finish();
+			return;
+		}
+		if (result.error === "unauthorized") {
+			await optionsRef.current.onUnauthorized();
+		}
+		if (mountedRef.current && sameSession) {
+			setError(result.error === "unreachable" ? UNREACHABLE_TEXT : FAILED_TEXT);
+		}
+		finish();
+	};
+
+	const today = options.today();
+	const input = quickAdd
+		? taskInputOf(applied, text, {}, shown, quickAdd)
+		: null;
+	const parsed =
+		input === null || "error" in input
+			? { dueDate: null, dueTime: null, priority: null }
+			: {
+					dueDate: input.dueDate ?? null,
+					dueTime: input.dueTime ?? null,
+					priority: input.priority ?? null,
+				};
+
+	const view: QuickAddViewProps = {
+		text,
+		onTextChange,
+		segments: segmentsOf(applied, parsing, text, shown, quickAdd),
+		chips: finalChips(applied, text, manual, today, shown, quickAdd),
+		manual,
+		onManualChange,
+		showTime: quickAdd,
+		today,
+		parsed,
+		hintText: QUICK_ADD_HINT,
+		pending,
+		...(error === undefined ? {} : { error }),
+		onSubmit: () => {
+			void submit();
+		},
+		onCancel,
+	};
+	return { open, show, view, added };
+}
