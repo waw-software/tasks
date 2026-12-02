@@ -447,9 +447,9 @@ describe("Gallery", () => {
 			backgroundColor: "#FCEBEE",
 			color: "#8C1427",
 		});
-		const chips = within(
-			screen.getByRole("list", { name: "Understood as" }),
-		).getAllByTestId(/^chip-/);
+		const list = screen.getByLabelText("Understood as");
+		expect(list.props.accessibilityRole).toBe("list");
+		const chips = within(list).getAllByTestId(/^chip-/);
 		expect(chips).toHaveLength(3);
 		["Every month on the 1st", "09:00", "Priority 1"].forEach((text, index) => {
 			expect(chips[index]).toHaveTextContent(text);
@@ -470,11 +470,15 @@ describe("Gallery", () => {
 			"Pay rent every 1st at 9:00 p1 #Home @money",
 		);
 		expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(0);
-		expect(screen.queryByRole("list", { name: "Understood as" })).toBeNull();
+		expect(screen.queryByLabelText("Understood as")).toBeNull();
 
 		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
 
-		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeOnTheScreen();
+		expect(
+			within(screen.getByLabelText("Due date"))
+				.getAllByRole("radio")
+				.map((radio) => radio.props.accessibilityLabel),
+		).toEqual(["Today", "Tomorrow", "This weekend", "Next week", "No date"]);
 		expect(screen.queryByLabelText("Time")).toBeNull();
 	});
 
@@ -487,7 +491,7 @@ describe("Gallery", () => {
 		);
 
 		expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(0);
-		expect(screen.queryByRole("list", { name: "Understood as" })).toBeNull();
+		expect(screen.queryByLabelText("Understood as")).toBeNull();
 	});
 
 	it("REQ-005 AC-24 the quick-add gallery keeps a manual choice", async () => {

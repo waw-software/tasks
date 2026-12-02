@@ -103,6 +103,44 @@ function segments() {
 	return screen.queryAllByTestId(/^segment-/);
 }
 
+const DATE_RADIOS = [
+	"Today",
+	"Tomorrow",
+	"This weekend",
+	"Next week",
+	"No date",
+];
+const PRIORITY_RADIOS = ["P1", "P2", "P3", "P4"];
+const SHEET_BUTTONS = ["Add task", "Close sheet", "Set date", "Set priority"];
+
+// The pickers are plain containers (not accessibility elements), found by label.
+function dueGroup() {
+	const group = screen.getByLabelText("Due date");
+	expect(group.props.accessibilityRole).toBe("radiogroup");
+	return group;
+}
+
+function priorityGroup() {
+	const group = screen.getByLabelText("Priority");
+	expect(group.props.accessibilityRole).toBe("radiogroup");
+	return group;
+}
+
+// Exactly these radios: the count matches and each name is found.
+function expectRadios(group: ReturnType<typeof dueGroup>, names: string[]) {
+	expect(within(group).getAllByRole("radio")).toHaveLength(names.length);
+	for (const name of names) {
+		expect(within(group).getByRole("radio", { name })).toBeOnTheScreen();
+	}
+}
+
+function expectButtons(names: string[]) {
+	expect(screen.getAllByRole("button")).toHaveLength(names.length);
+	for (const name of names) {
+		expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+	}
+}
+
 describe("QuickAddSheet", () => {
 	it("REQ-005 AC-22 segments paint in their styles", async () => {
 		await renderSheet({ text: SAMPLE, segments: M6_SEGMENTS });
@@ -193,7 +231,8 @@ describe("QuickAddSheet", () => {
 			chips: M6_CHIPS,
 		});
 
-		const list = screen.getByRole("list", { name: "Understood as" });
+		const list = screen.getByLabelText("Understood as");
+		expect(list.props.accessibilityRole).toBe("list");
 		const chips = within(list).getAllByTestId(/^chip-/);
 		expect(chips.map((chip) => chip.props.testID)).toEqual([
 			"chip-recurrence",
@@ -222,27 +261,27 @@ describe("QuickAddSheet", () => {
 
 		expect(segments()).toHaveLength(0);
 		expect(input()).toHaveTextContent(SAMPLE, { exact: true });
-		expect(
-			screen.queryByRole("list", { name: "Understood as" }),
-		).not.toBeOnTheScreen();
+		expect(screen.queryByLabelText("Understood as")).not.toBeOnTheScreen();
 		expect(screen.queryByText("UNDERSTOOD AS")).not.toBeOnTheScreen();
 
 		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
-		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeOnTheScreen();
+		expectRadios(dueGroup(), DATE_RADIOS);
 		expect(screen.queryByLabelText("Time")).not.toBeOnTheScreen();
 
 		await fireEvent.press(screen.getByRole("button", { name: "Set priority" }));
-		expect(screen.getByRole("radio", { name: "P1" })).toBeOnTheScreen();
+		expectRadios(priorityGroup(), PRIORITY_RADIOS);
 	});
 
 	it("REQ-005 AC-24 Tomorrow + 09:00 + P2 set manual values", async () => {
 		const recorded = await renderHarness();
 
 		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		expectRadios(dueGroup(), DATE_RADIOS);
 		await fireEvent.press(screen.getByRole("radio", { name: "Tomorrow" }));
 		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
 		await fireEvent.changeText(screen.getByLabelText("Time"), "09:00");
 		await fireEvent.press(screen.getByRole("button", { name: "Set priority" }));
+		expectRadios(priorityGroup(), PRIORITY_RADIOS);
 		await fireEvent.press(screen.getByRole("radio", { name: "P2" }));
 
 		expect(recorded.at(-1)).toEqual({
@@ -277,8 +316,9 @@ describe("QuickAddSheet", () => {
 		await renderSheet({ today: "2026-11-22" });
 
 		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
-		const group = screen.getByRole("radiogroup", { name: "Due date" });
+		const group = dueGroup();
 
+		expectRadios(group, DATE_RADIOS);
 		expect(within(group).getByText("Sun")).toBeOnTheScreen();
 		expect(within(group).getByText("Mon")).toBeOnTheScreen();
 		expect(within(group).getByText("Sat")).toBeOnTheScreen();
@@ -332,21 +372,21 @@ describe("QuickAddSheet", () => {
 		);
 		await openDate();
 		expect(screen.getByLabelText("Time")).toBeDisabled();
-		unmountEmpty();
+		await unmountEmpty();
 
 		const { unmount: unmountDated } = await render(
 			<QuickAddSheetWith manual={{ dueDate: "2026-11-23" }} chips={[]} />,
 		);
 		await openDate();
 		expect(screen.getByLabelText("Time")).toBeEnabled();
-		unmountDated();
+		await unmountDated();
 
 		const { unmount: unmountParsed } = await render(
 			<QuickAddSheetWith manual={{}} chips={M6_CHIPS} />,
 		);
 		await openDate();
 		expect(screen.getByLabelText("Time")).toBeEnabled();
-		unmountParsed();
+		await unmountParsed();
 
 		await render(
 			<QuickAddSheetWith manual={{ dueDate: "none" }} chips={M6_CHIPS} />,
@@ -361,33 +401,24 @@ describe("QuickAddSheet", () => {
 		const setPriority = () =>
 			screen.getByRole("button", { name: "Set priority" });
 
+		expectButtons(SHEET_BUTTONS);
 		await fireEvent.press(setDate());
 		expect(setDate().props.accessibilityState).toMatchObject({
 			expanded: true,
 		});
-		expect(
-			screen.getByRole("radiogroup", { name: "Due date" }),
-		).toBeOnTheScreen();
+		expect(dueGroup()).toBeOnTheScreen();
 
 		await fireEvent.press(setPriority());
-		expect(
-			screen.queryByRole("radiogroup", { name: "Due date" }),
-		).not.toBeOnTheScreen();
-		expect(
-			screen.getByRole("radiogroup", { name: "Priority" }),
-		).toBeOnTheScreen();
+		expect(screen.queryByLabelText("Due date")).not.toBeOnTheScreen();
+		expect(priorityGroup()).toBeOnTheScreen();
 		expect(setDate().props.accessibilityState).toMatchObject({
 			expanded: false,
 		});
 
 		await fireEvent.press(setPriority());
-		expect(screen.queryByRole("radiogroup")).not.toBeOnTheScreen();
-		expect(
-			screen.queryByRole("button", { name: "Set label" }),
-		).not.toBeOnTheScreen();
-		expect(
-			screen.queryByRole("button", { name: "Set reminder" }),
-		).not.toBeOnTheScreen();
+		expect(screen.queryByLabelText("Due date")).not.toBeOnTheScreen();
+		expect(screen.queryByLabelText("Priority")).not.toBeOnTheScreen();
+		expectButtons(SHEET_BUTTONS);
 	});
 
 	it("Close sheet and escape cancel", async () => {
