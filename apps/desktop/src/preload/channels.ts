@@ -21,6 +21,9 @@ export const TASKS_CHANNELS = {
 
 export type TasksMethod = keyof typeof TASKS_CHANNELS;
 
+/** The pairing call of the desktop bridge; no arguments. */
+export const PAIRING_CHANNELS = { issue: "waw:pairing:issue" } as const;
+
 /** The page tells main it is ready (invoke); main asks the page to open quick add (send, no data). */
 export const QUICK_ADD_CHANNELS = {
 	ready: "waw:quick-add:ready",

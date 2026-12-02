@@ -3,6 +3,8 @@
 import type {
 	ConnectResult,
 	DesktopBridge,
+	PairingBridge,
+	PairingResult,
 	QuickAddTasks,
 	ServerProbe,
 	WebConnectAdapter,
@@ -62,6 +64,19 @@ export function findDesktopTasks(host: {
 		: null;
 }
 
+/** The preload's pairing namespace when it has `issue`, else null. */
+export function findDesktopPairing(host: {
+	wawDesktop?: unknown;
+}): PairingBridge | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { pairing } = root as { pairing?: unknown };
+	if (typeof pairing !== "object" || pairing === null) return null;
+	return typeof (pairing as Record<string, unknown>).issue === "function"
+		? (pairing as PairingBridge)
+		: null;
+}
+
 /** The preload's quick-add open requests when it offers them, else null. */
 export function findDesktopQuickAddRequests(host: {
 	wawDesktop?: unknown;
@@ -105,6 +120,15 @@ export function createDesktopTasksAdapter(
 				// A refused cancel leaves nothing to cancel.
 			}
 		},
+	});
+}
+
+export function createDesktopPairingAdapter(
+	bridge: PairingBridge,
+): PairingBridge {
+	return Object.freeze<PairingBridge>({
+		// `guard` keeps a resolved answer unchanged, so `limited` passes through.
+		issue: () => guard(() => bridge.issue()) as Promise<PairingResult>,
 	});
 }
 

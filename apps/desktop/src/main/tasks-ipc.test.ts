@@ -610,6 +610,7 @@ describe("wireConnection: task calls", () => {
 			probe: unused,
 			discard: () => new Promise<void>(() => undefined),
 			tasks,
+			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({
 			ipc,

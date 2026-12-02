@@ -10,6 +10,7 @@ import {
 	PAIRING_TOKEN_PATTERN,
 } from "./credential-patterns.js";
 import type { HealthResponse } from "./health.js";
+import type { PairingResult } from "./pairing-client.js";
 import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
 import type {
 	NewTaskInput,
@@ -25,6 +26,7 @@ export {
 } from "./client-values.js";
 export * from "./compatibility.js";
 export type { HealthResponse } from "./health.js";
+export type { PairingResult, PairingView } from "./pairing-client.js";
 export type { ConnectByteReader, ConnectReply, ReplyJson } from "./reply.js";
 export { discardReplyBody, MAX_REPLY_BYTES, readReplyJson } from "./reply.js";
 
@@ -111,6 +113,9 @@ export type QuickAddTasks = TasksBridge & {
 	create(input: NewTaskInput): Promise<ConnectResult<TaskView>>;
 };
 
+/** The pairing call bound to the active credential: no token crosses this boundary. */
+export type PairingBridge = { issue(): Promise<PairingResult> };
+
 /** What the desktop preload exposes as window.wawDesktop. */
 export type DesktopBridge = {
 	connect: WebConnectAdapter & {
@@ -119,6 +124,8 @@ export type DesktopBridge = {
 	};
 	/** Absent on a preload without task calls. */
 	tasks?: QuickAddTasks;
+	/** Absent on a preload without pairing. */
+	pairing?: PairingBridge;
 	/**
 	 * The main process asks the page to open quick add (the global shortcut). The
 	 * listener gets no data; one listener at a time, a new one replaces the old.
