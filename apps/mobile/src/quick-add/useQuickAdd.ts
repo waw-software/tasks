@@ -126,6 +126,12 @@ type Machine = {
 	seq: number;
 	inflight: string | null;
 	waitingSubmit: boolean;
+	/** A create is in flight; it locks submit until it settles, even after the sheet closes. */
+	creating: boolean;
+	/** The sheet generation the in-flight create was sent from. */
+	createGen: number;
+	/** Bumped by open() and onCancel: tells a create's reply whether its sheet is still the current one. */
+	gen: number;
 	noticeTimer: ReturnType<typeof setTimeout> | null;
 	live: boolean;
 	actions: QuickAddActions;
@@ -154,6 +160,9 @@ function createMachine(
 		seq: 0,
 		inflight: null,
 		waitingSubmit: false,
+		creating: false,
+		createGen: 0,
+		gen: 0,
 		noticeTimer: null,
 		live: true,
 		rerender,
@@ -190,10 +199,14 @@ function createMachine(
 		}, NOTICE_MS);
 	};
 
-	const created = (value: TaskView) => {
+	const created = (value: TaskView, current: boolean) => {
 		m.options.onAdded();
-		cancelParse();
-		set({ open: false, text: "", manual: {}, view: null, pending: false });
+		if (current) {
+			cancelParse();
+			set({ open: false, text: "", manual: {}, view: null, pending: false });
+		} else {
+			set({ pending: m.waitingSubmit });
+		}
 		if (value.dueDate === null || value.dueDate !== m.options.today()) {
 			showNotice(value.title);
 		}
@@ -206,23 +219,37 @@ function createMachine(
 			set({ error: TITLE_ERROR_TEXT[input.error], pending: false });
 			return;
 		}
-		const fail = (message: string) => set({ error: message, pending: false });
+		m.creating = true;
+		const mine = m.gen;
+		m.createGen = mine;
+		const settled = (): boolean => {
+			m.creating = false;
+			return mine === m.gen;
+		};
+		// A reply after the sheet was closed never touches the current sheet.
+		const fail = (message: string, current: boolean) =>
+			set(
+				current
+					? { error: message, pending: false }
+					: { pending: m.waitingSubmit },
+			);
 		m.options.tasks.create(input).then(
 			(result) => {
 				if (!m.live) return;
+				const current = settled();
 				if (result.ok) {
-					created(result.value);
+					created(result.value, current);
 				} else if (result.error === "unauthorized") {
 					void m.options.onUnauthorized();
-					fail(FAILED_TEXT);
+					fail(FAILED_TEXT, current);
 				} else if (result.error === "unreachable") {
-					fail(connectErrorText("unreachable"));
+					fail(connectErrorText("unreachable"), current);
 				} else {
-					fail(FAILED_TEXT);
+					fail(FAILED_TEXT, current);
 				}
 			},
 			() => {
-				if (m.live) fail(FAILED_TEXT);
+				if (m.live) fail(FAILED_TEXT, settled());
 			},
 		);
 	};
@@ -253,19 +280,24 @@ function createMachine(
 	m.actions = {
 		open: () => {
 			m.waitingSubmit = false;
+			m.gen += 1;
 			set({
 				open: true,
 				text: "",
 				manual: {},
 				view: null,
 				error: null,
-				pending: false,
+				pending: m.creating,
 				day: m.options.today(),
 				sheetKey: m.state.sheetKey + 1,
 			});
 		},
 		setText: (next) => {
-			if (!m.state.open) return;
+			if (!m.state.open || (m.creating && m.createGen === m.gen)) return;
+			if (m.waitingSubmit) {
+				m.waitingSubmit = false;
+				set({ pending: false });
+			}
 			set({ text: next, error: null });
 			if (!quickAdd()) return;
 			if (next.trim() === "") {
@@ -291,7 +323,7 @@ function createMachine(
 		},
 		submit: () => {
 			const { open, pending, text, view } = m.state;
-			if (!open || pending || text.trim() === "") return;
+			if (!open || pending || m.creating || text.trim() === "") return;
 			set({ pending: true });
 			if (quickAdd() && (view === null || view.text !== text)) {
 				m.waitingSubmit = true;
@@ -304,6 +336,7 @@ function createMachine(
 	m.onCancel = () => {
 		cancelParse();
 		m.waitingSubmit = false;
+		m.gen += 1;
 		set({ open: false, pending: false });
 	};
 	m.onManualChange = (manual) => set({ manual });

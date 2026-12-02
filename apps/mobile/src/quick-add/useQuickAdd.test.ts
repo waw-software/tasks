@@ -699,6 +699,74 @@ describe("useQuickAdd", () => {
 		expect(m.current().sheet.pending).toBe(false);
 	});
 
+	describe("REQ-005 closing during a create keeps the lock and a late reply leaves the next draft alone", () => {
+		async function reopenedDuringCreate() {
+			const m = await mount(M5);
+			await open(m);
+			await type(m, "Buy milk");
+			await submit(m);
+			await flush(() => m.current().sheet.onCancel());
+			await open(m);
+			await type(m, "Next");
+			return m;
+		}
+
+		it("a created task", async () => {
+			const m = await reopenedDuringCreate();
+
+			expect(m.current().sheet.pending).toBe(true);
+
+			await submit(m);
+
+			expect(m.create).toHaveBeenCalledTimes(1);
+
+			await answerCreate(m, 0, {
+				ok: true,
+				value: task({ title: "Buy milk", dueDate: null }),
+			});
+
+			expect(m.onAdded).toHaveBeenCalledTimes(1);
+			expect(m.current().notice).toBe("Added “Buy milk”.");
+			expect(m.current().sheet.open).toBe(true);
+			expect(m.current().sheet.text).toBe("Next");
+			expect(m.current().sheet.pending).toBe(false);
+
+			await submit(m);
+
+			expect(m.create).toHaveBeenCalledTimes(2);
+			expect(m.create.mock.calls[1]?.[0]).toStrictEqual({ title: "Next" });
+		});
+
+		it("a failed create", async () => {
+			const m = await reopenedDuringCreate();
+			await answerCreate(m, 0, { ok: false, error: "unreachable" });
+
+			expect(m.current().sheet.error).toBeUndefined();
+			expect(m.current().sheet.text).toBe("Next");
+			expect(m.current().sheet.open).toBe(true);
+			expect(m.current().sheet.pending).toBe(false);
+		});
+	});
+
+	it("REQ-005 editing the text while a submit waits for its parse cancels the queued submit", async () => {
+		const m = await mount();
+		await open(m);
+		await type(m, "Pay rent p1");
+		await submit(m);
+
+		expect(m.current().sheet.pending).toBe(true);
+
+		await type(m, "");
+		await type(m, "Buy milk");
+		await answerParse(m, 1, {
+			ok: true,
+			value: view({ text: "Buy milk", title: "Buy milk" }),
+		});
+
+		expect(m.create).not.toHaveBeenCalled();
+		expect(m.current().sheet.pending).toBe(false);
+	});
+
 	it("REQ-005 close cancels the parse", async () => {
 		const m = await mount();
 		await open(m);
