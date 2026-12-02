@@ -4,17 +4,20 @@ import {
 	fireEvent,
 	render,
 	screen,
+	within,
 } from "@testing-library/react";
 import type {
 	ConnectInput,
 	ConnectionView,
 	ConnectResult,
 	DesktopBridge,
+	QuickAddTasks,
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
-import { afterEach, expect, test, vi } from "vitest";
-import { mixedData } from "../today/today-fixtures.ts";
+import type { NewTaskInput, TaskView } from "@waw/api-contract/today";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { fixtureTask, mixedData } from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { createDesktopConnectAdapter } from "./desktop.ts";
 
@@ -22,6 +25,17 @@ import { createDesktopConnectAdapter } from "./desktop.ts";
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
 vi.hoisted(() => {
 	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
 });
 
 afterEach(() => {
@@ -835,4 +849,290 @@ test("REQ-010 AC-34 Check again from the limited shell to a server with today sh
 	await press("Check again");
 
 	expect(todayHeading()).not.toBeNull();
+});
+
+type CreateReply = ConnectResult<TaskView>;
+
+/**
+ * A `TasksBridge` with the quick-add calls. `log` records every call by name,
+ * in order; a test may push the adapter's calls into it too. `create` answers
+ * with its next scripted reply, a `parse` never answers.
+ */
+function fakeQuickAddTasks(
+	script: { today?: TodayReply[]; create?: CreateReply[] } = {},
+	log: string[] = [],
+) {
+	const created: NewTaskInput[] = [];
+	const base = fakeTasks({ today: script.today ?? [] });
+	const tasks: QuickAddTasks = {
+		...base.tasks,
+		today: (query) => {
+			log.push("today");
+			return base.tasks.today(query);
+		},
+		parse: () => {
+			log.push("parse");
+			return new Promise(() => {});
+		},
+		cancelParse: async () => {
+			log.push("cancelParse");
+		},
+		create: async (input) => {
+			log.push("create");
+			created.push(input);
+			const result = script.create?.shift();
+			if (result === undefined) throw new Error("unscripted create");
+			return result;
+		},
+	};
+	return { tasks, log, created };
+}
+
+/** The listener side of `quickAddRequests`, with a way to send a request. */
+function fakeRequests() {
+	const listeners = new Set<() => void>();
+	return {
+		requests: {
+			subscribe(listener: () => void) {
+				listeners.add(listener);
+				return () => {
+					listeners.delete(listener);
+				};
+			},
+		},
+		send: () =>
+			act(async () => {
+				for (const listener of [...listeners]) listener();
+			}),
+	};
+}
+
+async function openQuick(
+	adapter: WebConnectAdapter,
+	tasks: TasksBridge,
+	quickAddRequests?: ReturnType<typeof fakeRequests>["requests"],
+) {
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={tasks}
+				{...(quickAddRequests === undefined ? {} : { quickAddRequests })}
+			/>,
+		);
+	});
+}
+
+const newTaskDialog = () => screen.getByRole("dialog", { name: "New task" });
+const dialogBox = () =>
+	within(newTaskDialog()).getByRole<HTMLTextAreaElement>("textbox", {
+		name: "New task",
+	});
+
+async function pressInDialog(name: string) {
+	await act(async () => {
+		fireEvent.click(within(newTaskDialog()).getByRole("button", { name }));
+	});
+}
+
+async function typeInDialog(value: string) {
+	await act(async () => {
+		fireEvent.change(dialogBox(), { target: { value } });
+	});
+}
+
+const withToday = ["connect", "today"];
+const milk = fixtureTask({
+	id: "00000000-0000-4000-8000-0000000000a1",
+	title: "Buy milk",
+	dueDate: null,
+});
+
+test("REQ-005 the shell offers Add task before Sign out when the server lists today", async () => {
+	await openQuick(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		fakeQuickAddTasks().tasks,
+	);
+
+	const add = button("Add task");
+	const signOut = button("Sign out");
+	if (add === null || signOut === null)
+		throw new Error("a shell button is missing");
+	expect(
+		(add.compareDocumentPosition(signOut) &
+			Node.DOCUMENT_POSITION_FOLLOWING) !==
+			0,
+	).toBe(true);
+});
+
+test("REQ-010 AC-34 no Add task without today or without the quick-add calls", async () => {
+	const cases: [ConnectionView, TasksBridge][] = [
+		[connection(["connect"], true), fakeQuickAddTasks().tasks],
+		[connection(), fakeTasks().tasks],
+	];
+	for (const [view, tasks] of cases) {
+		await openQuick(fakeAdapter({ load: [ok(view)] }).adapter, tasks);
+
+		expect(heading()).toBe("WAW Tasks");
+		expect(button("Sign out")).not.toBeNull();
+		expect(button("Add task")).toBeNull();
+		cleanup();
+	}
+});
+
+test("REQ-005 Add task opens New task with the field focused", async () => {
+	await openQuick(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		fakeQuickAddTasks().tasks,
+	);
+
+	await press("Add task");
+
+	expect(newTaskDialog().hasAttribute("open")).toBe(true);
+	expect(document.activeElement).toBe(dialogBox());
+});
+
+test("REQ-005 a quick-add request opens the dialog", async () => {
+	const requests = fakeRequests();
+	await openQuick(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		fakeQuickAddTasks().tasks,
+		requests.requests,
+	);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+
+	await requests.send();
+
+	expect(newTaskDialog().hasAttribute("open")).toBe(true);
+	cleanup();
+
+	const limited = fakeRequests();
+	await openQuick(
+		fakeAdapter({ load: [ok(connection(["connect"], true))] }).adapter,
+		fakeQuickAddTasks().tasks,
+		limited.requests,
+	);
+
+	await limited.send();
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+});
+
+test("REQ-010 AC-34 without quick-add the dialog has no time field and makes no parse call", async () => {
+	const { tasks, log } = fakeQuickAddTasks();
+	await openQuick(
+		fakeAdapter({ load: [ok(connection(withToday, true))] }).adapter,
+		tasks,
+	);
+	await press("Add task");
+
+	await typeInDialog("Buy milk tomorrow p1");
+	await pressInDialog("Set date");
+
+	expect(dialogBox().value).toBe("Buy milk tomorrow p1");
+	expect(screen.getByRole("radiogroup", { name: "Due date" })).not.toBeNull();
+	expect(screen.queryByLabelText("Time")).toBeNull();
+	expect(log).not.toContain("parse");
+});
+
+test("REQ-005 a plain add posts the title, closes the dialog and reads Today again", async () => {
+	const { tasks, log, created } = fakeQuickAddTasks({ create: [ok(milk)] });
+	await openQuick(
+		fakeAdapter({ load: [ok(connection(withToday, true))] }).adapter,
+		tasks,
+	);
+	const readsBefore = log.filter((call) => call === "today").length;
+	await press("Add task");
+	await typeInDialog("Buy milk");
+
+	await pressInDialog("Add task");
+
+	expect(created).toEqual([{ title: "Buy milk" }]);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(log.filter((call) => call === "today")).toHaveLength(readsBefore + 1);
+	expect(screen.getByRole("status").textContent).toBe("Added “Buy milk”.");
+});
+
+test("REQ-005 a failed create keeps the text and shows the server line", async () => {
+	const { tasks } = fakeQuickAddTasks({
+		create: [{ ok: false, error: "unreachable" }],
+	});
+	await openQuick(
+		fakeAdapter({ load: [ok(connection(withToday, true))] }).adapter,
+		tasks,
+	);
+	await press("Add task");
+	await typeInDialog("Buy milk");
+
+	await pressInDialog("Add task");
+
+	expect(newTaskDialog().hasAttribute("open")).toBe(true);
+	expect(dialogBox().value).toBe("Buy milk");
+	expect(within(newTaskDialog()).getByText(todayUnanswered)).not.toBeNull();
+});
+
+test("REQ-007 AC-28 unauthorized from create runs the recheck", async () => {
+	const { adapter, calls } = fakeAdapter({
+		load: [ok(connection(withToday, true))],
+		recheck: [unauthorized],
+	});
+	const { tasks } = fakeQuickAddTasks({ create: [unauthorized] });
+	await openQuick(adapter, tasks);
+	await press("Add task");
+	await typeInDialog("Buy milk");
+
+	await pressInDialog("Add task");
+
+	expect(heading()).toBe("Connect to your server");
+	expect(calls).toEqual(["load", "recheck"]);
+});
+
+test("REQ-005 sign-out cancels a pending parse first", async () => {
+	const log: string[] = [];
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+	const signingOut: WebConnectAdapter = {
+		...adapter,
+		signOut: async () => {
+			log.push("signOut");
+			return ok(null);
+		},
+	};
+	await openQuick(signingOut, fakeQuickAddTasks({}, log).tasks);
+
+	await press("Sign out");
+
+	expect(log.indexOf("cancelParse")).toBeGreaterThanOrEqual(0);
+	expect(log.indexOf("cancelParse")).toBeLessThan(log.indexOf("signOut"));
+});
+
+test("REQ-005 under 700 px the dialog is a sheet", async () => {
+	// The surface names its close button after the variant that carries it.
+	const widths: [number, string, string][] = [
+		[699, "Close sheet", "Close dialog"],
+		[700, "Close dialog", "Close sheet"],
+	];
+	for (const [width, present, absent] of widths) {
+		vi.stubGlobal("matchMedia", (query: string) => {
+			const match = /^\(width < (\d+)px\)$/.exec(query);
+			return {
+				matches: match !== null && width < Number(match[1]),
+				media: query,
+				addEventListener() {},
+				removeEventListener() {},
+			};
+		});
+		await openQuick(
+			fakeAdapter({ load: [ok(connection())] }).adapter,
+			fakeQuickAddTasks().tasks,
+		);
+
+		await press("Add task");
+
+		const surface = within(newTaskDialog());
+		expect(surface.queryByRole("button", { name: present })).not.toBeNull();
+		expect(surface.queryByRole("button", { name: absent })).toBeNull();
+		cleanup();
+	}
 });
