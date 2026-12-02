@@ -2,21 +2,32 @@
 // connection of one start of the app.
 import {
 	APP_API_VERSION,
-	capabilitiesFromHealth,
 	type ConnectError,
 	type ConnectInput,
 	type ConnectionView,
 	type ConnectResult,
+	capabilitiesFromHealth,
 	evaluateServerCompatibility,
+	type QuickAddTasks,
 } from "@waw/api-contract/connect";
+import { localToday } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	type MutableRefObject,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
+import { QuickAddSheet } from "../quick-add/QuickAddSheet";
+import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
+import { type TodayActions, TodayScreen } from "../today/TodayScreen";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
-import { type TodayActions, TodayScreen } from "../today/TodayScreen";
-import { ConnectedShell } from "./ConnectedShell";
+import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
 import { Brand, ConnectScreen } from "./ConnectScreen";
 import type { CameraPort } from "./camera-port";
 import {
@@ -52,6 +63,8 @@ export type FlowControl = {
 	tryAgain(): void;
 	/** Present only while the shell shows Today; for the dev actions. */
 	today?: TodayActions;
+	/** Present only while the shell shows Today; for the dev actions. */
+	quickAdd?: QuickAddActions;
 };
 
 type Screen =
@@ -83,6 +96,53 @@ async function answered<T>(
 	}
 }
 
+const localTodayNow = (): string =>
+	localToday(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+function ShellWithToday({
+	tasks,
+	hasCapability,
+	onUnauthorized,
+	todayActions,
+	quickAddActions,
+	shell,
+}: {
+	tasks: QuickAddTasks;
+	hasCapability(name: string): boolean;
+	onUnauthorized(): Promise<void>;
+	todayActions: RefObject<TodayActions | null>;
+	quickAddActions: MutableRefObject<QuickAddActions | null>;
+	shell: Omit<ConnectedShellProps, "children" | "onAddTask" | "notice">;
+}): React.JSX.Element {
+	const qa = useQuickAdd({
+		tasks,
+		hasCapability,
+		today: localTodayNow,
+		onUnauthorized,
+		onAdded: () => todayActions.current?.refresh(),
+	});
+	useEffect(() => {
+		quickAddActions.current = qa.actions;
+		return () => {
+			quickAddActions.current = null;
+		};
+	}, [qa.actions, quickAddActions]);
+	return (
+		<ConnectedShell
+			{...shell}
+			onAddTask={qa.actions.open}
+			{...(qa.notice === null ? {} : { notice: qa.notice })}
+		>
+			<TodayScreen
+				tasks={tasks}
+				onUnauthorized={onUnauthorized}
+				actions={todayActions}
+			/>
+			<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
+		</ConnectedShell>
+	);
+}
+
 export function ConnectFlow({
 	start,
 	camera,
@@ -101,6 +161,7 @@ export function ConnectFlow({
 	const { pending, blocked, run, abandon, isBusy } = useFlowRunner();
 	const startup = useRef<Startup | null>(null);
 	const todayActions = useRef<TodayActions | null>(null);
+	const quickAddActions = useRef<QuickAddActions | null>(null);
 	// A ref: a second code or press can come before the next render.
 	const submitting = useRef(false);
 	const checking = useRef(false);
@@ -149,6 +210,7 @@ export function ConnectFlow({
 	function signOut() {
 		const active = connection();
 		if (screen.name !== "shell" || pending === "signOut" || !active) return;
+		void active.tasks.cancelParse();
 		const { view } = screen;
 		setScreen({ name: "shell", view });
 		run(
@@ -337,6 +399,13 @@ export function ConnectFlow({
 								todayActions.current?.reopenFirstCompleted(),
 							refresh: () => todayActions.current?.refresh(),
 						},
+						quickAdd: {
+							open: () => quickAddActions.current?.open(),
+							setText: (t) => quickAddActions.current?.setText(t),
+							chooseDate: (c) => quickAddActions.current?.chooseDate(c),
+							choosePriority: (p) => quickAddActions.current?.choosePriority(p),
+							submit: () => quickAddActions.current?.submit(),
+						},
 					}
 				: {}),
 		});
@@ -413,31 +482,34 @@ export function ConnectFlow({
 					onContinue={continueLimited}
 				/>
 			);
-		case "shell":
-			return (
-				<ConnectedShell
-					limited={evaluateServerCompatibility(
-						screen.view.health,
-						appApiVersion,
-					)}
-					persisted={screen.view.persisted}
-					onSignOut={signOut}
-					signOutPending={pending === "signOut"}
-					{...(screen.signOutError === undefined
-						? {}
-						: { signOutError: screen.signOutError })}
-					onCheckAgain={checkAgain}
-					{...(onOpenGallery === undefined ? {} : { onOpenGallery })}
-				>
-					{showsToday(screen) && startup.current ? (
-						<TodayScreen
-							tasks={startup.current.connection.tasks}
-							onUnauthorized={recheckToday}
-							actions={todayActions}
-						/>
-					) : null}
-				</ConnectedShell>
-			);
+		case "shell": {
+			const shellProps = {
+				limited: evaluateServerCompatibility(screen.view.health, appApiVersion),
+				persisted: screen.view.persisted,
+				onSignOut: signOut,
+				signOutPending: pending === "signOut",
+				...(screen.signOutError === undefined
+					? {}
+					: { signOutError: screen.signOutError }),
+				onCheckAgain: checkAgain,
+				...(onOpenGallery === undefined ? {} : { onOpenGallery }),
+			};
+			if (showsToday(screen) && startup.current) {
+				return (
+					<ShellWithToday
+						tasks={startup.current.connection.tasks}
+						hasCapability={
+							capabilitiesFromHealth(screen.view.health).hasCapability
+						}
+						onUnauthorized={recheckToday}
+						todayActions={todayActions}
+						quickAddActions={quickAddActions}
+						shell={shellProps}
+					/>
+				);
+			}
+			return <ConnectedShell {...shellProps} />;
+		}
 	}
 }
 

@@ -13,6 +13,8 @@ export type ConnectedShellProps = {
 	signOutError?: string;
 	onCheckAgain(): void;
 	onOpenGallery?: () => void;
+	onAddTask?: () => void;
+	notice?: string;
 	children?: ReactNode;
 };
 
@@ -24,6 +26,8 @@ export function ConnectedShell({
 	signOutError,
 	onCheckAgain,
 	onOpenGallery,
+	onAddTask,
+	notice,
 	children,
 }: ConnectedShellProps): React.JSX.Element {
 	return (
@@ -32,14 +36,33 @@ export function ConnectedShell({
 				<Text accessibilityRole="header" style={styles.heading}>
 					WAW Tasks
 				</Text>
-				<Button
-					variant="secondary"
-					size="compact"
-					label="Sign out"
-					disabled={signOutPending}
-					onPress={onSignOut}
-				/>
+				<View style={styles.actions}>
+					{onAddTask ? (
+						<Button
+							variant="secondary"
+							size="compact"
+							label="Add task"
+							onPress={onAddTask}
+						/>
+					) : null}
+					<Button
+						variant="secondary"
+						size="compact"
+						label="Sign out"
+						disabled={signOutPending}
+						onPress={onSignOut}
+					/>
+				</View>
 			</View>
+			{notice ? (
+				<Text
+					testID="quick-add-notice"
+					accessibilityLiveRegion="polite"
+					style={styles.notice}
+				>
+					{notice}
+				</Text>
+			) : null}
 			{signOutError ? (
 				<Text accessibilityRole="alert" style={styles.error}>
 					{signOutError}
@@ -90,6 +113,15 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "space-between",
 		gap: theme.space.swatchGap,
+	},
+	actions: {
+		flexDirection: "row",
+		gap: theme.space.swatchGap,
+	},
+	notice: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMin,
+		color: theme.color.ink,
 	},
 	heading: {
 		fontFamily: fontFamilies.headingSemibold,
