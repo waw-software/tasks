@@ -270,6 +270,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 				finish();
 				return;
 			}
+			if (
+				textRef.current !== submitted ||
+				manualRef.current !== submittedManual
+			) {
+				finish();
+				return;
+			}
 			view = reply.ok && reply.value.text === submitted ? reply.value : null;
 		}
 
@@ -314,7 +321,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 
 	const today = options.today();
 	const input = quickAdd
-		? taskInputOf(applied, text, {}, shown, quickAdd)
+		? taskInputOf(
+				applied,
+				text,
+				manual.dueDate === undefined ? {} : { dueDate: manual.dueDate },
+				shown,
+				quickAdd,
+			)
 		: null;
 	const parsed =
 		input === null || "error" in input
