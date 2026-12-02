@@ -1,3 +1,5 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "../test-support/react-native-reads";
 import {
 	act,
 	fireEvent,
@@ -7,6 +9,10 @@ import {
 	within,
 } from "@testing-library/react-native";
 import { Animated, Text } from "react-native";
+import {
+	readWithTheFile,
+	recordReads,
+} from "../test-support/react-native-reads";
 import { fixtureTask, mixedData } from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
@@ -411,6 +417,24 @@ afterEach(() => {
 });
 
 describe("ConnectFlow at start", () => {
+	// This must stay the first test of the file: it records the file's first render.
+	it("REQ-007 AC-28: the first screen reads no react-native export that the file did not load", async () => {
+		const readInRender = new Set<string>();
+		recordReads(readInRender);
+		try {
+			await open({ item: SAVED_ITEM });
+			expectShell();
+		} finally {
+			recordReads(null);
+		}
+
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInRender).toContain("View");
+		expect(
+			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
+	});
+
 	it("REQ-007 AC-28 restores a saved connection and opens the app", async () => {
 		const { server } = await open({ item: SAVED_ITEM });
 

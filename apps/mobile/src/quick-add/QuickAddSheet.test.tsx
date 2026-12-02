@@ -1,3 +1,5 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "../test-support/react-native-reads";
 import {
 	fireEvent,
 	render,
@@ -10,6 +12,10 @@ import type {
 	QuickAddChip,
 } from "@waw/api-contract/today";
 import { useState } from "react";
+import {
+	readWithTheFile,
+	recordReads,
+} from "../test-support/react-native-reads";
 import { QuickAddSheet, type QuickAddSheetProps } from "./QuickAddSheet";
 
 const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
@@ -142,6 +148,24 @@ function expectButtons(names: string[]) {
 }
 
 describe("QuickAddSheet", () => {
+	// This must stay the first test of the file: it records the file's first render.
+	it("REQ-005 AC-22: the first render reads no react-native export that the file did not load", async () => {
+		const readInRender = new Set<string>();
+		recordReads(readInRender);
+		try {
+			await renderSheet({ text: SAMPLE, segments: M6_SEGMENTS });
+			expect(segments()).toHaveLength(3);
+		} finally {
+			recordReads(null);
+		}
+
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInRender).toContain("View");
+		expect(
+			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
+	});
+
 	it("REQ-005 AC-22 segments paint in their styles", async () => {
 		await renderSheet({ text: SAMPLE, segments: M6_SEGMENTS });
 
