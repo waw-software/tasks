@@ -72,7 +72,8 @@ function fakeController() {
 	};
 	return {
 		signal,
-		listenerCount: () => listeners.size,
+		/** The listener functions registered on the signal now. */
+		listeners: () => [...listeners],
 		abort() {
 			if (aborted) return;
 			aborted = true;
@@ -105,6 +106,57 @@ function echoView(text: string) {
 	};
 }
 
+/** A streamless reply whose text() counts as a read of the body. */
+function countingTextReply(
+	status: number,
+	body: unknown,
+	counter: { reads: number },
+): ConnectReply {
+	return {
+		status,
+		headers: { get: () => null },
+		text: async () => {
+			counter.reads += 1;
+			return JSON.stringify(body);
+		},
+	};
+}
+
+/** A streamed reply: a reader's read() counts, cancel() and releaseLock() do not. */
+function countingStreamReply(
+	status: number,
+	body: unknown,
+	counter: { reads: number },
+): ConnectReply {
+	// The fixtures are ASCII: one byte per character.
+	const bytes = Uint8Array.from(JSON.stringify(body), (character) =>
+		character.charCodeAt(0),
+	);
+	return {
+		status,
+		headers: { get: () => null },
+		body: {
+			getReader: () => {
+				let sent = false;
+				return {
+					read: async () => {
+						counter.reads += 1;
+						if (sent) return { done: true };
+						sent = true;
+						return { done: false, value: bytes };
+					},
+					cancel: async () => {},
+					releaseLock: () => {},
+				};
+			},
+		},
+		text: async () => {
+			counter.reads += 1;
+			return JSON.stringify(body);
+		},
+	};
+}
+
 /** A WAW server that accepts every token; `requests` lists what reached it. */
 function scriptedServer() {
 	const requests: { line: string; authorization: string | undefined }[] = [];
@@ -113,6 +165,8 @@ function scriptedServer() {
 		line: string;
 		signal: ConnectSignal;
 		body: string | undefined;
+		/** Whether each earlier request's signal was aborted when this one arrived. */
+		earlierAborted: boolean[];
 	}[] = [];
 	const replies = new Map<
 		string,
@@ -137,7 +191,12 @@ function scriptedServer() {
 	const fetch: PlatformFetch<ConnectSignal> = async (url, init) => {
 		const line = `${init.method} ${url.slice(ORIGIN.length)}`;
 		requests.push({ line, authorization: init.headers.authorization });
-		calls.push({ line, signal: init.signal, body: init.body });
+		calls.push({
+			line,
+			signal: init.signal,
+			body: init.body,
+			earlierAborted: calls.map((call) => call.signal.aborted),
+		});
 		const stall = stalled.get(line);
 		if (stall !== undefined) {
 			stalled.delete(line);
@@ -513,6 +572,8 @@ describe("quick add calls with the active credential", () => {
 
 		const parses = server.calls.filter((call) => call.line === PARSE_LINE);
 		expect(parses).toHaveLength(2);
+		// Already aborted when the second request reached the server.
+		expect(parses[1]?.earlierAborted.at(-1)).toBe(true);
 		expect(parses[0]?.signal.aborted).toBe(true);
 		await expect(first).resolves.toEqual(UNREACHABLE);
 		expect(parses[1]?.signal.aborted).toBe(false);
@@ -523,31 +584,30 @@ describe("quick add calls with the active credential", () => {
 		await expect(second).resolves.toEqual(UNREACHABLE);
 	});
 
-	it("REQ-005 a late reply of a superseded parse is not delivered and its body is not read", async () => {
-		const { connection, server } = await loaded();
-		const stalled = server.stall(PARSE_LINE);
-		let reads = 0;
+	it.each([
+		["a streamless reply (text)", countingTextReply],
+		["a streamed reply (reader.read)", countingStreamReply],
+	])(
+		"REQ-005 a late reply of a superseded parse is not delivered and its body is not read: %s",
+		async (_name, lateReply) => {
+			const { connection, server } = await loaded();
+			const stalled = server.stall(PARSE_LINE);
+			const counter = { reads: 0 };
 
-		const first = connection.tasks.parse(PARSE_BODY);
-		await flush();
-		const second = connection.tasks.parse(PARSE_BODY);
-		await expect(second).resolves.toEqual({
-			ok: true,
-			value: echoView(PARSE_BODY.text),
-		});
-		stalled.release({
-			status: 200,
-			headers: { get: () => null },
-			text: async () => {
-				reads += 1;
-				return JSON.stringify(echoView(PARSE_BODY.text));
-			},
-		});
-		await flush();
+			const first = connection.tasks.parse(PARSE_BODY);
+			await flush();
+			const second = connection.tasks.parse(PARSE_BODY);
+			await expect(second).resolves.toEqual({
+				ok: true,
+				value: echoView(PARSE_BODY.text),
+			});
+			stalled.release(lateReply(200, echoView(PARSE_BODY.text), counter));
+			await flush();
 
-		await expect(first).resolves.toEqual(UNREACHABLE);
-		expect(reads).toBe(0);
-	});
+			await expect(first).resolves.toEqual(UNREACHABLE);
+			expect(counter.reads).toBe(0);
+		},
+	);
 
 	it("REQ-005 cancelParse aborts the in-flight parse", async () => {
 		const { connection, server } = await loaded();
@@ -585,6 +645,8 @@ describe("quick add calls with the active credential", () => {
 
 		await expect(parse).resolves.toEqual(UNREACHABLE);
 		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+		const request = server.calls.find((call) => call.line === PARSE_LINE);
+		expect(request?.signal.aborted).toBe(true);
 	});
 
 	it("REQ-005 discard aborts a parse", async () => {
@@ -597,36 +659,58 @@ describe("quick add calls with the active credential", () => {
 
 		await expect(parse).resolves.toEqual(UNREACHABLE);
 		await expect(discarded).resolves.toBeUndefined();
+		const request = server.calls.find((call) => call.line === PARSE_LINE);
+		expect(request?.signal.aborted).toBe(true);
 	});
 
 	it("REQ-005 a parse listens on the session signal only while it runs", async () => {
 		const { connection, server, controllers } = await loaded();
-		const session = controllers[1];
+		// The session's controller is the one a held today call registers on.
+		const before = controllers.map((controller) => controller.listeners());
+		const heldToday = server.hold(TODAY_LINE);
+		const today = connection.tasks.today(QUERY);
+		await flush();
+		const sessions = controllers.filter(
+			(controller, index) =>
+				controller.listeners().length > (before[index]?.length ?? 0),
+		);
+		expect(sessions).toHaveLength(1);
+		const session = sessions[0];
 		if (session === undefined) throw new Error("no session controller");
-		const baseline = session.listenerCount();
-		const held = server.hold(PARSE_LINE);
+		heldToday.release();
+		await expect(today).resolves.toMatchObject({ ok: true });
+		await flush();
+		const baseline = new Set(session.listeners());
+		const added = () =>
+			session.listeners().filter((listener) => !baseline.has(listener));
+		expect(session.listeners()).toHaveLength(baseline.size);
 
+		const held = server.hold(PARSE_LINE);
 		const parse = connection.tasks.parse(PARSE_BODY);
 		await flush();
-		expect(session.listenerCount()).toBe(baseline + 1);
+		expect(added()).toHaveLength(1);
 		held.release();
 		await expect(parse).resolves.toMatchObject({ ok: true });
 		await flush();
-		expect(session.listenerCount()).toBe(baseline);
+		expect(session.listeners()).toEqual([...baseline]);
 
 		const stalled = server.stall(PARSE_LINE);
 		const current = server.hold(PARSE_LINE);
 		const first = connection.tasks.parse(PARSE_BODY);
 		await flush();
+		const [firstListener] = added();
 		const second = connection.tasks.parse(PARSE_BODY);
 		await expect(first).resolves.toEqual(UNREACHABLE);
 		await flush();
-		expect(session.listenerCount()).toBe(baseline + 1);
+		// The superseded parse's listener is gone; exactly the second one's is registered.
+		expect(firstListener).toBeDefined();
+		expect(added()).toHaveLength(1);
+		expect(added()).not.toContain(firstListener);
 		current.release();
 		await expect(second).resolves.toMatchObject({ ok: true });
 		stalled.release();
 		await flush();
-		expect(session.listenerCount()).toBe(baseline);
+		expect(session.listeners()).toEqual([...baseline]);
 	});
 
 	it("REQ-005 parse and create send the Bearer and return the decoded reply", async () => {
@@ -662,24 +746,52 @@ describe("quick add calls with the active credential", () => {
 	it("REQ-005 a parse or create reply that carries the device token is invalid-response", async () => {
 		const { connection, server } = await loaded();
 		const invalid = { ok: false, error: "invalid-response" };
+		const echo = echoView(PARSE_BODY.text);
+		// Each reply is otherwise valid: with a plain word in place of the token it decodes.
+		const parseReplies: [string, (word: string) => unknown][] = [
+			["title", (word) => ({ ...echo, title: `Buy milk ${word}` })],
+			["a label", (word) => ({ ...echo, labels: [word] })],
+			["the project", (word) => ({ ...echo, project: word })],
+			[
+				"the recurrence text",
+				(word) => ({
+					...echo,
+					recurrence: { rule: "FREQ=DAILY", text: `every ${word}` },
+				}),
+			],
+		];
+		for (const [place, make] of parseReplies) {
+			server.replies.set(PARSE_LINE, () => reply(200, make("plain")));
+			expect(
+				await connection.tasks.parse(PARSE_BODY),
+				`parse control: ${place}`,
+			).toMatchObject({ ok: true });
+			server.replies.set(PARSE_LINE, () => reply(200, make(DEVICE_TOKEN)));
+			expect(
+				await connection.tasks.parse(PARSE_BODY),
+				`parse with the token in ${place}`,
+			).toEqual(invalid);
+		}
 
-		server.replies.set(PARSE_LINE, () =>
-			reply(200, {
-				...echoView(PARSE_BODY.text),
-				title: `Buy milk ${DEVICE_TOKEN}`,
-			}),
-		);
-		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual(invalid);
-
-		server.replies.set(PARSE_LINE, () =>
-			reply(200, { ...echoView(PARSE_BODY.text), labels: [DEVICE_TOKEN] }),
-		);
-		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual(invalid);
-
-		server.replies.set(CREATE_LINE, () =>
-			reply(201, { ...OPEN_TASK, title: `Water ${DEVICE_TOKEN}` }),
-		);
-		await expect(connection.tasks.create(NEW_TASK)).resolves.toEqual(invalid);
+		const createReplies: [string, (word: string) => unknown][] = [
+			["title", (word) => ({ ...OPEN_TASK, title: `Water ${word}` })],
+			[
+				"the recurrence",
+				(word) => ({ ...OPEN_TASK, recurrence: `FREQ=DAILY;X=${word}` }),
+			],
+		];
+		for (const [place, make] of createReplies) {
+			server.replies.set(CREATE_LINE, () => reply(201, make("plain")));
+			expect(
+				await connection.tasks.create(NEW_TASK),
+				`create control: ${place}`,
+			).toMatchObject({ ok: true });
+			server.replies.set(CREATE_LINE, () => reply(201, make(DEVICE_TOKEN)));
+			expect(
+				await connection.tasks.create(NEW_TASK),
+				`create with the token in ${place}`,
+			).toEqual(invalid);
+		}
 	});
 
 	it("REQ-005 parse after sign-out is unauthorized and sends nothing", async () => {
@@ -709,14 +821,39 @@ describe("quick add calls with the active credential", () => {
 	it("REQ-005 a later parse or cancelParse does not abort a create", async () => {
 		const { connection, server } = await loaded();
 		const held = server.hold(CREATE_LINE);
+		server.hold(PARSE_LINE);
 
 		const created = connection.tasks.create(NEW_TASK);
 		await flush();
+		const first = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		// A second parse supersedes the held one while the create is held.
 		await connection.tasks.parse(PARSE_BODY);
 		await connection.tasks.cancelParse();
 
+		await expect(first).resolves.toEqual(UNREACHABLE);
 		const create = server.calls.find((call) => call.line === CREATE_LINE);
 		expect(create?.signal.aborted).toBe(false);
+		held.release();
+		await expect(created).resolves.toEqual({ ok: true, value: OPEN_TASK });
+	});
+
+	it("REQ-005 cancelParse while a create and a parse are both in flight aborts only the parse", async () => {
+		const { connection, server } = await loaded();
+		const held = server.hold(CREATE_LINE);
+		server.hold(PARSE_LINE);
+
+		const created = connection.tasks.create(NEW_TASK);
+		await flush();
+		const parse = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		await connection.tasks.cancelParse();
+
+		await expect(parse).resolves.toEqual(UNREACHABLE);
+		const parseCall = server.calls.find((call) => call.line === PARSE_LINE);
+		const createCall = server.calls.find((call) => call.line === CREATE_LINE);
+		expect(parseCall?.signal.aborted).toBe(true);
+		expect(createCall?.signal.aborted).toBe(false);
 		held.release();
 		await expect(created).resolves.toEqual({ ok: true, value: OPEN_TASK });
 	});

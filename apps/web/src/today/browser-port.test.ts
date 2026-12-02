@@ -191,8 +191,13 @@ type Step = Answer | "hold" | "never";
 function scriptedFetcher(...steps: Step[]) {
 	const calls: { url: string; init: RequestInit }[] = [];
 	const releases = new Map<number, (response: Response) => void>();
+	/** For each call: whether every earlier call's signal was aborted when it started. */
+	const earlierAborted: boolean[][] = [];
 	const fetcher = async (url: string, init: RequestInit) => {
 		const index = calls.length;
+		earlierAborted.push(
+			calls.map((call) => call.init.signal?.aborted === true),
+		);
 		calls.push({ url, init });
 		const step = steps.shift();
 		if (step === undefined) throw new Error("unexpected request");
@@ -207,18 +212,38 @@ function scriptedFetcher(...steps: Step[]) {
 	};
 	return {
 		calls,
+		earlierAborted,
 		fetcher,
 		release: (index: number, response: Response) =>
 			releases.get(index)?.(response),
 	};
 }
 
-/** A response whose body counts the reads made on it. */
+/**
+ * A response that counts every way its body is consumed: text(), json(),
+ * arrayBuffer(), blob(), formData() and a reader's read(). Cancelling or
+ * releasing a reader does not count.
+ */
 function countedResponse(status: number, body: unknown) {
 	const counter = { reads: 0 };
 	const response = new Response(JSON.stringify(body), { status });
 	const real = response.body;
 	if (real === null) throw new Error("no body");
+	for (const name of [
+		"text",
+		"json",
+		"arrayBuffer",
+		"blob",
+		"formData",
+	] as const) {
+		const original = response[name].bind(response);
+		Object.defineProperty(response, name, {
+			value: () => {
+				counter.reads += 1;
+				return original();
+			},
+		});
+	}
 	Object.defineProperty(response, "body", {
 		value: {
 			getReader: () => {
@@ -244,7 +269,7 @@ async function flush(): Promise<void> {
 describe("createBrowserTodayPort quick add", () => {
 	it("REQ-005 a second parse aborts the first fetch's signal", async () => {
 		vi.useFakeTimers();
-		const { calls, fetcher } = scriptedFetcher("never", "hold");
+		const { calls, earlierAborted, fetcher } = scriptedFetcher("never", "hold");
 		const port = createBrowserTodayPort(origin, fetcher);
 
 		const first = port.parse(parseBody);
@@ -252,6 +277,8 @@ describe("createBrowserTodayPort quick add", () => {
 		const second = port.parse(parseBody);
 		await flush();
 
+		// Already aborted when the second fetch started.
+		expect(earlierAborted[1]).toEqual([true]);
 		expect(calls[0]?.init.signal?.aborted).toBe(true);
 		await expect(first).resolves.toEqual(unreachable);
 		expect(calls[1]?.init.signal?.aborted).toBe(false);
@@ -361,7 +388,7 @@ describe("createBrowserTodayPort quick add", () => {
 
 	it("REQ-005 a parse or cancelParse does not abort a create in flight", async () => {
 		vi.useFakeTimers();
-		const { calls, fetcher, release } = scriptedFetcher("hold", {
+		const { calls, fetcher, release } = scriptedFetcher("hold", "hold", {
 			status: 200,
 			body: echoView(parseBody.text),
 		});
@@ -370,9 +397,33 @@ describe("createBrowserTodayPort quick add", () => {
 
 		const created = port.create({ title: "Buy milk" });
 		await flush();
+		const first = port.parse(parseBody);
+		await flush();
+		// A second parse supersedes the held one while the create is held.
 		await port.parse(parseBody);
 		await port.cancelParse();
 
+		await expect(first).resolves.toEqual(unreachable);
+		expect(calls[1]?.init.signal?.aborted).toBe(true);
+		expect(calls[0]?.init.signal?.aborted).toBe(false);
+		release(0, new Response(JSON.stringify(task), { status: 201 }));
+		await expect(created).resolves.toEqual({ ok: true, value: task });
+	});
+
+	it("REQ-005 cancelParse while a create and a parse are both in flight aborts only the parse", async () => {
+		vi.useFakeTimers();
+		const { calls, fetcher, release } = scriptedFetcher("hold", "hold");
+		const port = createBrowserTodayPort(origin, fetcher);
+		const task = fixtureTask({ id, title: "Buy milk" });
+
+		const created = port.create({ title: "Buy milk" });
+		await flush();
+		const parse = port.parse(parseBody);
+		await flush();
+		await port.cancelParse();
+
+		await expect(parse).resolves.toEqual(unreachable);
+		expect(calls[1]?.init.signal?.aborted).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(false);
 		release(0, new Response(JSON.stringify(task), { status: 201 }));
 		await expect(created).resolves.toEqual({ ok: true, value: task });
