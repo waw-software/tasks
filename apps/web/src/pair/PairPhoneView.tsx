@@ -75,7 +75,14 @@ export function PairPhoneView({
 						height={qrSize}
 						style={{ imageRendering: "pixelated", flexShrink: 0 }}
 					/>
-					<div style={{ ...columnStyle, gap: theme.space.fieldGap }}>
+					<div
+						style={{
+							...columnStyle,
+							flex: "1 1 240px",
+							minWidth: 0,
+							gap: theme.space.fieldGap,
+						}}
+					>
 						<GroupHeader label="PAIR A PHONE" />
 						<p style={textStyle}>{PAIRING_INTRO}</p>
 						<p style={metaStyle}>{`For ${view.linkHost}`}</p>
