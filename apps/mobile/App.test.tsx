@@ -733,6 +733,47 @@ describe("App", () => {
 		}
 	});
 
+	it("REQ-005 the quick-add gallery links are gallery routes", () => {
+		expect(galleryRoute("exp://127.0.0.1:8081/--/gallery/quick-add")).toBe(
+			"quick-add",
+		);
+		expect(
+			galleryRoute("exp://127.0.0.1:8081/--/gallery/quick-add-plain"),
+		).toBe("quick-add-plain");
+		expect(
+			galleryRoute("exp://127.0.0.1:8081/--/gallery/overlays/quick-add"),
+		).toBe("overlays-quick-add");
+		for (const url of [
+			"exp://127.0.0.1:8081/--/gallery/quick-addx",
+			"exp://127.0.0.1:8081/--/gallery/quick-add/more",
+			"exp://127.0.0.1:8081/--/gallery/quick-add-plainx",
+			"exp://127.0.0.1:8081/?next=/--/gallery/quick-add",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["quick-add", 3],
+		["quick-add-plain", 0],
+	])(
+		"REQ-005 a dev build opens the quick-add gallery sections from their links: %s",
+		async (name, segments) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: "New task" }),
+			).toBeOnTheScreen();
+			expect(screen.getByLabelText("New task")).toHaveTextContent(
+				"Pay rent every 1st at 9:00 p1 #Home @money",
+			);
+			expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(segments);
+		},
+	);
+
 	it("REQ-001 AC-04: the shell waits for the fonts and starts when they load or fail", async () => {
 		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
 		mockUseAppFonts.mockReturnValue([false, null]);

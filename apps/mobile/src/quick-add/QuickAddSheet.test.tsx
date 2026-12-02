@@ -1,0 +1,504 @@
+import {
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react-native";
+import type {
+	HighlightSegment,
+	ManualFields,
+	QuickAddChip,
+} from "@waw/api-contract/today";
+import { useState } from "react";
+import { QuickAddSheet, type QuickAddSheetProps } from "./QuickAddSheet";
+
+const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+
+const M6_SEGMENTS: HighlightSegment[] = [
+	{ text: "Pay rent ", kind: null },
+	{ text: "every 1st", kind: "recurrence" },
+	{ text: " ", kind: null },
+	{ text: "at 9:00", kind: "time" },
+	{ text: " ", kind: null },
+	{ text: "p1", kind: "priority" },
+	{ text: " #Home @money", kind: null },
+];
+
+const M6_CHIPS: QuickAddChip[] = [
+	{ kind: "recurrence", text: "Every month on the 1st" },
+	{ kind: "time", text: "09:00" },
+	{ kind: "priority", text: "Priority 1", priority: 1 },
+];
+
+const PLAIN_SEGMENTS: HighlightSegment[] = [{ text: SAMPLE, kind: null }];
+
+const HINT = "Type it the way you say it: dates, p1 to p4.";
+
+async function renderSheet(over: Partial<QuickAddSheetProps> = {}) {
+	const callbacks = {
+		onTextChange: jest.fn(),
+		onManualChange: jest.fn(),
+		onSubmit: jest.fn(),
+		onCancel: jest.fn(),
+	};
+	await render(
+		<QuickAddSheet
+			open
+			text="Buy milk"
+			segments={[{ text: "Buy milk", kind: null }]}
+			chips={[]}
+			manual={{}}
+			showTime
+			today="2026-11-22"
+			hintText={HINT}
+			pending={false}
+			{...callbacks}
+			{...over}
+		/>,
+	);
+	return callbacks;
+}
+
+function Harness({
+	initial,
+	recorded,
+}: {
+	initial: ManualFields;
+	recorded: ManualFields[];
+}) {
+	const [manual, setManual] = useState<ManualFields>(initial);
+	return (
+		<QuickAddSheet
+			open
+			text="Buy milk"
+			segments={[{ text: "Buy milk", kind: null }]}
+			chips={[]}
+			manual={manual}
+			onManualChange={(next) => {
+				recorded.push(next);
+				setManual(next);
+			}}
+			showTime
+			today="2026-11-22"
+			hintText={HINT}
+			pending={false}
+			onTextChange={jest.fn()}
+			onSubmit={jest.fn()}
+			onCancel={jest.fn()}
+		/>
+	);
+}
+
+async function renderHarness(initial: ManualFields = {}) {
+	const recorded: ManualFields[] = [];
+	await render(<Harness initial={initial} recorded={recorded} />);
+	return recorded;
+}
+
+function input() {
+	return screen.getByLabelText("New task");
+}
+
+function segments() {
+	return screen.queryAllByTestId(/^segment-/);
+}
+
+describe("QuickAddSheet", () => {
+	it("REQ-005 AC-22 segments paint in their styles", async () => {
+		await renderSheet({ text: SAMPLE, segments: M6_SEGMENTS });
+
+		const painted = segments();
+		expect(painted.map((node) => node.props.testID)).toEqual([
+			"segment-recurrence",
+			"segment-time",
+			"segment-priority",
+		]);
+		expect(painted[0]).toHaveTextContent("every 1st");
+		expect(painted[1]).toHaveTextContent("at 9:00");
+		expect(painted[2]).toHaveTextContent("p1");
+		expect(painted[0]).toHaveStyle({
+			backgroundColor: "#F6F5F2",
+			color: "#171717",
+		});
+		expect(painted[1]).toHaveStyle({
+			backgroundColor: "#F6F5F2",
+			color: "#171717",
+		});
+		expect(painted[2]).toHaveStyle({
+			backgroundColor: "#FCEBEE",
+			color: "#8C1427",
+		});
+		expect(input()).toHaveTextContent(SAMPLE, { exact: true });
+		expect(input().props.value).toBeUndefined();
+		for (const node of painted) {
+			expect(node).not.toHaveTextContent("#Home");
+			expect(node).not.toHaveTextContent("@money");
+		}
+	});
+
+	it.each([
+		["p1", "#FCEBEE", "#8C1427"],
+		["p2", "#FBF3E2", "#8A5A00"],
+		["p3", "#EAF1FB", "#1F5FBF"],
+		["p4", "#F6F5F2", "#5C5C5C"],
+		["P1", "#FCEBEE", "#8C1427"],
+	])(
+		"REQ-005 AC-22 each priority uses its ink on its tint (%s)",
+		async (token, backgroundColor, color) => {
+			await renderSheet({
+				text: `a ${token}`,
+				segments: [
+					{ text: "a ", kind: null },
+					{ text: token, kind: "priority" },
+				],
+			});
+
+			const painted = segments();
+			expect(painted).toHaveLength(1);
+			expect(painted[0]).toHaveStyle({ backgroundColor, color });
+		},
+	);
+
+	it("REQ-005 AC-22 segments of another text are not painted", async () => {
+		await renderSheet({
+			text: "Pay rent every 2nd",
+			segments: [
+				{ text: "Pay rent ", kind: null },
+				{ text: "every 1st", kind: "recurrence" },
+			],
+		});
+
+		expect(segments()).toHaveLength(0);
+		expect(input()).toHaveTextContent("Pay rent every 2nd", { exact: true });
+	});
+
+	it("REQ-005 AC-22 project and label segments are not painted", async () => {
+		await renderSheet({
+			text: "x #Home @money",
+			segments: [
+				{ text: "x ", kind: null },
+				{ text: "#Home", kind: "project" },
+				{ text: " ", kind: null },
+				{ text: "@money", kind: "label" },
+			],
+		});
+
+		expect(segments()).toHaveLength(0);
+	});
+
+	it("REQ-005 AC-23 chips in order", async () => {
+		await renderSheet({
+			text: SAMPLE,
+			segments: M6_SEGMENTS,
+			chips: M6_CHIPS,
+		});
+
+		const list = screen.getByRole("list", { name: "Understood as" });
+		const chips = within(list).getAllByTestId(/^chip-/);
+		expect(chips.map((chip) => chip.props.testID)).toEqual([
+			"chip-recurrence",
+			"chip-time",
+			"chip-priority",
+		]);
+		expect(chips[0]).toHaveTextContent("Every month on the 1st");
+		expect(chips[1]).toHaveTextContent("09:00");
+		expect(chips[2]).toHaveTextContent("Priority 1");
+		expect(screen.getByTestId("chip-priority")).toHaveStyle({
+			backgroundColor: "#FCEBEE",
+		});
+		expect(
+			within(screen.getByTestId("chip-priority")).getByText("Priority 1"),
+		).toHaveStyle({ color: "#8C1427" });
+		expect(screen.getByText("UNDERSTOOD AS")).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-34 without quick-add no highlights, chips or time field", async () => {
+		await renderSheet({
+			text: SAMPLE,
+			segments: PLAIN_SEGMENTS,
+			chips: [],
+			showTime: false,
+		});
+
+		expect(segments()).toHaveLength(0);
+		expect(input()).toHaveTextContent(SAMPLE, { exact: true });
+		expect(
+			screen.queryByRole("list", { name: "Understood as" }),
+		).not.toBeOnTheScreen();
+		expect(screen.queryByText("UNDERSTOOD AS")).not.toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeOnTheScreen();
+		expect(screen.queryByLabelText("Time")).not.toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set priority" }));
+		expect(screen.getByRole("radio", { name: "P1" })).toBeOnTheScreen();
+	});
+
+	it("REQ-005 AC-24 Tomorrow + 09:00 + P2 set manual values", async () => {
+		const recorded = await renderHarness();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		await fireEvent.press(screen.getByRole("radio", { name: "Tomorrow" }));
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
+		await fireEvent.changeText(screen.getByLabelText("Time"), "09:00");
+		await fireEvent.press(screen.getByRole("button", { name: "Set priority" }));
+		await fireEvent.press(screen.getByRole("radio", { name: "P2" }));
+
+		expect(recorded.at(-1)).toEqual({
+			dueDate: "2026-11-23",
+			dueTime: "09:00",
+			priority: 2,
+		});
+		expect(screen.getByRole("radio", { name: "P2" })).toBeChecked();
+	});
+
+	it.each([
+		["Today", "2026-11-22", "2026-11-22"],
+		["Tomorrow", "2026-11-22", "2026-11-23"],
+		["This weekend", "2026-11-22", "2026-11-28"],
+		["Next week", "2026-11-22", "2026-11-23"],
+		["This weekend", "2026-11-28", "2026-11-28"],
+		["Next week", "2026-11-28", "2026-11-30"],
+		["Next week", "2026-11-23", "2026-11-30"],
+	])(
+		"REQ-005 AC-24 date shortcuts follow the parser rules (%s from %s)",
+		async (label, today, expected) => {
+			const { onManualChange } = await renderSheet({ today });
+
+			await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+			await fireEvent.press(screen.getByRole("radio", { name: label }));
+
+			expect(onManualChange).toHaveBeenLastCalledWith({ dueDate: expected });
+		},
+	);
+
+	it("REQ-005 AC-24 the date shortcuts show their details", async () => {
+		await renderSheet({ today: "2026-11-22" });
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		const group = screen.getByRole("radiogroup", { name: "Due date" });
+
+		expect(within(group).getByText("Sun")).toBeOnTheScreen();
+		expect(within(group).getByText("Mon")).toBeOnTheScreen();
+		expect(within(group).getByText("Sat")).toBeOnTheScreen();
+		expect(within(group).getByText("23 Nov")).toBeOnTheScreen();
+	});
+
+	it("REQ-005 AC-24 No date removes the date and its time", async () => {
+		const recorded = await renderHarness({
+			dueDate: "2026-11-23",
+			dueTime: "09:00",
+			priority: 2,
+		});
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		await fireEvent.press(screen.getByRole("radio", { name: "No date" }));
+
+		expect(recorded.at(-1)).toEqual({ dueDate: "none", priority: 2 });
+	});
+
+	it("REQ-005 AC-24 clearing the time gives dueTime none and an invalid time is not set", async () => {
+		const manual: ManualFields = { dueDate: "2026-11-23", dueTime: "09:00" };
+		const { onManualChange } = await renderSheet({ manual });
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		const time = screen.getByLabelText("Time");
+
+		await fireEvent.changeText(time, "25:00");
+		await fireEvent.changeText(time, "9:6");
+		await fireEvent.changeText(time, "ab");
+		expect(onManualChange).not.toHaveBeenCalled();
+
+		await fireEvent.changeText(time, "9:05");
+		expect(onManualChange).toHaveBeenLastCalledWith({
+			dueDate: "2026-11-23",
+			dueTime: "09:05",
+		});
+
+		await fireEvent.changeText(time, "");
+		expect(onManualChange).toHaveBeenLastCalledWith({
+			dueDate: "2026-11-23",
+			dueTime: "none",
+		});
+		expect(onManualChange).toHaveBeenCalledTimes(2);
+	});
+
+	it("REQ-005 AC-24 the time field is disabled until a date is set", async () => {
+		const openDate = () =>
+			fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+
+		const { unmount: unmountEmpty } = await render(
+			<QuickAddSheetWith manual={{}} chips={[]} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time")).toBeDisabled();
+		unmountEmpty();
+
+		const { unmount: unmountDated } = await render(
+			<QuickAddSheetWith manual={{ dueDate: "2026-11-23" }} chips={[]} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time")).toBeEnabled();
+		unmountDated();
+
+		const { unmount: unmountParsed } = await render(
+			<QuickAddSheetWith manual={{}} chips={M6_CHIPS} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time")).toBeEnabled();
+		unmountParsed();
+
+		await render(
+			<QuickAddSheetWith manual={{ dueDate: "none" }} chips={M6_CHIPS} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time")).toBeDisabled();
+	});
+
+	it("the date and priority buttons open one picker at a time", async () => {
+		await renderSheet();
+		const setDate = () => screen.getByRole("button", { name: "Set date" });
+		const setPriority = () =>
+			screen.getByRole("button", { name: "Set priority" });
+
+		await fireEvent.press(setDate());
+		expect(setDate().props.accessibilityState).toMatchObject({
+			expanded: true,
+		});
+		expect(
+			screen.getByRole("radiogroup", { name: "Due date" }),
+		).toBeOnTheScreen();
+
+		await fireEvent.press(setPriority());
+		expect(
+			screen.queryByRole("radiogroup", { name: "Due date" }),
+		).not.toBeOnTheScreen();
+		expect(
+			screen.getByRole("radiogroup", { name: "Priority" }),
+		).toBeOnTheScreen();
+		expect(setDate().props.accessibilityState).toMatchObject({
+			expanded: false,
+		});
+
+		await fireEvent.press(setPriority());
+		expect(screen.queryByRole("radiogroup")).not.toBeOnTheScreen();
+		expect(
+			screen.queryByRole("button", { name: "Set label" }),
+		).not.toBeOnTheScreen();
+		expect(
+			screen.queryByRole("button", { name: "Set reminder" }),
+		).not.toBeOnTheScreen();
+	});
+
+	it("Close sheet and escape cancel", async () => {
+		const { onCancel, onSubmit } = await renderSheet();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Close sheet" }));
+		expect(onCancel).toHaveBeenCalledTimes(1);
+
+		await fireEvent(screen.getByTestId("sheet-surface"), "accessibilityEscape");
+		expect(onCancel).toHaveBeenCalledTimes(2);
+
+		expect(
+			screen.queryByRole("button", { name: "Cancel" }),
+		).not.toBeOnTheScreen();
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("a closed sheet shows no header", async () => {
+		await renderSheet({ open: false });
+
+		expect(screen.queryByText("New task")).not.toBeOnTheScreen();
+	});
+
+	it("an empty title disables Add task", async () => {
+		const empty = await renderSheet({
+			text: "   ",
+			segments: [{ text: "   ", kind: null }],
+		});
+		expect(screen.getByRole("button", { name: "Add task" })).toBeDisabled();
+		await fireEvent(input(), "submitEditing");
+		expect(empty.onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("a pending sheet disables Add task", async () => {
+		const pending = await renderSheet({ pending: true });
+		expect(screen.getByRole("button", { name: "Add task" })).toBeDisabled();
+		await fireEvent(input(), "submitEditing");
+		expect(pending.onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("a title that differs from its segments still submits", async () => {
+		const stale = await renderSheet({
+			text: "Buy milk now",
+			segments: [{ text: "Buy milk", kind: null }],
+		});
+		expect(screen.getByRole("button", { name: "Add task" })).toBeEnabled();
+		await fireEvent(input(), "submitEditing");
+		expect(stale.onSubmit).toHaveBeenCalledTimes(1);
+	});
+
+	it("a ready sheet submits from the button and from the keyboard", async () => {
+		const ready = await renderSheet();
+		const add = screen.getByRole("button", { name: "Add task" });
+		expect(add).toBeEnabled();
+
+		await fireEvent.press(add);
+		await fireEvent(input(), "submitEditing");
+
+		expect(ready.onSubmit).toHaveBeenCalledTimes(2);
+	});
+
+	it("REQ-005 typing reports the text; a pasted line break becomes a space", async () => {
+		const { onTextChange } = await renderSheet();
+
+		await fireEvent.changeText(input(), "Buy milk now");
+		expect(onTextChange).toHaveBeenLastCalledWith("Buy milk now");
+
+		await fireEvent.changeText(input(), "Buy\nmilk\r\nnow");
+		expect(onTextChange).toHaveBeenLastCalledWith("Buy milk  now");
+	});
+
+	it("the hint, the shortcut badge and an error show as given", async () => {
+		const { unmount } = await render(
+			<QuickAddSheetWith
+				manual={{}}
+				chips={[]}
+				shortcutBadge="Ctrl or Cmd + Shift + A"
+				error="Could not add the task."
+			/>,
+		);
+		expect(screen.getByText(HINT)).toBeOnTheScreen();
+		expect(screen.getByText("Ctrl or Cmd + Shift + A")).toBeOnTheScreen();
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Could not add the task.",
+		);
+		unmount();
+
+		await renderSheet();
+		expect(screen.queryByText("Ctrl or Cmd + Shift + A")).not.toBeOnTheScreen();
+		expect(screen.queryByRole("alert")).not.toBeOnTheScreen();
+	});
+});
+
+function QuickAddSheetWith(
+	over: Pick<QuickAddSheetProps, "manual" | "chips"> &
+		Partial<QuickAddSheetProps>,
+) {
+	return (
+		<QuickAddSheet
+			open
+			text="Buy milk"
+			segments={[{ text: "Buy milk", kind: null }]}
+			showTime
+			today="2026-11-22"
+			hintText={HINT}
+			pending={false}
+			onTextChange={jest.fn()}
+			onManualChange={jest.fn()}
+			onSubmit={jest.fn()}
+			onCancel={jest.fn()}
+			{...over}
+		/>
+	);
+}
