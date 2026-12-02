@@ -565,6 +565,34 @@ test("REQ-005 an undated or later add shows Added for 4 s", async () => {
 	expect(again.result.current.added).toBeNull();
 });
 
+test("REQ-005 closing while submit waits for the parse leaves the next dialog usable", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.submit();
+	expect(s.result.current.view.pending).toBe(true);
+	expect(s.create.mock.calls).toEqual([]);
+	act(() => s.result.current.view.onCancel());
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	act(() => s.result.current.show());
+	expect(s.result.current.view.pending).toBe(false);
+	expect(s.create.mock.calls).toEqual([]);
+
+	s.type("Buy milk p2");
+	await s.settle(s.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Buy milk p2", {
+			title: "Buy milk",
+			priority: 2,
+			tokens: [{ kind: "priority", start: 9, end: 11 }],
+		}),
+	});
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([[{ title: "Buy milk", priority: 2 }]]);
+});
+
 test("REQ-005 close calls cancelParse", () => {
 	const s = setup(M6_CAPS);
 	s.type("Pay rent p1");

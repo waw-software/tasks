@@ -267,7 +267,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			}
 			const reply = await flight.promise;
 			if (!mountedRef.current || sessionRef.current !== session) {
-				pendingRef.current = false;
+				finish();
 				return;
 			}
 			view = reply.ok && reply.value.text === submitted ? reply.value : null;
