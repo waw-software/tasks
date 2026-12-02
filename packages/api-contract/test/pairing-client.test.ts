@@ -33,19 +33,29 @@ function issued(link: string) {
 	});
 }
 
-type Sent = { url: string; init: DeviceRequestInit<AbortSignal> };
+type Sent = { url: string; init: DeviceRequestInit<null> };
 
 /** A fake RequestFn that records each request and answers `answer`, or throws. */
 function fake(answer: () => ConnectReply | Promise<ConnectReply>) {
 	const sent: Sent[] = [];
-	const request: RequestFn<AbortSignal> = async (url, init) => {
+	const request: RequestFn<null> = async (url, init) => {
 		sent.push({ url, init });
 		return answer();
 	};
 	return { request, sent };
 }
 
-const signal = new AbortController().signal;
+const signal = null;
+
+/** The console, reached without DOM or Node types in this package's tsconfig. */
+const output = (
+	globalThis as unknown as {
+		console: Record<
+			"log" | "info" | "warn" | "error" | "debug",
+			(...args: unknown[]) => void
+		>;
+	}
+).console;
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -173,7 +183,7 @@ describe("issuePairingLink", () => {
 
 	it("REQ-007 a failed request is unreachable and no failure or console line carries the link", async () => {
 		const spies = (["log", "info", "warn", "error", "debug"] as const).map(
-			(method) => vi.spyOn(console, method).mockImplementation(() => {}),
+			(method) => vi.spyOn(output, method).mockImplementation(() => {}),
 		);
 		const failing = fake(() => {
 			throw new Error(`fetch failed ${HOST_LINK}`);
