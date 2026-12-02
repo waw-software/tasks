@@ -2,6 +2,8 @@
 // own store, transport, abort controller and clock.
 import {
 	type ConnectionView,
+	type PairingBridge,
+	type PairingResult,
 	type QuickAddTasks,
 	type ConnectResult,
 	capabilityKey,
@@ -24,6 +26,7 @@ import type {
 	Transport,
 } from "./connection-types.js";
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
+import { issuePairingLink } from "./pairing-client.js";
 import {
 	createTask,
 	fetchToday,
@@ -64,7 +67,10 @@ function carriesToken(value: unknown, token: string): boolean {
 	return false;
 }
 
-export type QuickAddConnection = ClientConnection & { tasks: QuickAddTasks };
+export type QuickAddConnection = ClientConnection & {
+	tasks: QuickAddTasks;
+	pairing: PairingBridge;
+};
 
 export function createClientConnection<S extends ConnectSignal>(opts: {
 	store: CredentialStore;
@@ -311,6 +317,16 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 						createTask(request, signal, serverUrl, auth, input),
 					{ refuseToken: true },
 				),
+		}),
+
+		pairing: Object.freeze<PairingBridge>({
+			// `limited` of a 429 passes through `bound` unchanged.
+			issue: () =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						issuePairingLink(request, signal, serverUrl, auth),
+					{ refuseToken: true },
+				) as Promise<PairingResult>,
 		}),
 
 		load: () =>
