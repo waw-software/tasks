@@ -32,8 +32,17 @@ function shownLink(page: Page): Promise<string | null> {
 	}, LINK_PATTERN);
 }
 
-function tokenOf(link: string): string | null {
-	return new URLSearchParams(new URL(link).hash.slice(1)).get("token");
+/** Parses the shown link; a failure never quotes it (a TypeError would hold it as `input`). */
+function parsedLink(link: string): URL {
+	const url = URL.parse(link);
+	if (url === null) {
+		throw new Error("the shown pairing link does not parse");
+	}
+	return url;
+}
+
+function tokenOf(url: URL): string | null {
+	return new URLSearchParams(url.hash.slice(1)).get("token");
 }
 
 /** Redeems a pairing token; returns the status only (a 201 body holds a device credential). */
@@ -109,11 +118,12 @@ test("REQ-007 AC-28 web: open Pair a phone, the shown link redeems once, the sec
 		if (link === null) {
 			throw new Error("no pairing link in the dialog");
 		}
+		const url = parsedLink(link);
 		expect(
-			new URL(link).host === new URL(origin).host,
+			url.host === new URL(origin).host,
 			"the link names this server",
 		).toBe(true);
-		const token = tokenOf(link);
+		const token = tokenOf(url);
 		if (token === null) {
 			throw new Error("the pairing link has no token");
 		}
@@ -150,7 +160,7 @@ test("REQ-007 New code gives another link", async () => {
 			.toBe(true);
 
 		const second = await shownLink(page);
-		const token = second === null ? null : tokenOf(second);
+		const token = second === null ? null : tokenOf(parsedLink(second));
 		if (token === null) {
 			throw new Error("no token in the new pairing link");
 		}

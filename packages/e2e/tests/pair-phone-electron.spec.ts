@@ -40,8 +40,17 @@ function shownLink(win: Page): Promise<string | null> {
 		});
 }
 
-function tokenOf(link: string): string | null {
-	return new URLSearchParams(new URL(link).hash.slice(1)).get("token");
+/** Parses the shown link; a failure never quotes it (a TypeError would hold it as `input`). */
+function parsedLink(link: string): URL {
+	const url = URL.parse(link);
+	if (url === null) {
+		throw new Error("the shown pairing link does not parse");
+	}
+	return url;
+}
+
+function tokenOf(url: URL): string | null {
+	return new URLSearchParams(url.hash.slice(1)).get("token");
 }
 
 /** POSTs the token to the redeem endpoint and returns the status alone. */
@@ -92,7 +101,7 @@ test("REQ-007 AC-28 desktop: the same through the bridge: the shown link redeems
 
 			const link = await shownLink(win);
 			expect(link !== null, "the dialog shows a pairing link").toBe(true);
-			const token = link === null ? null : tokenOf(link);
+			const token = link === null ? null : tokenOf(parsedLink(link));
 			expect(token !== null, "the link carries a token").toBe(true);
 
 			expect(await redeem(origin, token ?? ""), "the first redeem").toBe(201);

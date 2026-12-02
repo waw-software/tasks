@@ -1424,6 +1424,27 @@ test("REQ-010 AC-34 desktop: Pair a phone only with the pairing bridge and quick
 		bridge,
 	);
 	expect(button("Pair a phone")).not.toBeNull();
+	cleanup();
+
+	// Today is not needed: quick-add alone, in the limited shell, is enough.
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection(["connect", "quick-add"], true))] })
+			.adapter,
+		bridge,
+	);
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).not.toBeNull();
+});
+
+test("REQ-010 AC-34 web: Pair a phone shows with quick-add even without today", async () => {
+	await openPairing(
+		fakeAdapter({ load: [ok(connection(["connect", "quick-add"], true))] })
+			.adapter,
+		fakePairing([]).bridge,
+	);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).not.toBeNull();
 });
 
 test("REQ-007 AC-28 Pair a phone opens the dialog titled Pair a phone with the issued code", async () => {
@@ -1509,7 +1530,10 @@ test("REQ-007 a pairing 401 shows the dialog's error and keeps the shell without
 	expect(
 		within(pairDialog()).getByText(PAIRING_ERROR_TEXT.unauthorized ?? ""),
 	).not.toBeNull();
-	expect(heading()).toBe("WAW Tasks");
+	// The open dialog has an h1 of its own, so the shell's is found by name.
+	expect(
+		screen.queryByRole("heading", { level: 1, name: "WAW Tasks" }),
+	).not.toBeNull();
 	expect(calls).not.toContain("recheck");
 });
 
