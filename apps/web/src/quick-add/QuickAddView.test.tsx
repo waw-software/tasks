@@ -72,7 +72,9 @@ function toggle(name: string): HTMLElement {
 	return screen.getByRole("button", { name });
 }
 
-function fromFixture(fixture: QuickAddFixture): Partial<QuickAddViewProps> {
+function fromFixture(
+	fixture: QuickAddFixture,
+): Pick<QuickAddViewProps, "text" | "segments" | "chips" | "showTime"> {
 	return {
 		text: fixture.text,
 		segments: fixture.segments,

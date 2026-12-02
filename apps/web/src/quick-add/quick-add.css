@@ -43,6 +43,38 @@
 	outline: none;
 }
 
+.waw-quick-add-toggle {
+	background-color: var(--waw-bg);
+	color: var(--waw-ink);
+	border: var(--waw-edge-width) solid var(--waw-edge);
+	cursor: pointer;
+}
+
+.waw-quick-add-toggle[aria-expanded="true"] {
+	border-color: var(--waw-edge-open);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.waw-quick-add-toggle:hover {
+		background-color: var(--waw-bg-hover);
+	}
+}
+
+/* After hover, so that pressed wins. */
+.waw-quick-add-toggle:active {
+	background-color: var(--waw-bg-active);
+}
+
+.waw-quick-add-toggle:focus-visible {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-quick-add-time:focus-visible {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
 .waw-quick-add-input::selection {
 	color: var(--qa-ink);
 	background: var(--qa-selection);
