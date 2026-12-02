@@ -1,7 +1,12 @@
 // A sandboxed preload can require only `electron`, so the contract is a type-only import.
-import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
+import type {
+	DesktopBridge,
+	PairingBridge,
+	QuickAddTasks,
+} from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
+	PAIRING_CHANNELS,
 	QUICK_ADD_CHANNELS,
 	TASKS_CHANNELS,
 } from "./channels";
@@ -17,6 +22,7 @@ export type Listen = (
 /** The desktop bridge with the quick-add task calls and the quick-add request. */
 export type DesktopQuickAddBridge = DesktopBridge & {
 	tasks: QuickAddTasks;
+	pairing: PairingBridge;
 	onQuickAddRequest(listener: () => void): () => void;
 };
 
@@ -48,6 +54,9 @@ export function createBridge(
 			parse: (body) => forward(TASKS_CHANNELS.parse, body),
 			cancelParse: () => forward(TASKS_CHANNELS.cancelParse),
 			create: (input) => forward(TASKS_CHANNELS.create, input),
+		}),
+		pairing: Object.freeze<PairingBridge>({
+			issue: () => forward(PAIRING_CHANNELS.issue),
 		}),
 		onQuickAddRequest: (listener) => {
 			current?.();
