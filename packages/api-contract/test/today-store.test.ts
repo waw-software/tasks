@@ -14,6 +14,8 @@ function task(id: string, extra: Partial<TaskView> = {}): TaskView {
 		title: `Task ${id}`,
 		priority: 4,
 		dueDate: "2026-11-29",
+		dueTime: null,
+		recurrence: null,
 		completedAt: null,
 		createdAt: "2026-11-20T09:00:00.000Z",
 		...extra,
