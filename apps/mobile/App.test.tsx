@@ -68,7 +68,10 @@ const restored = {
 	ok: true,
 	value: {
 		serverUrl: "https://tasks.example",
-		health: { apiVersion: 1, capabilities: ["connect", "today"] },
+		health: {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add"],
+		},
 		persisted: true,
 		limitedAccepted: false,
 	},

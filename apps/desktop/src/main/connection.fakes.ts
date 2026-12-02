@@ -19,7 +19,7 @@ export const MINTED = {
 export const PAIRING_LINK = `https://tasks.example.test/pair#token=waw_pair_${"P".repeat(43)}`;
 export const HEALTH_FULL: HealthResponse = {
 	apiVersion: 1,
-	capabilities: ["connect", "today"],
+	capabilities: ["connect", "today", "quick-add"],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };
 

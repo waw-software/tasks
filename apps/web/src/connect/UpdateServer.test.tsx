@@ -40,13 +40,18 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Connecting new devices", "Today view"]);
+	).toEqual(["Connecting new devices", "Today view", "Quick add"]);
 	expect(container.querySelector("pre")?.textContent).toBe(
 		"docker compose pull\ndocker compose up -d",
 	);
 
 	rerender(
-		view({ health: { apiVersion: 1, capabilities: ["connect", "today"] } }),
+		view({
+			health: {
+				apiVersion: 1,
+				capabilities: ["connect", "today", "quick-add"],
+			},
+		}),
 	);
 
 	expect(screen.queryByText("Waiting for the update")).toBeNull();
@@ -61,7 +66,20 @@ test("REQ-010 AC-35 an M4 server lists Today view", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Today view"]);
+	).toEqual(["Today view", "Quick add"]);
+});
+
+test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update screen", () => {
+	render(
+		view({ health: { apiVersion: 1, capabilities: ["connect", "today"] } }),
+	);
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toEqual(["Quick add"]);
 });
 
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {
