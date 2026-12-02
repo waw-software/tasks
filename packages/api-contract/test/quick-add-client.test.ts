@@ -996,6 +996,65 @@ describe("taskInputOf", () => {
 			priority: 1,
 		});
 	});
+
+	it.each<[string, string, ParseView, NewTaskInput]>([
+		[
+			"a double space before a project",
+			"Buy  milk #Home",
+			view({
+				text: "Buy  milk #Home",
+				title: "Buy milk #Home",
+				project: "Home",
+				tokens: [{ kind: "project", start: 10, end: 15 }],
+			}),
+			{ title: "Buy milk #Home" },
+		],
+		[
+			"a double space that makes the text 501 units",
+			`${"a".repeat(250)}  ${"a".repeat(249)}`,
+			view({
+				text: `${"a".repeat(250)}  ${"a".repeat(249)}`,
+				title: `${"a".repeat(250)} ${"a".repeat(249)}`,
+			}),
+			{ title: `${"a".repeat(250)} ${"a".repeat(249)}` },
+		],
+	])(
+		"a current parse collapses spaces even with no token removed: %s",
+		(_name, text, parsed, expected) => {
+			expect(taskInputOf(parsed, text, {}, m6(), true)).toStrictEqual(expected);
+		},
+	);
+
+	it.each<[string, Parameters<typeof taskInputOf>[2], NewTaskInput]>([
+		["no manual fields", {}, { title: "Call the doctor at 9am" }],
+		[
+			"a manual time only",
+			{ dueTime: "18:30" },
+			{ title: "Call the doctor at 9am" },
+		],
+		["No time", { dueTime: "none" }, { title: "Call the doctor" }],
+		["No date", { dueDate: "none" }, { title: "Call the doctor" }],
+		[
+			"a manual date",
+			{ dueDate: "2026-12-04" },
+			{ title: "Call the doctor", dueDate: "2026-12-04", dueTime: "09:00" },
+		],
+	])(
+		"REQ-005 AC-23 a parsed time with no date stays in the title: %s",
+		(_name, manual, expected) => {
+			const text = "Call the doctor at 9am";
+			const parsed = view({
+				text,
+				title: "Call the doctor",
+				dueTime: "09:00",
+				tokens: [{ kind: "time", start: 16, end: 22 }],
+			});
+
+			expect(taskInputOf(parsed, text, manual, m6(), true)).toStrictEqual(
+				expected,
+			);
+		},
+	);
 });
 
 describe("scheduleTextOf", () => {
