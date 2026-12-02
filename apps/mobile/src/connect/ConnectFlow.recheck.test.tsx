@@ -25,7 +25,10 @@ const SERVER = "https://tasks.example";
 // A synthetic credential: shaped like a real one, accepted by no server.
 const SAVED_TOKEN = `waw_dev_${"S".repeat(43)}`;
 const ID = "11111111-1111-4111-8111-111111111111";
-const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
+const HEALTH = {
+	apiVersion: 1,
+	capabilities: ["connect", "today", "quick-add"],
+};
 const REVOKE = `DELETE /tokens/${ID}`;
 const SAVED_ITEM = JSON.stringify({
 	v: 1,

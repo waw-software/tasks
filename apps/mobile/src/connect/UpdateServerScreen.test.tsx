@@ -9,7 +9,7 @@ function props(
 	overrides: Partial<UpdateServerScreenProps> = {},
 ): UpdateServerScreenProps {
 	return {
-		health: { apiVersion: 1, capabilities: ["connect", "today"] },
+		health: { apiVersion: 1, capabilities: ["connect", "today", "quick-add"] },
 		appApiVersion: 2,
 		pending: false,
 		onRetry: jest.fn(),
@@ -67,6 +67,23 @@ describe("UpdateServerScreen", () => {
 
 		expect(screen.getByText("Waiting for the update")).toBeOnTheScreen();
 		expect(screen.getByText("Today view")).toBeOnTheScreen();
+		expect(screen.getByText("Quick add")).toBeOnTheScreen();
+		expect(screen.queryByText("Connecting new devices")).toBeNull();
+	});
+
+	it("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update screen", async () => {
+		await render(
+			<UpdateServerScreen
+				{...props({
+					health: { apiVersion: 1, capabilities: ["connect", "today"] },
+					appApiVersion: 1,
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Waiting for the update")).toBeOnTheScreen();
+		expect(screen.getByText("Quick add")).toBeOnTheScreen();
+		expect(screen.queryByText("Today view")).toBeNull();
 		expect(screen.queryByText("Connecting new devices")).toBeNull();
 	});
 

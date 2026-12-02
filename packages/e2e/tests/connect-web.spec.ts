@@ -399,7 +399,7 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 			await withRestartedServer(
 				databaseUrl,
 				origin,
-				["connect", "today"],
+				["connect", "today", "quick-add"],
 				async () => {
 					await page
 						.getByRole("button", { name: "Check again", exact: true })
@@ -433,6 +433,37 @@ test("REQ-010 AC-35 an M4 server lists Today view", async ({ page }) => {
 			await expectLimitedShell(page);
 		},
 		{ capabilities: ["connect"] },
+	);
+});
+
+test("REQ-010 AC-35 an M5 server lists Quick add; continue opens the limited shell with Today", async ({
+	page,
+}) => {
+	await withSetupServer(
+		async ({ origin, setupCode }) => {
+			const token = await claim(origin, setupCode);
+			await signIn(page, origin, token);
+
+			await expect(updateHeading(page)).toBeVisible();
+			await expect(shellHeading(page)).toHaveCount(0);
+			await expect(page.getByText("Waiting for the update")).toBeVisible();
+			await expect(page.getByText("Quick add", { exact: true })).toBeVisible();
+			await expect(page.getByText("Today view", { exact: true })).toHaveCount(
+				0,
+			);
+
+			await page
+				.getByRole("button", {
+					name: "Continue with limited features",
+					exact: true,
+				})
+				.click();
+			await expectLimitedShell(page);
+			await expect(
+				page.getByRole("heading", { level: 2, name: "Today", exact: true }),
+			).toBeVisible();
+		},
+		{ capabilities: ["connect", "today"] },
 	);
 });
 

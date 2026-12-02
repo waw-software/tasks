@@ -25,7 +25,10 @@ const PAIRING_TOKEN = `waw_pair_${"P".repeat(43)}`;
 const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
 const TOKENS = [SAVED_TOKEN, TYPED_TOKEN, NEW_TOKEN, PAIRING_TOKEN];
 const ID = "11111111-1111-4111-8111-111111111111";
-const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
+const HEALTH = {
+	apiVersion: 1,
+	capabilities: ["connect", "today", "quick-add"],
+};
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({
 	v: 1,

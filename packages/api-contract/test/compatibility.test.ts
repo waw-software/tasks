@@ -26,13 +26,30 @@ describe("client compatibility policy", () => {
 	});
 
 	it.each([
-		{ capabilities: [], needsUpdate: true, missing: ["connect", "today"] },
-		{ capabilities: ["connect", "today"], needsUpdate: false, missing: [] },
-		{ capabilities: ["connect"], needsUpdate: true, missing: ["today"] },
+		{
+			capabilities: [],
+			needsUpdate: true,
+			missing: ["connect", "today", "quick-add"],
+		},
+		{
+			capabilities: ["connect", "today"],
+			needsUpdate: true,
+			missing: ["quick-add"],
+		},
+		{
+			capabilities: ["connect", "today", "quick-add"],
+			needsUpdate: false,
+			missing: [],
+		},
+		{
+			capabilities: ["connect"],
+			needsUpdate: true,
+			missing: ["today", "quick-add"],
+		},
 		{
 			capabilities: ["future-x"],
 			needsUpdate: true,
-			missing: ["connect", "today"],
+			missing: ["connect", "today", "quick-add"],
 		},
 	])(
 		"REQ-010 AC-35 a server without a known capability needs an update: $capabilities",
@@ -46,13 +63,13 @@ describe("client compatibility policy", () => {
 	it("REQ-010 AC-35 triggers on a lower API version", () => {
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 1, capabilities: ["connect", "today"] },
+				{ apiVersion: 1, capabilities: ["connect", "today", "quick-add"] },
 				2,
 			),
 		).toBe(true);
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 2, capabilities: ["connect", "today"] },
+				{ apiVersion: 2, capabilities: ["connect", "today", "quick-add"] },
 				1,
 			),
 		).toBe(false);
@@ -133,7 +150,7 @@ describe("client compatibility policy", () => {
 				ack,
 				url: origin,
 				version: 1,
-				list: ["connect", "today"],
+				list: ["connect", "today", "quick-add"],
 				want: stale,
 			},
 			{
@@ -158,5 +175,14 @@ describe("client compatibility policy", () => {
 		for (const name of KNOWN_CAPABILITIES) {
 			expect(CAPABILITY_LABELS[name], name).toMatch(/\S/);
 		}
+	});
+
+	it("REQ-010 AC-35 knows quick-add as Quick add", () => {
+		expect(KNOWN_CAPABILITIES).toEqual(["connect", "today", "quick-add"]);
+		expect(CAPABILITY_LABELS).toEqual({
+			connect: "Connecting new devices",
+			today: "Today view",
+			"quick-add": "Quick add",
+		});
 	});
 });

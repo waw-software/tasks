@@ -15,7 +15,10 @@ const OLD_TOKEN = `waw_dev_${"L".repeat(43)}`;
 const PAIRING_TOKEN = `waw_pair_${"P".repeat(43)}`;
 const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
 const NEW_ID = "11111111-1111-4111-8111-111111111111";
-const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
+const HEALTH = {
+	apiVersion: 1,
+	capabilities: ["connect", "today", "quick-add"],
+};
 const SIGNED_OUT = { ok: true, value: null };
 const VIEW = {
 	serverUrl: SERVER,

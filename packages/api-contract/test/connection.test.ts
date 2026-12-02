@@ -13,7 +13,10 @@ const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c";
 const OWNER_TOKEN = "waw_dev_ownerownerownerownerownerownerownerownerown";
 const DEVICE_TOKEN = "waw_dev_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL01_-9";
 const ORIGIN = "https://tasks.example.com";
-const HEALTH = { apiVersion: 1, capabilities: ["connect", "today"] };
+const HEALTH = {
+	apiVersion: 1,
+	capabilities: ["connect", "today", "quick-add"],
+};
 const SAVED: StoredConnection = {
 	serverUrl: ORIGIN,
 	token: DEVICE_TOKEN,
