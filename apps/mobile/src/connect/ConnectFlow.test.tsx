@@ -37,7 +37,7 @@ import type { SecureStoreApi } from "./types";
 
 // What the first screen reads from react-native, loaded with the file rather than in the
 // first test (seconds on a cold, loaded runner). The first test lists any export missing
-// here. Animated is read by the top-level beforeEach, before the first test records.
+// here. Animated is first read by the top-level beforeEach below.
 void [
 	AccessibilityInfo,
 	Animated,
@@ -422,12 +422,14 @@ function exposedStrings(node: unknown): string[] {
 const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
 let consoles: jest.SpyInstance[] = [];
 
-// The first test records from its first hook on: the hook below reads Animated.
-const readInFirstTest = new Set<string>();
-let firstTestStarted = false;
+const FIRST_SCREEN_READS =
+	"REQ-007 AC-28: the first screen reads no react-native export that the file did not load";
+
+// The first-screen test records from its first hook on: the hook below reads Animated.
+let readInFirstTest = new Set<string>();
 beforeEach(() => {
-	if (firstTestStarted) return;
-	firstTestStarted = true;
+	if (!expect.getState().currentTestName?.endsWith(FIRST_SCREEN_READS)) return;
+	readInFirstTest = new Set<string>();
 	recordReads(readInFirstTest);
 });
 
@@ -452,7 +454,7 @@ afterEach(() => {
 
 describe("ConnectFlow at start", () => {
 	// This must stay the first test of the file: it records the file's first test from its first hook on.
-	it("REQ-007 AC-28: the first screen reads no react-native export that the file did not load", async () => {
+	it(FIRST_SCREEN_READS, async () => {
 		try {
 			await open({ item: SAVED_ITEM });
 			expectShell();
