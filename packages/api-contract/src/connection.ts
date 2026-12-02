@@ -156,6 +156,10 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 					}),
 				{ cancel: own === undefined ? current.signal : own.signal },
 			);
+			// A call whose session ended while it ran gives nothing to the caller.
+			if (quit.signal.aborted || current.signal.aborted) {
+				return { ok: false, error: "unreachable" };
+			}
 			return options?.refuseToken === true &&
 				result.ok &&
 				carriesToken(result.value, credential.token)
