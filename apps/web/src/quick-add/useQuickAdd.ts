@@ -48,6 +48,8 @@ export type UseQuickAddOptions = {
 export type QuickAdd = {
 	open: boolean;
 	show(): void;
+	/** Counts every show(); the dialog focuses its field on each. */
+	focusRequest: number;
 	view: QuickAddViewProps;
 	added: string | null;
 };
@@ -129,6 +131,8 @@ function finalChips(
 
 export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	const [open, setOpen] = useState(false);
+	const openRef = useRef(false);
+	const [focusRequest, setFocusRequest] = useState(0);
 	const [text, setText] = useState("");
 	const [manual, setManual] = useState<ManualFields>({});
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -205,9 +209,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	};
 
 	const show = () => {
+		setFocusRequest((count) => count + 1);
+		// Already open: the draft stays and only the focus is requested.
+		if (openRef.current) return;
 		sessionRef.current += 1;
 		supersedeParse();
 		reset();
+		openRef.current = true;
 		setOpen(true);
 	};
 
@@ -236,6 +244,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		void optionsRef.current.tasks.cancelParse();
 		supersedeParse();
 		reset();
+		openRef.current = false;
 		setOpen(false);
 	};
 
@@ -311,6 +320,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			if (sameSession) {
 				supersedeParse();
 				reset();
+				openRef.current = false;
 				setOpen(false);
 			}
 			showAdded(result.value);
@@ -364,5 +374,5 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		},
 		onCancel,
 	};
-	return { open, show, view, added };
+	return { open, show, focusRequest, view, added };
 }
