@@ -8,6 +8,11 @@ import type {
 } from "@waw/api-contract/today";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+	DESKTOP_SHORTCUT_BADGE,
+	DESKTOP_SHORTCUT_HINT,
+	QUICK_ADD_HINT,
+} from "./QuickAddView.tsx";
+import {
 	ADDED_MS,
 	FAILED_TEXT,
 	TITLE_ERROR_TEXT,
@@ -118,7 +123,7 @@ function fakeTasks() {
 	return { tasks, parse, create, cancelParse, parses, creates };
 }
 
-function setup(caps: string[]) {
+function setup(caps: string[], extra: { shortcutHint?: boolean } = {}) {
 	const fake = fakeTasks();
 	const onAdded = vi.fn((_task: TaskView) => {});
 	const onUnauthorized = vi.fn(async () => {});
@@ -129,6 +134,7 @@ function setup(caps: string[]) {
 			today: () => TODAY,
 			onAdded,
 			onUnauthorized,
+			...extra,
 		}),
 	);
 	act(() => hook.result.current.show());
@@ -155,6 +161,18 @@ function setup(caps: string[]) {
 		settle,
 	};
 }
+
+test("REQ-005 AC-25 with shortcutHint the dialog shows the desktop hint and the shortcut badge; without it the web hint and no badge", () => {
+	const desktop = setup(M6_CAPS, { shortcutHint: true });
+	expect(desktop.result.current.view.hintText).toBe(DESKTOP_SHORTCUT_HINT);
+	expect(desktop.result.current.view.shortcutBadge).toBe(
+		DESKTOP_SHORTCUT_BADGE,
+	);
+
+	const web = setup(M6_CAPS);
+	expect(web.result.current.view.hintText).toBe(QUICK_ADD_HINT);
+	expect("shortcutBadge" in web.result.current.view).toBe(false);
+});
 
 test("REQ-010 AC-34 no parse call without quick-add", () => {
 	const s = setup(PLAIN_CAPS);

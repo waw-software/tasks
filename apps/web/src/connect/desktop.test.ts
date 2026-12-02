@@ -1,9 +1,10 @@
-import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
 	createDesktopTasksAdapter,
 	findDesktopBridge,
+	findDesktopQuickAddRequests,
 	findDesktopTasks,
 } from "./desktop.ts";
 
@@ -117,17 +118,22 @@ describe("desktop connect adapter", () => {
 const taskId = "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60";
 const todayQuery = { date: "2026-11-22", tz: "Europe/Kyiv" };
 
-/** Both task calls are spies that answer with the same value. */
+/** Every task call is a spy that answers with the same value. */
 function fakeTasks(answer: () => Promise<never>) {
 	return {
 		today: vi.fn(answer),
 		setCompleted: vi.fn(answer),
-	} satisfies TasksBridge;
+		parse: vi.fn(answer),
+		cancelParse: vi.fn(answer),
+		create: vi.fn(answer),
+	} satisfies QuickAddTasks;
 }
 
-const taskCalls: [keyof TasksBridge, unknown[]][] = [
+const taskCalls: [keyof QuickAddTasks, unknown[]][] = [
 	["today", [todayQuery]],
 	["setCompleted", [taskId, true]],
+	["parse", [{ date: "2026-12-02", text: "Buy milk" }]],
+	["create", [{ title: "Buy milk" }]],
 ];
 
 describe("desktop tasks adapter", () => {
@@ -142,9 +148,15 @@ describe("desktop tasks adapter", () => {
 			{ wawDesktop: { tasks: { today: tasks.today } } },
 			{
 				wawDesktop: {
+					tasks: { today: tasks.today, setCompleted: tasks.setCompleted },
+				},
+			},
+			{
+				wawDesktop: {
 					tasks: { today: "x", setCompleted: tasks.setCompleted },
 				},
 			},
+			{ wawDesktop: { tasks: { ...tasks, create: "x" } } },
 		];
 
 		for (const host of hosts) expect(findDesktopTasks(host)).toBeNull();
@@ -183,4 +195,40 @@ describe("desktop tasks adapter", () => {
 			expect(JSON.stringify(result)).not.toContain("Error");
 		},
 	);
+
+	it("REQ-005 a refused cancelParse resolves undefined", async () => {
+		const adapter = createDesktopTasksAdapter(
+			fakeTasks(async () => {
+				throw new Error(
+					"Error invoking remote method 'waw:tasks:parse-cancel': Error: refused",
+				);
+			}),
+		);
+
+		expect(await adapter.cancelParse()).toBeUndefined();
+	});
+});
+
+describe("desktop quick-add requests", () => {
+	it("REQ-005 AC-25 findDesktopQuickAddRequests is null without onQuickAddRequest", () => {
+		const hosts = [
+			{},
+			{ wawDesktop: {} },
+			{ wawDesktop: { onQuickAddRequest: "x" } },
+		];
+		for (const host of hosts)
+			expect(findDesktopQuickAddRequests(host)).toBeNull();
+
+		const stop = vi.fn();
+		const onQuickAddRequest = vi.fn((_listener: () => void) => stop);
+		const requests = findDesktopQuickAddRequests({
+			wawDesktop: { onQuickAddRequest },
+		});
+		const listener = () => {};
+
+		const unsubscribe = requests?.subscribe(listener);
+
+		expect(onQuickAddRequest.mock.calls).toEqual([[listener]]);
+		expect(unsubscribe).toBe(stop);
+	});
 });
