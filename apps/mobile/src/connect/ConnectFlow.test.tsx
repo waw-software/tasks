@@ -397,6 +397,15 @@ function exposedStrings(node: unknown): string[] {
 const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
 let consoles: jest.SpyInstance[] = [];
 
+// The first test records from its first hook on: the hook below reads Animated.
+const readInFirstTest = new Set<string>();
+let firstTestStarted = false;
+beforeEach(() => {
+	if (firstTestStarted) return;
+	firstTestStarted = true;
+	recordReads(readInFirstTest);
+});
+
 beforeEach(() => {
 	preview = undefined;
 	consoles = CONSOLE.map((name) => jest.spyOn(console, name));
@@ -417,10 +426,8 @@ afterEach(() => {
 });
 
 describe("ConnectFlow at start", () => {
-	// This must stay the first test of the file: it records the file's first render.
+	// This must stay the first test of the file: it records the file's first test from its first hook on.
 	it("REQ-007 AC-28: the first screen reads no react-native export that the file did not load", async () => {
-		const readInRender = new Set<string>();
-		recordReads(readInRender);
 		try {
 			await open({ item: SAVED_ITEM });
 			expectShell();
@@ -429,9 +436,9 @@ describe("ConnectFlow at start", () => {
 		}
 
 		// The probe sees the render's reads at all (it would pass vacuously otherwise).
-		expect(readInRender).toContain("View");
+		expect(readInFirstTest).toContain("View");
 		expect(
-			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+			[...readInFirstTest].filter((name) => !readWithTheFile.has(name)),
 		).toEqual([]);
 	});
 
