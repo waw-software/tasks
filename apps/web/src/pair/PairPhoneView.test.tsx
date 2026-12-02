@@ -232,6 +232,53 @@ describe("PairPhoneView", () => {
 });
 
 describe("PairPhoneDialog", () => {
+	it.each<[PairingResult, string]>([
+		[
+			{ ok: false, error: "invalid-response", limited: true },
+			"Too many open codes. Try again later.",
+		],
+		[
+			{ ok: false, error: "unreachable" },
+			"The server did not answer. Try again.",
+		],
+		[
+			{ ok: false, error: "https-required" },
+			"Open this page over HTTPS to sign in.",
+		],
+		[
+			{ ok: false, error: "csrf-forbidden" },
+			"Sign-in was refused. Reload the page and try again.",
+		],
+		[
+			{ ok: false, error: "unauthorized" },
+			"This token is not valid on this server. It may have been revoked.",
+		],
+		[
+			{ ok: false, error: "invalid-response" },
+			"Something went wrong. Try again.",
+		],
+	])(
+		"REQ-007 a failure shows its sentence in the dialog with New code (%j)",
+		async (result, sentence) => {
+			stubWidth(1440);
+			const rig = setup();
+			render(<Harness bridge={rig.bridge} clock={rig.clock} />);
+			fireEvent.click(screen.getByRole("button", { name: "Open" }));
+			await act(async () => {
+				rig.replies[0]?.(result);
+			});
+			expect(screen.getByRole("alert").textContent).toBe(sentence);
+			expect(
+				screen.getByRole("heading", { level: 1, name: "Pair a phone" }),
+			).toBeTruthy();
+			expect(screen.queryByRole("img")).toBeNull();
+			const button = screen.getByRole("button", {
+				name: "New code",
+			}) as HTMLButtonElement;
+			expect(button.disabled).toBe(false);
+		},
+	);
+
 	it("REQ-007 the dialog title is the level-1 heading Pair a phone", async () => {
 		stubWidth(1440);
 		const rig = setup();
