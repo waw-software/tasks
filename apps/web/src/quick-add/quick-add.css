@@ -44,6 +44,6 @@
 }
 
 .waw-quick-add-input::selection {
-	color: transparent;
+	color: var(--qa-ink);
 	background: var(--qa-selection);
 }
