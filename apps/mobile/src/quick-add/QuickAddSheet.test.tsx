@@ -89,6 +89,30 @@ function Harness({
 	);
 }
 
+function TextHarness({ recorded }: { recorded: string[] }) {
+	const [text, setText] = useState("Buy milk");
+	return (
+		<QuickAddSheet
+			open
+			text={text}
+			segments={[{ text, kind: null }]}
+			chips={[]}
+			manual={{}}
+			onManualChange={jest.fn()}
+			showTime
+			today="2026-11-22"
+			hintText={HINT}
+			pending={false}
+			onTextChange={(next) => {
+				recorded.push(next);
+				setText(next);
+			}}
+			onSubmit={jest.fn()}
+			onCancel={jest.fn()}
+		/>
+	);
+}
+
 async function renderHarness(initial: ManualFields = {}) {
 	const recorded: ManualFields[] = [];
 	await render(<Harness initial={initial} recorded={recorded} />);
@@ -323,6 +347,63 @@ describe("QuickAddSheet", () => {
 		expect(within(group).getByText("Mon")).toBeOnTheScreen();
 		expect(within(group).getByText("Sat")).toBeOnTheScreen();
 		expect(within(group).getByText("23 Nov")).toBeOnTheScreen();
+	});
+
+	it("REQ-005 a pasted line break that normalises to the same title resets the field", async () => {
+		const recorded: string[] = [];
+		await render(<TextHarness recorded={recorded} />);
+		const before = input().children[0];
+
+		await fireEvent.changeText(input(), "Buy\nmilk");
+
+		expect(recorded).toEqual(["Buy milk"]);
+		expect(input()).toHaveTextContent("Buy milk", { exact: true });
+		expect(input().children[0]).not.toBe(before);
+
+		await fireEvent.changeText(input(), "Buy milk now");
+
+		expect(recorded).toEqual(["Buy milk", "Buy milk now"]);
+		expect(input()).toHaveTextContent("Buy milk now", { exact: true });
+	});
+
+	it("REQ-005 AC-24 an invalid time shows an error and returns to the kept time when editing ends", async () => {
+		const { onManualChange } = await renderSheet({
+			manual: { dueDate: "2026-11-23", dueTime: "09:00" },
+		});
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		const time = () => screen.getByLabelText("Time");
+		expect(screen.queryByText("Enter a time as HH:MM.")).not.toBeOnTheScreen();
+
+		await fireEvent.changeText(time(), "25:00");
+
+		expect(screen.getByText("Enter a time as HH:MM.")).toBeOnTheScreen();
+
+		await fireEvent(time(), "endEditing");
+
+		expect(time().props.value).toBe("09:00");
+		expect(screen.queryByText("Enter a time as HH:MM.")).not.toBeOnTheScreen();
+		expect(onManualChange).not.toHaveBeenCalled();
+	});
+
+	it("REQ-005 AC-24 only the pressed shortcut is checked when two give the same date", async () => {
+		const recorded = await renderHarness();
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		const checked = () =>
+			within(dueGroup())
+				.getAllByRole("radio")
+				.filter((radio) => radio.props.accessibilityState?.checked === true);
+
+		await fireEvent.press(screen.getByRole("radio", { name: "Next week" }));
+
+		expect(recorded.at(-1)?.dueDate).toBe("2026-11-23");
+		expect(checked()).toHaveLength(1);
+		expect(screen.getByRole("radio", { name: "Next week" })).toBeChecked();
+
+		await fireEvent.press(screen.getByRole("radio", { name: "Tomorrow" }));
+
+		expect(recorded.at(-1)?.dueDate).toBe("2026-11-23");
+		expect(checked()).toHaveLength(1);
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
 	});
 
 	it("REQ-005 AC-24 No date removes the date and its time", async () => {
