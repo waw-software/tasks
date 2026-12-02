@@ -55,7 +55,9 @@ export function Shell({
 					<div
 						style={{
 							display: "flex",
+							flexWrap: "wrap",
 							alignItems: "center",
+							justifyContent: "flex-end",
 							gap: theme.space.swatchGap,
 						}}
 					>

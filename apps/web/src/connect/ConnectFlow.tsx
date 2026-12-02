@@ -5,12 +5,16 @@ import {
 	capabilitiesFromHealth,
 	type HealthResponse,
 	needsServerUpdate,
+	type PairingBridge,
 	type QuickAddTasks,
 	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createBrowserPairing } from "../pair/browser-pairing.ts";
+import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
+import { pairingClock, usePairing } from "../pair/usePairing.ts";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import { createBrowserTodayPort } from "../today/browser-port.ts";
 import { hasQuickAdd, TodayScreen } from "../today/TodayScreen.tsx";
@@ -77,13 +81,33 @@ export type ConnectFlowProps =
 			adapter: WebConnectAdapter;
 			tasks?: TasksBridge | QuickAddTasks | null;
 			quickAddRequests?: QuickAddRequests;
+			pairing?: PairingBridge | null;
 	  }
 	| {
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
 			tasks?: TasksBridge | QuickAddTasks | null;
 			quickAddRequests?: QuickAddRequests;
+			pairing?: PairingBridge | null;
 	  };
+
+function PairPhoneAction({
+	bridge,
+}: {
+	bridge: PairingBridge;
+}): React.JSX.Element {
+	const pairing = usePairing(bridge, pairingClock);
+	return (
+		<>
+			<Button
+				variant="secondary"
+				label="Pair a phone"
+				onPress={() => void pairing.issue()}
+			/>
+			<PairPhoneDialog pairing={pairing} />
+		</>
+	);
+}
 
 type Emitter = {
 	emit(): void;
@@ -134,6 +158,15 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	);
 	const tasks: TasksBridge | QuickAddTasks | null =
 		props.tasks === undefined ? defaultTasks : props.tasks;
+	const [defaultPairing] = useState<PairingBridge | null>(() =>
+		"origin" in props
+			? createBrowserPairing(props.origin, (url, init) =>
+					window.fetch(url, init),
+				)
+			: null,
+	);
+	const pairingPort =
+		props.pairing === undefined ? defaultPairing : props.pairing;
 	const latchable = useRef(false);
 	const [emitter] = useState(() => createEmitter(latchable));
 	const { quickAddRequests } = props;
@@ -314,17 +347,23 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 			const { hasCapability } = capabilitiesFromHealth(screen.health);
 			const today = tasks !== null && hasCapability("today");
 			const quickAdd = tasks !== null && today && hasQuickAdd(tasks);
+			const pair = pairingPort !== null && hasCapability("quick-add");
 			return (
 				<Shell
 					limited={screen.limited}
-					{...(quickAdd
+					{...(pair || quickAdd
 						? {
 								actions: (
-									<Button
-										variant="primary"
-										label="Add task"
-										onPress={emitter.emit}
-									/>
+									<>
+										{pair ? <PairPhoneAction bridge={pairingPort} /> : null}
+										{quickAdd ? (
+											<Button
+												variant="primary"
+												label="Add task"
+												onPress={emitter.emit}
+											/>
+										) : null}
+									</>
 								),
 							}
 						: {})}
