@@ -36,14 +36,16 @@ Write a command to the control file, then wait for its line:
 
     echo "seed mixed" > packages/e2e/ios/sim-server.control
 
-| command                                                                           | result line                                                                                                              |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `up`, `up-no-today` (`["connect"]`), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                           |
-| `reset` (`TRUNCATE tasks`)                                                        | `reset tasks=0`                                                                                                          |
-| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)        | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
-| `tasks`                                                                           | `tasks open=<n> completed=<n>`                                                                                           |
-| `devices`                                                                         | `devices active=<n> revoked=<n>`                                                                                         |
-| `exit` (or SIGINT, SIGTERM, SIGHUP)                                               | `state exit`, then `stopped` after the cleanup                                                                           |
+| command                                                                                                                                       | result line                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-old` (`[]`), `down` (keeps the database)                  | `state <name>`                                                                                                           |
+| `reset` (`TRUNCATE tasks`)                                                                                                                    | `reset tasks=0`                                                                                                          |
+| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)                                                                    | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
+| `tasks`                                                                                                                                       | `tasks open=<n> completed=<n>`                                                                                           |
+| `devices`                                                                                                                                     | `devices active=<n> revoked=<n>`                                                                                         |
+| `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound)   | `parse-count n=<n>`                                                                                                      |
+| `last-task` (the newest task)                                                                                                                 | `last-task title="…" dueDate=… dueTime=… recurrence=… priority=<n>` or `last-task none`                                  |
+| `exit` (or SIGINT, SIGTERM, SIGHUP)                                                                                                           | `state exit`, then `stopped` after the cleanup                                                                           |
 
 ## Mobile journey
 
@@ -66,8 +68,11 @@ To terminate the app, run the first line below; to relaunch it, run both:
 
 The actions are defined in [dev-routes.ts](../../../apps/mobile/src/dev/dev-routes.ts).
 `today-complete-first`, `today-show-completed`, `today-reopen-first` and `today-refresh` are
-added by P14. In the steps, `reset`, `seed …`, `tasks`, `up` and `up-no-today` are control
-commands; the other names are actions.
+added by P14. The quick-add actions are `quick-add-open`, `quick-add-type-sample` (types
+"Pay rent every 1st at 9:00 p1 #Home @money", one character per 120 ms), `quick-add-tomorrow`,
+`quick-add-p2` and `quick-add-submit`. In the steps, `reset`, `seed …`, `tasks`, `up`,
+`up-no-today`, `up-no-quick-add`, `parse-count` and `last-task` are control commands; the other
+names are actions.
 
 - J1: `reset`, `seed mixed`; launch the app (`xcrun simctl openurl <udid> exp://127.0.0.1:8081`)
   → Connect; `connect-local` → Today.
@@ -84,6 +89,30 @@ commands; the other names are actions.
 - J6 (AC-16 variants): `reset`, `seed done-before-due` (note the printed `stored completed_at`)
   → `today-refresh` → "Nothing left for today", no tomorrow sentence. `reset`, `seed empty` →
   `today-refresh` → "Nothing planned for today", no progress bar.
+
+## Quick-add journey
+
+Set `U=<udid>`, `C=packages/e2e/ios/sim-server.control` and `OUT=<a directory for the
+screenshots>`. After each command, wait for its line in the harness output. Take a screenshot
+with `xcrun simctl io $U screenshot $OUT/<name>.png`. Run an action with
+`xcrun simctl openurl $U exp://127.0.0.1:8081/--/dev/do/<action>`.
+
+- Q1: `echo reset > $C`; terminate and relaunch the app → Connect (`q1-connect`); `connect-local`
+  → Today with "Add task" (`q1-today`).
+- Q2: `echo parse-count > $C` → `n=0`; `quick-add-open` (`q2-open`); `quick-add-type-sample`; wait
+  at least 8 s; screenshot `q2-highlights`; `parse-count` → `n` of at least 1.
+- Q3: `quick-add-tomorrow`; `quick-add-p2` (`q3-manual`: chips Tomorrow, Every month on the 1st,
+  09:00, Priority 2); `quick-add-submit`; screenshot within 4 s (`q3-added`: "Added “Pay rent
+  #Home @money”."); `last-task` → `title="Pay rent #Home @money"`, `dueDate=<tomorrow>`,
+  `dueTime=09:00`, `recurrence=FREQ=MONTHLY;BYMONTHDAY=1`, `priority=2`; the harness shows
+  `server: POST /tasks -> 201`.
+- Q4: `up-no-quick-add` → `state up-no-quick-add`; terminate and relaunch the app (`check-again`
+  does nothing on a full shell) → the update screen lists "Quick add" (`q4-update`);
+  `continue-limited` (`q4-limited`); `parse-count` → note `N`; `quick-add-open`;
+  `quick-add-type-sample`; wait 8 s (`q4-plain`: no highlights or chips); `quick-add-submit`;
+  `parse-count` → still `N`; `last-task` → `title="Pay rent every 1st at 9:00 p1 #Home @money"`,
+  `dueDate=null`, `dueTime=null`, `recurrence=null`, `priority=4`.
+- Cleanup: as in "End of the journey" below.
 
 ### End of the journey
 
