@@ -1,3 +1,5 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "../test-support/react-native-reads";
 import {
 	act,
 	fireEvent,
@@ -6,7 +8,21 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react-native";
-import { Animated, Text } from "react-native";
+import {
+	AccessibilityInfo,
+	Animated,
+	AppState,
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	View,
+} from "react-native";
+import {
+	readWithTheFile,
+	recordReads,
+} from "../test-support/react-native-reads";
 import { fixtureTask, mixedData } from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
@@ -18,6 +34,21 @@ import {
 import { type ExpoFetchLike, mobileFetch } from "./reply-fetch";
 import { createStartup, type Startup } from "./startup";
 import type { SecureStoreApi } from "./types";
+
+// What the first screen reads from react-native, loaded with the file rather than in the
+// first test (seconds on a cold, loaded runner). The first test lists any export missing
+// here. Animated is first read by the top-level beforeEach below.
+void [
+	AccessibilityInfo,
+	Animated,
+	AppState,
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	View,
+];
 
 // Every case passes its own fetch: the native module is never reached.
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
@@ -391,6 +422,17 @@ function exposedStrings(node: unknown): string[] {
 const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
 let consoles: jest.SpyInstance[] = [];
 
+const FIRST_SCREEN_READS =
+	"REQ-007 AC-28: the first screen reads no react-native export that the file did not load";
+
+// The first-screen test records from its first hook on: the hook below reads Animated.
+let readInFirstTest = new Set<string>();
+beforeEach(() => {
+	if (!expect.getState().currentTestName?.endsWith(FIRST_SCREEN_READS)) return;
+	readInFirstTest = new Set<string>();
+	recordReads(readInFirstTest);
+});
+
 beforeEach(() => {
 	preview = undefined;
 	consoles = CONSOLE.map((name) => jest.spyOn(console, name));
@@ -411,6 +453,22 @@ afterEach(() => {
 });
 
 describe("ConnectFlow at start", () => {
+	// This must stay the first test of the file: it records the file's first test from its first hook on.
+	it(FIRST_SCREEN_READS, async () => {
+		try {
+			await open({ item: SAVED_ITEM });
+			expectShell();
+		} finally {
+			recordReads(null);
+		}
+
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInFirstTest).toContain("View");
+		expect(
+			[...readInFirstTest].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
+	});
+
 	it("REQ-007 AC-28 restores a saved connection and opens the app", async () => {
 		const { server } = await open({ item: SAVED_ITEM });
 
