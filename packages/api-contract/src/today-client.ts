@@ -6,6 +6,11 @@ import type {
 	RequestFn,
 } from "./connection-types.js";
 import { DEVICE_TOKEN_ID_PATTERN } from "./credential-patterns.js";
+import type {
+	ParseResult,
+	QuickAddToken,
+	QuickAddTokenKind,
+} from "./quick-add.js";
 import {
 	type ConnectReply,
 	discardReplyBody,
@@ -13,11 +18,15 @@ import {
 	readReplyJson,
 } from "./reply.js";
 
+export type { QuickAddToken, QuickAddTokenKind } from "./quick-add.js";
+
 export type TaskView = {
 	id: string;
 	title: string;
 	priority: 1 | 2 | 3 | 4;
 	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
 	completedAt: string | null;
 	createdAt: string;
 };
@@ -45,6 +54,7 @@ export const TODAY_LISTED_LIMITS: Readonly<Record<GroupName, number>> = {
 
 const taskId = new RegExp(DEVICE_TOKEN_ID_PATTERN);
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/;
+const timeOfDay = /^([01]\d|2[0-3]):[0-5]\d$/;
 const dateTime =
 	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -87,20 +97,140 @@ function isDateTime(value: unknown): value is string {
 	);
 }
 
+function isTime(value: unknown): value is string {
+	return typeof value === "string" && timeOfDay.test(value);
+}
+
 export function decodeTask(value: unknown): TaskView | null {
 	if (!isObject(value)) return null;
 	const { id, title, priority, dueDate, completedAt, createdAt } = value;
+	// A task of a server before M6 has neither key.
+	const dueTime = value.dueTime ?? null;
+	const recurrence = value.recurrence ?? null;
 	if (
 		!isTaskId(id) ||
 		typeof title !== "string" ||
 		!isPriority(priority) ||
 		!(dueDate === null || isCalendarDate(dueDate)) ||
+		!(dueTime === null || isTime(dueTime)) ||
+		!(recurrence === null || typeof recurrence === "string") ||
 		!(completedAt === null || isDateTime(completedAt)) ||
 		!isDateTime(createdAt)
 	) {
 		return null;
 	}
-	return { id, title, priority, dueDate, completedAt, createdAt };
+	return {
+		id,
+		title,
+		priority,
+		dueDate,
+		dueTime,
+		recurrence,
+		completedAt,
+		createdAt,
+	};
+}
+
+export type ParseView = ParseResult;
+
+const TOKEN_KINDS: readonly QuickAddTokenKind[] = [
+	"date",
+	"time",
+	"recurrence",
+	"priority",
+	"project",
+	"label",
+];
+
+/** Whether offset `index` falls between the two halves of a surrogate pair. */
+function insidePair(text: string, index: number): boolean {
+	if (index <= 0 || index >= text.length) return false;
+	const before = text.charCodeAt(index - 1);
+	const after = text.charCodeAt(index);
+	return (
+		before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+	);
+}
+
+/** The tokens of a known kind; a token of another kind is skipped. Null when one is malformed. */
+function decodeTokens(value: unknown, text: string): QuickAddToken[] | null {
+	if (!Array.isArray(value)) return null;
+	const tokens: QuickAddToken[] = [];
+	let previousEnd = 0;
+	for (const item of value as unknown[]) {
+		if (!isObject(item)) return null;
+		const { kind, start, end } = item;
+		if (typeof kind !== "string") return null;
+		if (!TOKEN_KINDS.includes(kind as QuickAddTokenKind)) continue;
+		if (
+			typeof start !== "number" ||
+			typeof end !== "number" ||
+			!Number.isSafeInteger(start) ||
+			!Number.isSafeInteger(end) ||
+			start < 0 ||
+			start >= end ||
+			end > text.length ||
+			start < previousEnd ||
+			insidePair(text, start) ||
+			insidePair(text, end)
+		) {
+			return null;
+		}
+		tokens.push({ kind: kind as QuickAddTokenKind, start, end });
+		previousEnd = end;
+	}
+	return tokens;
+}
+
+/** The parse reply of the text sent, or null when it is stale or malformed. Added fields are dropped. */
+export function decodeParseResult(
+	value: unknown,
+	text: string,
+): ParseView | null {
+	if (!isObject(value) || value.text !== text) return null;
+	const { title, dueDate, dueTime, recurrence, priority, project, labels } =
+		value;
+	if (
+		typeof title !== "string" ||
+		!(dueDate === null || isCalendarDate(dueDate)) ||
+		!(dueTime === null || isTime(dueTime)) ||
+		!(priority === null || isPriority(priority)) ||
+		!(project === null || typeof project === "string") ||
+		!Array.isArray(labels)
+	) {
+		return null;
+	}
+	let decodedRecurrence: ParseView["recurrence"] = null;
+	if (recurrence !== null) {
+		if (
+			!isObject(recurrence) ||
+			typeof recurrence.rule !== "string" ||
+			typeof recurrence.text !== "string"
+		) {
+			return null;
+		}
+		decodedRecurrence = { rule: recurrence.rule, text: recurrence.text };
+	}
+	const names: unknown[] = labels;
+	const decodedLabels: string[] = [];
+	for (const name of names) {
+		if (typeof name !== "string") return null;
+		decodedLabels.push(name);
+	}
+	if (new Set(decodedLabels).size !== decodedLabels.length) return null;
+	const tokens = decodeTokens(value.tokens, text);
+	if (tokens === null) return null;
+	return {
+		text,
+		title,
+		dueDate,
+		dueTime,
+		recurrence: decodedRecurrence,
+		priority,
+		project,
+		labels: decodedLabels,
+		tokens,
+	};
 }
 
 function decodeCount(value: unknown): number | null {
@@ -196,7 +326,7 @@ async function errorOf(response: ConnectReply): Promise<unknown> {
 async function send<S>(
 	request: RequestFn<S>,
 	url: string,
-	init: Pick<DeviceRequestInit<S>, "method" | "headers" | "signal">,
+	init: Pick<DeviceRequestInit<S>, "method" | "headers" | "signal" | "body">,
 	bodyStatus: number,
 	maxBytes: number,
 ): Promise<Reply | null> {
@@ -240,6 +370,10 @@ function headers(auth: TasksAuth): Record<string, string> {
 	return auth.kind === "bearer"
 		? { accept: "application/json", authorization: `Bearer ${auth.token}` }
 		: { accept: "application/json" };
+}
+
+function jsonHeaders(auth: TasksAuth): Record<string, string> {
+	return { ...headers(auth), "content-type": "application/json" };
 }
 
 export async function fetchToday<S>(
@@ -287,4 +421,68 @@ export async function setTaskCompleted<S>(
 		(task.completedAt !== null) !== completed
 		? failureOf(reply)
 		: { ok: true, value: task };
+}
+
+export async function parseQuickAdd<S>(
+	request: RequestFn<S>,
+	signal: S,
+	serverUrl: string,
+	auth: TasksAuth,
+	body: { text: string; date: string },
+): Promise<{ ok: true; value: ParseView } | Failure> {
+	const reply = await send(
+		request,
+		`${serverUrl}/parse`,
+		{
+			method: "POST",
+			headers: jsonHeaders(auth),
+			body: JSON.stringify({ text: body.text, date: body.date }),
+			signal,
+		},
+		200,
+		MAX_REPLY_BYTES,
+	);
+	const view = decodeParseResult(reply?.body, body.text);
+	return view === null ? failureOf(reply) : { ok: true, value: view };
+}
+
+export type NewTaskInput = {
+	title: string;
+	dueDate?: string;
+	dueTime?: string;
+	recurrence?: string;
+	priority?: 1 | 2 | 3 | 4;
+};
+
+/** The create body: a key is written only when it is set, so a plain title stays {"title":...}. */
+export function createTaskBody(input: NewTaskInput): string {
+	const body: Record<string, string | number> = { title: input.title };
+	if (input.dueDate != null) body.dueDate = input.dueDate;
+	if (input.dueTime != null) body.dueTime = input.dueTime;
+	if (input.recurrence != null) body.recurrence = input.recurrence;
+	if (input.priority != null) body.priority = input.priority;
+	return JSON.stringify(body);
+}
+
+export async function createTask<S>(
+	request: RequestFn<S>,
+	signal: S,
+	serverUrl: string,
+	auth: TasksAuth,
+	input: NewTaskInput,
+): Promise<{ ok: true; value: TaskView } | Failure> {
+	const reply = await send(
+		request,
+		`${serverUrl}/tasks`,
+		{
+			method: "POST",
+			headers: jsonHeaders(auth),
+			body: createTaskBody(input),
+			signal,
+		},
+		201,
+		MAX_REPLY_BYTES,
+	);
+	const task = decodeTask(reply?.body);
+	return task === null ? failureOf(reply) : { ok: true, value: task };
 }

@@ -35,6 +35,8 @@ const OPEN_TASK = {
 	title: "Water the plants",
 	priority: 2,
 	dueDate: "2026-11-29",
+	dueTime: null,
+	recurrence: null,
 	completedAt: null,
 	createdAt: "2026-11-28T08:00:00.000Z",
 };

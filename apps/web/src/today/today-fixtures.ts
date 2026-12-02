@@ -16,6 +16,8 @@ export function fixtureTask(
 	return {
 		priority: 4,
 		dueDate: FIXTURE_DATE,
+		dueTime: null,
+		recurrence: null,
 		completedAt: null,
 		createdAt: "2026-11-01T08:00:00.000Z",
 		...fields,
