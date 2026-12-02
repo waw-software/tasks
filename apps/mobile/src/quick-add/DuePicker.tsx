@@ -44,6 +44,7 @@ const months = [
 ];
 
 const timePattern = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const timeError = "Enter a time as HH:MM.";
 
 function detailOf(choice: ManualDateChoice, date: string): string {
 	const [year, month, day] = date.split("-").map(Number) as [
@@ -70,18 +71,28 @@ export function DuePicker({
 		label,
 		date: manualDueDate(choice, today),
 	}));
+	const [pressed, setPressed] = useState<ManualDateChoice | null>(null);
+	const matching = dates.filter(
+		({ date }) => date !== null && date === manual.dueDate,
+	);
+	const shown =
+		matching.find(({ choice }) => choice === pressed)?.choice ??
+		matching[0]?.choice ??
+		null;
 	const noDate = manual.dueDate === "none";
 	const hasDate =
 		manual.dueDate === undefined ? parsedDate : manual.dueDate !== "none";
 
-	const [draft, setDraft] = useState(
-		manual.dueTime && manual.dueTime !== "none" ? manual.dueTime : "",
-	);
+	const keptTime =
+		manual.dueTime && manual.dueTime !== "none" ? manual.dueTime : "";
+	const [draft, setDraft] = useState(keptTime);
 	useEffect(() => {
-		setDraft(manual.dueTime && manual.dueTime !== "none" ? manual.dueTime : "");
-	}, [manual.dueTime]);
+		setDraft(keptTime);
+	}, [keptTime]);
+	const invalid = draft.trim() !== "" && !timePattern.test(draft.trim());
 
 	const pressNoDate = () => {
+		setPressed(null);
 		const next: ManualFields = { dueDate: "none" };
 		if (manual.priority !== undefined) next.priority = manual.priority;
 		onManualChange(next);
@@ -114,7 +125,7 @@ export function DuePicker({
 				style={styles.choices}
 			>
 				{dates.map(({ choice, label, date }) => {
-					const checked = date !== null && manual.dueDate === date;
+					const checked = choice === shown;
 					const disabled = date === null;
 					return (
 						<Pressable
@@ -124,7 +135,9 @@ export function DuePicker({
 							accessibilityState={{ checked, disabled }}
 							disabled={disabled}
 							onPress={() => {
-								if (date !== null) onManualChange({ ...manual, dueDate: date });
+								if (date === null) return;
+								setPressed(choice);
+								onManualChange({ ...manual, dueDate: date });
 							}}
 							style={[
 								styles.card,
@@ -172,13 +185,16 @@ export function DuePicker({
 						accessibilityState={{ disabled: !hasDate }}
 						editable={hasDate}
 						value={draft}
+						accessibilityHint={invalid ? timeError : undefined}
 						onChangeText={changeTime}
+						onEndEditing={() => setDraft(keptTime)}
 						placeholder={parsedTime ?? "HH:MM"}
 						placeholderTextColor={theme.color.muted}
 						keyboardType="numbers-and-punctuation"
 						maxLength={5}
 						style={[styles.input, !hasDate && styles.inputDisabled]}
 					/>
+					{invalid && <Text style={styles.timeError}>{timeError}</Text>}
 				</View>
 			)}
 		</View>
@@ -262,6 +278,11 @@ const styles = StyleSheet.create({
 		fontFamily: fontFamilies.bodyRegular,
 		fontSize: theme.type.bodyMax,
 		color: theme.color.ink,
+	},
+	timeError: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.meta,
+		color: theme.color["accent-text"],
 	},
 	inputDisabled: {
 		color: theme.color.muted,
