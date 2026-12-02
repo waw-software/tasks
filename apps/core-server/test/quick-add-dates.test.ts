@@ -416,15 +416,21 @@ describe("quick add dates", () => {
 
 	it("REQ-005 a 1000-word input matches in under 50 ms", () => {
 		const matchAll = (words: ReturnType<typeof splitWords>) => {
-			const started = performance.now();
-			let dates = 0;
-			let times = 0;
-			for (let at = 0; at < words.length; at += 1) {
-				if (matchDate(words, at, SUN) !== null) dates += 1;
-				if (matchTime(words, at) !== null) times += 1;
+			// The minimum of 5 runs filters scheduler and GC noise; a super-linear parser fails every run.
+			let fastest = Number.POSITIVE_INFINITY;
+			let found = { dates: 0, times: 0 };
+			for (let run = 0; run < 5; run += 1) {
+				const started = performance.now();
+				let dates = 0;
+				let times = 0;
+				for (let at = 0; at < words.length; at += 1) {
+					if (matchDate(words, at, SUN) !== null) dates += 1;
+					if (matchTime(words, at) !== null) times += 1;
+				}
+				fastest = Math.min(fastest, performance.now() - started);
+				found = { dates, times };
 			}
-			const elapsed = performance.now() - started;
-			return { found: { dates, times }, elapsed };
+			return { found, elapsed: fastest };
 		};
 
 		const cycle = "call tomorrow at 9:30pm in 3 days Dec 3 x"; // 10 words

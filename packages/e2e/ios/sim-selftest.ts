@@ -475,11 +475,11 @@ async function sharedCases(): Promise<void> {
 			);
 		},
 		"health-switch": async () => {
-			await checkCapabilities(port, ["connect", "today"]);
+			await checkCapabilities(port, ["connect", "today", "quick-add"]);
 			await send("up-no-today", "state up-no-today");
 			await checkCapabilities(port, ["connect"]);
 			await send("up", "state up");
-			await checkCapabilities(port, ["connect", "today"]);
+			await checkCapabilities(port, ["connect", "today", "quick-add"]);
 		},
 		"seed-mixed": async () => {
 			await send("reset", "reset tasks=0");
