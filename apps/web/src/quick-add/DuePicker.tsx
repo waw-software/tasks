@@ -29,6 +29,9 @@ const shortcuts: readonly { value: ManualDateChoice; label: string }[] = [
 	{ value: "next-week", label: "Next week" },
 ];
 
+// Two columns in the 390 px sheet, four in the desktop dialog.
+const DATE_OPTION_MIN_WIDTH = 120;
+
 const metaStyle: React.CSSProperties = {
 	margin: 0,
 	fontSize: theme.type.meta,
@@ -104,6 +107,7 @@ export function DuePicker({
 				options={options}
 				value={selected}
 				onValueChange={choose}
+				minOptionWidth={DATE_OPTION_MIN_WIDTH}
 			/>
 			<p role="status" style={metaStyle}>
 				{date === null ? "No date" : `Due ${dueDayLabel(date, today)}`}

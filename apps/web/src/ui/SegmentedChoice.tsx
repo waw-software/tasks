@@ -13,6 +13,7 @@ export type SegmentedChoiceProps<T extends string | number> = {
 	value: T | null;
 	onValueChange: (value: T) => void;
 	helperText?: string;
+	minOptionWidth?: number;
 };
 
 const priorityFills: Record<Priority, string> = {
@@ -62,6 +63,7 @@ export function SegmentedChoice<T extends string | number>({
 	value,
 	onValueChange,
 	helperText,
+	minOptionWidth = theme.size.touchTarget,
 }: SegmentedChoiceProps<T>): React.JSX.Element {
 	const name = useId();
 	const helperId = useId();
@@ -99,7 +101,7 @@ export function SegmentedChoice<T extends string | number>({
 			<div
 				style={{
 					display: "grid",
-					gridTemplateColumns: `repeat(auto-fit, minmax(${theme.size.touchTarget}px, 1fr))`,
+					gridTemplateColumns: `repeat(auto-fit, minmax(${minOptionWidth}px, 1fr))`,
 					gap: theme.space.segmentGap,
 				}}
 			>
