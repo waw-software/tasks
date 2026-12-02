@@ -174,6 +174,20 @@ test("REQ-005 AC-25 with shortcutHint the dialog shows the desktop hint and the 
 	expect("shortcutBadge" in web.result.current.view).toBe(false);
 });
 
+test("REQ-005 AC-25 show while the dialog is open keeps the text and the manual fields", () => {
+	const s = setup(M6_CAPS);
+	s.type("Buy milk");
+	s.manual({ priority: 2 });
+	const parsesBefore = s.parse.mock.calls.length;
+
+	act(() => s.result.current.show());
+
+	expect(s.result.current.open).toBe(true);
+	expect(s.result.current.view.text).toBe("Buy milk");
+	expect(s.result.current.view.manual).toEqual({ priority: 2 });
+	expect(s.parse.mock.calls).toHaveLength(parsesBefore);
+});
+
 test("REQ-010 AC-34 no parse call without quick-add", () => {
 	const s = setup(PLAIN_CAPS);
 	s.type("Buy milk tomorrow p1");

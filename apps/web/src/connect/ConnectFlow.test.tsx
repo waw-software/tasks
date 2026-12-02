@@ -1070,6 +1070,7 @@ test.each<[string, ConnectResult<ConnectionView | null>]>([
 		const { adapter } = fakeAdapter({
 			load: [loading.promise],
 			submit: [ok(connection())],
+			recheck: [ok(connection())],
 		});
 		await openQuick(adapter, fakeQuickAddTasks().tasks, requests.requests);
 
@@ -1083,8 +1084,39 @@ test.each<[string, ConnectResult<ConnectionView | null>]>([
 			expect(heading()).toBe("WAW Tasks");
 			noDialog();
 		}
+		if (screen_ === "a shell without today") {
+			expect(todayHeading()).toBeNull();
+			await press("Check again");
+			expect(todayHeading()).not.toBeNull();
+			noDialog();
+		}
 	},
 );
+
+test("REQ-005 AC-25 a request while the dialog is open keeps the draft and focuses the field", async () => {
+	const requests = fakeRequests();
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeQuickAddTasks().tasks}
+				quickAddRequests={requests.requests}
+			/>,
+		);
+	});
+	await requests.send();
+	await typeInDialog("Buy milk");
+	await act(async () => {
+		(document.activeElement as HTMLElement).blur();
+	});
+	expect(document.activeElement).not.toBe(dialogBox());
+
+	await requests.send();
+
+	expect(dialogBox().value).toBe("Buy milk");
+	expect(document.activeElement).toBe(dialogBox());
+});
 
 test("REQ-005 AC-25 two requests while loading open one dialog", async () => {
 	const loading = deferred<ConnectResult<ConnectionView | null>>();
