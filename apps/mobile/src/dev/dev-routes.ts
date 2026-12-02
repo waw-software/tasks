@@ -1,6 +1,7 @@
 // The dev links of the app, and the one door to the dev module: a release build
 // loads nothing under src/dev.
 import type { FlowControl, ScreenName } from "../connect/ConnectFlow";
+import type { QuickAddActions } from "../quick-add/useQuickAdd";
 import {
 	localServer,
 	NOT_PAIRING_QR,
@@ -32,7 +33,33 @@ export type DevAction =
 	| "today-complete-first"
 	| "today-show-completed"
 	| "today-reopen-first"
-	| "today-refresh";
+	| "today-refresh"
+	| "quick-add-open"
+	| "quick-add-type-sample"
+	| "quick-add-tomorrow"
+	| "quick-add-p2"
+	| "quick-add-submit";
+
+export const QUICK_ADD_SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+export const TYPE_STEP_MS = 120;
+
+let typing: ReturnType<typeof setTimeout> | null = null;
+
+/** Types the sample into quick add one character at a time, like a person. */
+function typeSample(actions: QuickAddActions | undefined): void {
+	if (typing !== null) clearTimeout(typing);
+	typing = null;
+	if (!actions) return;
+	const step = (length: number): void => {
+		actions.setText(QUICK_ADD_SAMPLE.slice(0, length));
+		if (length >= QUICK_ADD_SAMPLE.length) {
+			typing = null;
+			return;
+		}
+		typing = setTimeout(() => step(length + 1), TYPE_STEP_MS);
+	};
+	step(1);
+}
 
 const SCREENS: readonly DevScreenName[] = [
 	"connect",
@@ -91,6 +118,26 @@ const ACTIONS: Record<
 	"today-refresh": {
 		on: ["shell"],
 		act: (control) => control.today?.refresh(),
+	},
+	"quick-add-open": {
+		on: ["shell"],
+		act: (control) => control.quickAdd?.open(),
+	},
+	"quick-add-type-sample": {
+		on: ["shell"],
+		act: (control) => typeSample(control.quickAdd),
+	},
+	"quick-add-tomorrow": {
+		on: ["shell"],
+		act: (control) => control.quickAdd?.chooseDate("tomorrow"),
+	},
+	"quick-add-p2": {
+		on: ["shell"],
+		act: (control) => control.quickAdd?.choosePriority(2),
+	},
+	"quick-add-submit": {
+		on: ["shell"],
+		act: (control) => control.quickAdd?.submit(),
 	},
 };
 

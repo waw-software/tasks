@@ -159,6 +159,32 @@ export function tasksLine(open: number, completed: number): string {
 	return `tasks open=${open} completed=${completed}`;
 }
 
+/** The newest task as saved, for the quick-add journey. */
+export interface LastTask {
+	title: string;
+	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
+	priority: number;
+}
+
+/** The "last-task" line: every saved field of the newest task, or "none". A title that holds a credential prefix is not printed. */
+export function lastTaskLine(task: LastTask | null): string {
+	if (task === null) return "last-task none";
+	const title = task.title.includes("waw_") ? "?" : JSON.stringify(task.title);
+	return `last-task title=${title} dueDate=${task.dueDate ?? "null"} dueTime=${task.dueTime ?? "null"} recurrence=${task.recurrence ?? "null"} priority=${task.priority}`;
+}
+
+/** The "parse-count" line: the POST /parse requests the server logged. */
+export function parseCountLine(count: number): string {
+	return `parse-count n=${count}`;
+}
+
+/** Whether a "server: ..." line is the outcome of a POST /parse request. */
+export function isParseRequestLine(line: string): boolean {
+	return line.startsWith("server: POST /parse -> ");
+}
+
 export function devicesLine(active: number, revoked: number): string {
 	return `devices active=${active} revoked=${revoked}`;
 }
@@ -170,6 +196,9 @@ export type Command =
 				| "up"
 				| "up-old"
 				| "up-no-today"
+				| "up-no-quick-add"
+				| "parse-count"
+				| "last-task"
 				| "devices"
 				| "reset"
 				| "tasks"
@@ -186,6 +215,9 @@ const PLAIN_COMMANDS = [
 	"up",
 	"up-old",
 	"up-no-today",
+	"up-no-quick-add",
+	"parse-count",
+	"last-task",
 	"devices",
 	"reset",
 	"tasks",

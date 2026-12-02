@@ -26,8 +26,12 @@ import {
 	failureLine,
 	fixtureTasks,
 	isDisposableDatabaseUrl,
+	isParseRequestLine,
+	type LastTask,
+	lastTaskLine,
 	localDate,
 	parseCommand,
+	parseCountLine,
 	seededLine,
 	storedLine,
 	tasksLine,
@@ -281,6 +285,9 @@ interface RunningServer {
 
 type Capabilities = { capabilities: readonly string[] } | undefined;
 
+// The POST /parse requests logged since the harness started; a restart does not reset it.
+let parseRequests = 0;
+
 async function startServer(
 	databaseUrl: string,
 	port: number,
@@ -309,7 +316,10 @@ async function startServer(
 			// The rest after the last newline waits for the next call.
 			const complete = text.slice(0, text.lastIndexOf("\n") + 1);
 			offset += complete.length;
-			for (const line of log.push(complete)) println(line);
+			for (const line of log.push(complete)) {
+				if (isParseRequestLine(line)) parseRequests += 1;
+				println(line);
+			}
 		},
 	};
 }
@@ -358,7 +368,7 @@ async function stopServer(harness: Harness): Promise<void> {
 
 async function restart(
 	harness: Harness,
-	state: "up" | "up-old" | "up-no-today",
+	state: "up" | "up-old" | "up-no-today" | "up-no-quick-add",
 ): Promise<void> {
 	try {
 		await stopServer(harness);
@@ -370,6 +380,7 @@ async function restart(
 		up: undefined,
 		"up-old": { capabilities: [] },
 		"up-no-today": { capabilities: ["connect"] },
+		"up-no-quick-add": { capabilities: ["connect", "today"] },
 	}[state];
 	try {
 		harness.server = await startServer(
@@ -512,7 +523,12 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		case "up":
 		case "up-old":
 		case "up-no-today":
+		case "up-no-quick-add":
 			await restart(harness, command.kind);
+			return;
+		case "parse-count":
+			harness.server?.pump();
+			println(parseCountLine(parseRequests));
 			return;
 	}
 	// The other commands use the database.
@@ -528,6 +544,11 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 				"select count(*) filter (where completed_at is null)::int as a, count(*) filter (where completed_at is not null)::int as b from tasks",
 			);
 			println(tasksLine(a, b));
+		} else if (command.kind === "last-task") {
+			const { rows } = await harness.database.query<LastTask>(
+				`select title, to_char(due_date, 'YYYY-MM-DD') as "dueDate", to_char(due_time, 'HH24:MI') as "dueTime", recurrence, priority from tasks order by created_at desc, id desc limit 1`,
+			);
+			println(lastTaskLine(rows[0] ?? null));
 		} else {
 			const { a, b } = await counts(
 				harness.database,
