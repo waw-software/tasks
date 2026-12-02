@@ -8,6 +8,7 @@ import {
 	type PlatformFetch,
 	type StoredConnection,
 } from "../src/connection.js";
+import { decodePairingReply } from "../src/pairing-client.js";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c";
 const OWNER_TOKEN = "waw_dev_ownerownerownerownerownerownerownerownerown";
@@ -23,6 +24,13 @@ const SAVED: StoredConnection = {
 	limitedAck: null,
 };
 const NEW_TOKEN = `waw_dev_${"n".repeat(43)}`;
+const PAIR_TOKEN = `waw_pair_${"p".repeat(43)}`;
+const PAIRING_LINE = "POST /tokens/pairing";
+const PAIRING_ISSUED = {
+	pairingLink: `${ORIGIN}/pair#token=${PAIR_TOKEN}`,
+	expiresAt: "2026-12-02T13:00:00.000Z",
+	qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+};
 const QUERY = { date: "2026-11-29", tz: "UTC" };
 const EMPTY_GROUP = { tasks: [], count: 0 };
 const TODAY = {
@@ -188,6 +196,7 @@ function scriptedServer() {
 				reply(200, echoView(JSON.parse(body ?? "{}").text as string)),
 		],
 		["POST /tasks", () => reply(201, OPEN_TASK)],
+		[PAIRING_LINE, () => reply(201, PAIRING_ISSUED)],
 	]);
 	const held = new Map<string, Promise<void>>();
 	const stalled = new Map<string, Promise<ConnectReply | undefined>>();
@@ -543,6 +552,116 @@ describe("task calls with the active credential", () => {
 		await expect(today).resolves.toEqual(UNREACHABLE);
 		await expect(submit).resolves.toEqual({ ok: true, value: VIEW });
 		expect(server.lines()).toContain(TODAY_LINE);
+	});
+});
+
+describe("pairing with the active credential", () => {
+	it("REQ-007 AC-28 pairing.issue posts /tokens/pairing with the active Bearer and returns the view", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+
+		const result = await connection.pairing.issue();
+
+		if (!result.ok) throw new Error(`expected ok, got ${result.error}`);
+		expect(result.value.linkHost).toBe("tasks.example.com");
+		expect(result.value.expiresAt).toBe(PAIRING_ISSUED.expiresAt);
+		expect(result.value.pairingLink === PAIRING_ISSUED.pairingLink).toBe(true);
+		expect(server.requests.at(-1)).toEqual({
+			line: PAIRING_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+	});
+
+	it("REQ-007 429 keeps the limited flag through the core", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set(PAIRING_LINE, () =>
+			reply(429, { error: "too_many_pairing_links" }),
+		);
+
+		const result = await connection.pairing.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+			limited: true,
+		});
+	});
+
+	it("REQ-007 a pairing reply that carries the device token is refused", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		const body = {
+			...PAIRING_ISSUED,
+			pairingLink: `https://${DEVICE_TOKEN}.example.com/pair#token=${PAIR_TOKEN}`,
+		};
+		// Control: the reply decodes on its own, so only the token check can refuse it.
+		expect(decodePairingReply(body) !== null).toBe(true);
+		server.replies.set(PAIRING_LINE, () => reply(201, body));
+
+		const result = await connection.pairing.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toEqual({ ok: false, error: "invalid-response" });
+	});
+
+	it("REQ-007 an issue in flight when signOut is called resolves unreachable", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(PAIRING_LINE);
+
+		const issue = connection.pairing.issue();
+		const signOut = connection.signOut();
+
+		const result = await issue;
+
+		expect(result.ok).toBe(false);
+		expect(result).toEqual(UNREACHABLE);
+		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+		expect(server.lines()).toContain(PAIRING_LINE);
+	});
+
+	it("REQ-007 an issue in flight at discard resolves unreachable", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(PAIRING_LINE);
+
+		const issue = connection.pairing.issue();
+		const discarded = connection.discard(3000);
+
+		const result = await issue;
+
+		expect(result.ok).toBe(false);
+		expect(result).toEqual(UNREACHABLE);
+		await expect(discarded).resolves.toBeUndefined();
+		expect(server.lines()).toContain(PAIRING_LINE);
+	});
+
+	it("REQ-007 after sign-out issue is unauthorized and sends no request", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		await connection.signOut();
+		const before = server.lines();
+
+		const result = await connection.pairing.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toEqual(UNAUTHORIZED);
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("REQ-007 after discard issue is unreachable and sends no request", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		await connection.discard(3000);
+		const before = server.lines();
+
+		const result = await connection.pairing.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toEqual(UNREACHABLE);
+		expect(server.lines()).toEqual(before);
 	});
 });
 
