@@ -1,30 +1,14 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "./src/test-support/react-native-reads";
+
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking } from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
-
-// react-native loads a module the first time its export is read, so an export first read in
-// a render is loaded, and on a cold cache compiled, inside that test's time. Record the
-// exports read while this file loads, and those a render reads.
-const reactNative = jest.requireActual<Record<string, unknown>>("react-native");
-const readWithTheFile = new Set<string>();
-let reads: Set<string> | null = readWithTheFile;
-for (const [name, property] of Object.entries(
-	Object.getOwnPropertyDescriptors(reactNative),
-)) {
-	const { get } = property;
-	if (!get || !property.configurable) continue;
-	Object.defineProperty(reactNative, name, {
-		...property,
-		get() {
-			reads?.add(name);
-			return get.call(reactNative);
-		},
-	});
-}
-beforeAll(() => {
-	reads = null;
-});
+import {
+	readWithTheFile,
+	recordReads,
+} from "./src/test-support/react-native-reads";
 
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
 
@@ -151,19 +135,14 @@ describe("App", () => {
 		jest.mocked(Linking.getInitialURL).mockResolvedValue(null);
 	});
 
-	it("REQ-001 AC-04: shows the WAW Tasks header", async () => {
-		await render(<App />);
-
-		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
-	});
-
+	// This must stay the first test of the file: it records the file's first render of <App />.
 	it("REQ-001 AC-04: the first screen reads no react-native export that the file did not load", async () => {
 		const readInRender = new Set<string>();
-		reads = readInRender;
+		recordReads(readInRender);
 		try {
 			await render(<App />);
 		} finally {
-			reads = null;
+			recordReads(null);
 		}
 
 		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
@@ -172,6 +151,12 @@ describe("App", () => {
 		expect(
 			[...readInRender].filter((name) => !readWithTheFile.has(name)),
 		).toEqual([]);
+	});
+
+	it("REQ-001 AC-04: shows the WAW Tasks header", async () => {
+		await render(<App />);
+
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
 	});
 
 	/** Renders the app and returns how a link reaches it while it is open. */
