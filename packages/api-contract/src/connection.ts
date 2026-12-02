@@ -99,6 +99,9 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	function endTaskCalls(): void {
 		session?.abort();
 		session = null;
+		// A parse whose reply is decided has left the session signal already.
+		parsing?.abort();
+		parsing = null;
 	}
 
 	/** A credential became active: the calls of the one it replaces end. */
