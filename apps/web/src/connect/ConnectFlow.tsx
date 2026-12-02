@@ -88,19 +88,35 @@ export type ConnectFlowProps =
 type Emitter = {
 	emit(): void;
 	subscribe(listener: () => void): () => void;
+	/** Drops a latched request. */
+	clear(): void;
 };
 
-function createEmitter(): Emitter {
+/**
+ * Without a listener, one request is kept while `latchable.current` is true and
+ * handed to the next subscriber; otherwise it is dropped.
+ */
+function createEmitter(latchable: { readonly current: boolean }): Emitter {
 	const listeners = new Set<() => void>();
+	let pending = false;
 	return {
 		emit: () => {
-			for (const listener of [...listeners]) listener();
+			if (listeners.size > 0) {
+				for (const listener of [...listeners]) listener();
+			} else pending = latchable.current;
 		},
 		subscribe: (listener) => {
 			listeners.add(listener);
+			if (pending) {
+				pending = false;
+				listener();
+			}
 			return () => {
 				listeners.delete(listener);
 			};
+		},
+		clear: () => {
+			pending = false;
 		},
 	};
 }
@@ -118,13 +134,24 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	);
 	const tasks: TasksBridge | QuickAddTasks | null =
 		props.tasks === undefined ? defaultTasks : props.tasks;
-	const [emitter] = useState(createEmitter);
+	const latchable = useRef(false);
+	const [emitter] = useState(() => createEmitter(latchable));
 	const { quickAddRequests } = props;
 	useEffect(
 		() => quickAddRequests?.subscribe(emitter.emit),
 		[quickAddRequests, emitter],
 	);
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
+	// A request may be kept while the flow loads and until the shell's dialog host subscribes.
+	const shellQuickAdd =
+		screen.name === "shell" &&
+		tasks !== null &&
+		capabilitiesFromHealth(screen.health).hasCapability("today") &&
+		hasQuickAdd(tasks);
+	latchable.current = screen.name === "loading" || shellQuickAdd;
+	useEffect(() => {
+		if (screen.name !== "loading" && !shellQuickAdd) emitter.clear();
+	}, [screen.name, shellQuickAdd, emitter]);
 	const [pending, setPending] = useState<Action | null>(null);
 	// The newest action. A ref: a second press can come before the next render.
 	const latest = useRef<{ action: Action; done: boolean } | null>(null);
@@ -313,7 +340,13 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 							tasks={tasks}
 							onUnauthorized={checkAgain}
 							{...(quickAdd
-								? { quickAdd: { hasCapability, requests: emitter } }
+								? {
+										quickAdd: {
+											hasCapability,
+											requests: emitter,
+											...(desktop ? { shortcutHint: true } : {}),
+										},
+									}
 								: {})}
 						/>
 					) : null}

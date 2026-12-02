@@ -15,7 +15,12 @@ import {
 	taskInputOf,
 } from "@waw/api-contract/today";
 import { useEffect, useRef, useState } from "react";
-import { QUICK_ADD_HINT, type QuickAddViewProps } from "./QuickAddView.tsx";
+import {
+	DESKTOP_SHORTCUT_BADGE,
+	DESKTOP_SHORTCUT_HINT,
+	QUICK_ADD_HINT,
+	type QuickAddViewProps,
+} from "./QuickAddView.tsx";
 
 export const UNREACHABLE_TEXT = "The server did not answer. Try again.";
 export const FAILED_TEXT = "Something went wrong. Try again.";
@@ -36,6 +41,8 @@ export type UseQuickAddOptions = {
 	today(): string;
 	onAdded(task: TaskView): void;
 	onUnauthorized(): Promise<void>;
+	/** The live desktop dialog: the hint names the shortcut and the badge shows it. */
+	shortcutHint?: boolean;
 };
 
 export type QuickAdd = {
@@ -348,7 +355,8 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		showTime: quickAdd,
 		today,
 		parsed,
-		hintText: QUICK_ADD_HINT,
+		hintText: options.shortcutHint ? DESKTOP_SHORTCUT_HINT : QUICK_ADD_HINT,
+		...(options.shortcutHint ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {}),
 		pending,
 		...(error === undefined ? {} : { error }),
 		onSubmit: () => {
