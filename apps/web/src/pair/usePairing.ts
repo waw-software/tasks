@@ -1,10 +1,10 @@
-// Stub for the tests slice of M6 P19; the implementation replaces it.
 import type {
 	ConnectError,
 	PairingBridge,
 	PairingView,
 } from "@waw/api-contract/connect";
 import type { TodayClock } from "@waw/api-contract/today";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FAILED_TEXT, UNREACHABLE_TEXT } from "../quick-add/useQuickAdd.ts";
 
 export type PairingState = "idle" | "loading" | "shown" | "expired" | "error";
@@ -41,13 +41,85 @@ export const pairingClock: TodayClock = {
 	},
 };
 
-export function untilTime(_expiresAt: string, _timeZone: string): string {
-	return "";
+export function untilTime(expiresAt: string, timeZone: string): string {
+	return new Intl.DateTimeFormat("en-GB", {
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+		timeZone,
+	}).format(new Date(expiresAt));
 }
 
-export function usePairing(
-	_bridge: PairingBridge,
-	_clock: TodayClock,
-): Pairing {
-	return { state: "idle", issue: async () => {}, clear: () => {} };
+type Snapshot = {
+	state: PairingState;
+	view?: PairingView;
+	until?: string;
+	error?: string;
+};
+
+export function usePairing(bridge: PairingBridge, clock: TodayClock): Pairing {
+	const [snapshot, setSnapshot] = useState<Snapshot>({ state: "idle" });
+	const seqRef = useRef(0);
+	const cancelRef = useRef<(() => void) | null>(null);
+	const mountedRef = useRef(false);
+	const bridgeRef = useRef(bridge);
+	const clockRef = useRef(clock);
+	bridgeRef.current = bridge;
+	clockRef.current = clock;
+
+	const cancelTimer = useCallback(() => {
+		cancelRef.current?.();
+		cancelRef.current = null;
+	}, []);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			seqRef.current += 1;
+			cancelTimer();
+		};
+	}, [cancelTimer]);
+
+	const issue = useCallback(async () => {
+		const seq = ++seqRef.current;
+		cancelTimer();
+		setSnapshot({ state: "loading" });
+		const result = await bridgeRef.current.issue();
+		if (!mountedRef.current || seq !== seqRef.current) return;
+		if (result.ok) {
+			const ms =
+				Date.parse(result.value.expiresAt) - clockRef.current.now().getTime();
+			if (!(ms > 0)) {
+				setSnapshot({ state: "expired" });
+				return;
+			}
+			setSnapshot({
+				state: "shown",
+				view: result.value,
+				until: untilTime(result.value.expiresAt, clockRef.current.timeZone()),
+			});
+			cancelRef.current = clockRef.current.setTimer(ms, () => {
+				if (seq === seqRef.current) {
+					cancelRef.current = null;
+					setSnapshot({ state: "expired" });
+				}
+			});
+			return;
+		}
+		setSnapshot({
+			state: "error",
+			error: result.limited
+				? LIMITED_TEXT
+				: (PAIRING_ERROR_TEXT[result.error] ?? FAILED_TEXT),
+		});
+	}, [cancelTimer]);
+
+	const clear = useCallback(() => {
+		seqRef.current += 1;
+		cancelTimer();
+		setSnapshot({ state: "idle" });
+	}, [cancelTimer]);
+
+	return { ...snapshot, issue, clear };
 }
