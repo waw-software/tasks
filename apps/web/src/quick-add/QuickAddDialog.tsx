@@ -13,11 +13,14 @@ export function QuickAddDialog({
 }: QuickAddDialogProps): React.JSX.Element {
 	const Surface = useViewportBelow(theme.size.sidebarFrom) ? Sheet : Dialog;
 	const body = useRef<HTMLDivElement>(null);
-	const { open } = quickAdd;
+	const { open, focusRequest } = quickAdd;
 
 	useEffect(() => {
-		if (open) body.current?.querySelector("textarea")?.focus();
-	}, [open]);
+		// Every show() raises focusRequest, also while the dialog is already open.
+		if (open && focusRequest > 0) {
+			body.current?.querySelector("textarea")?.focus();
+		}
+	}, [open, focusRequest]);
 
 	return (
 		<Surface

@@ -15,7 +15,12 @@ import {
 	taskInputOf,
 } from "@waw/api-contract/today";
 import { useEffect, useRef, useState } from "react";
-import { QUICK_ADD_HINT, type QuickAddViewProps } from "./QuickAddView.tsx";
+import {
+	DESKTOP_SHORTCUT_BADGE,
+	DESKTOP_SHORTCUT_HINT,
+	QUICK_ADD_HINT,
+	type QuickAddViewProps,
+} from "./QuickAddView.tsx";
 
 export const UNREACHABLE_TEXT = "The server did not answer. Try again.";
 export const FAILED_TEXT = "Something went wrong. Try again.";
@@ -36,11 +41,15 @@ export type UseQuickAddOptions = {
 	today(): string;
 	onAdded(task: TaskView): void;
 	onUnauthorized(): Promise<void>;
+	/** The live desktop dialog: the hint names the shortcut and the badge shows it. */
+	shortcutHint?: boolean;
 };
 
 export type QuickAdd = {
 	open: boolean;
 	show(): void;
+	/** Counts every show(); the dialog focuses its field on each. */
+	focusRequest: number;
 	view: QuickAddViewProps;
 	added: string | null;
 };
@@ -122,6 +131,8 @@ function finalChips(
 
 export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	const [open, setOpen] = useState(false);
+	const openRef = useRef(false);
+	const [focusRequest, setFocusRequest] = useState(0);
 	const [text, setText] = useState("");
 	const [manual, setManual] = useState<ManualFields>({});
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -198,9 +209,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	};
 
 	const show = () => {
+		setFocusRequest((count) => count + 1);
+		// Already open: the draft stays and only the focus is requested.
+		if (openRef.current) return;
 		sessionRef.current += 1;
 		supersedeParse();
 		reset();
+		openRef.current = true;
 		setOpen(true);
 	};
 
@@ -229,6 +244,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		void optionsRef.current.tasks.cancelParse();
 		supersedeParse();
 		reset();
+		openRef.current = false;
 		setOpen(false);
 	};
 
@@ -304,6 +320,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			if (sameSession) {
 				supersedeParse();
 				reset();
+				openRef.current = false;
 				setOpen(false);
 			}
 			showAdded(result.value);
@@ -348,7 +365,8 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		showTime: quickAdd,
 		today,
 		parsed,
-		hintText: QUICK_ADD_HINT,
+		hintText: options.shortcutHint ? DESKTOP_SHORTCUT_HINT : QUICK_ADD_HINT,
+		...(options.shortcutHint ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {}),
 		pending,
 		...(error === undefined ? {} : { error }),
 		onSubmit: () => {
@@ -356,5 +374,5 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		},
 		onCancel,
 	};
-	return { open, show, view, added };
+	return { open, show, focusRequest, view, added };
 }

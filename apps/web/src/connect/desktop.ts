@@ -3,10 +3,11 @@
 import type {
 	ConnectResult,
 	DesktopBridge,
+	QuickAddTasks,
 	ServerProbe,
-	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
+import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 
 /** A probe answer; "refused" means the bridge refused the call, not that the server failed. */
 export type ProbeReply =
@@ -29,7 +30,10 @@ const CALLS = [
 const TASK_CALLS = [
 	"today",
 	"setCompleted",
-] as const satisfies readonly (keyof TasksBridge)[];
+	"parse",
+	"cancelParse",
+	"create",
+] as const satisfies readonly (keyof QuickAddTasks)[];
 
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
@@ -47,15 +51,32 @@ export function findDesktopBridge(host: {
 /** The preload's tasks namespace when it has every task call, else null. */
 export function findDesktopTasks(host: {
 	wawDesktop?: unknown;
-}): TasksBridge | null {
+}): QuickAddTasks | null {
 	const root = host.wawDesktop;
 	if (typeof root !== "object" || root === null) return null;
 	const { tasks } = root as { tasks?: unknown };
 	if (typeof tasks !== "object" || tasks === null) return null;
 	const calls = tasks as Record<string, unknown>;
 	return TASK_CALLS.every((name) => typeof calls[name] === "function")
-		? (tasks as TasksBridge)
+		? (tasks as QuickAddTasks)
 		: null;
+}
+
+/** The preload's quick-add open requests when it offers them, else null. */
+export function findDesktopQuickAddRequests(host: {
+	wawDesktop?: unknown;
+}): QuickAddRequests | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { onQuickAddRequest } = root as { onQuickAddRequest?: unknown };
+	if (typeof onQuickAddRequest !== "function") return null;
+	return {
+		subscribe: (listener) =>
+			(onQuickAddRequest as (listener: () => void) => () => void).call(
+				root,
+				listener,
+			),
+	};
 }
 
 async function guard<T>(
@@ -68,11 +89,22 @@ async function guard<T>(
 	}
 }
 
-export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {
-	return Object.freeze<TasksBridge>({
+export function createDesktopTasksAdapter(
+	bridge: QuickAddTasks,
+): QuickAddTasks {
+	return Object.freeze<QuickAddTasks>({
 		today: (query) => guard(() => bridge.today(query)),
 		setCompleted: (id, completed) =>
 			guard(() => bridge.setCompleted(id, completed)),
+		parse: (body) => guard(() => bridge.parse(body)),
+		create: (input) => guard(() => bridge.create(input)),
+		cancelParse: async () => {
+			try {
+				await bridge.cancelParse();
+			} catch {
+				// A refused cancel leaves nothing to cancel.
+			}
+		},
 	});
 }
 

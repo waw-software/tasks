@@ -18,6 +18,7 @@ export type TodayScreenProps = {
 	quickAdd?: {
 		hasCapability(name: string): boolean;
 		requests: QuickAddRequests;
+		shortcutHint?: boolean;
 	};
 };
 
@@ -36,6 +37,7 @@ type QuickAddHostProps = {
 	tasks: QuickAddTasks;
 	hasCapability(name: string): boolean;
 	requests: QuickAddRequests;
+	shortcutHint?: boolean;
 	onAdded(): void;
 	onUnauthorized(): Promise<void>;
 };
@@ -44,10 +46,12 @@ function QuickAddHost({
 	tasks,
 	hasCapability,
 	requests,
+	shortcutHint,
 	onAdded,
 	onUnauthorized,
 }: QuickAddHostProps): React.JSX.Element {
 	const quickAdd = useQuickAdd({
+		...(shortcutHint === undefined ? {} : { shortcutHint }),
 		tasks,
 		hasCapability,
 		today: () =>
@@ -122,6 +126,9 @@ export function TodayScreen({
 					tasks={tasks}
 					hasCapability={quickAdd.hasCapability}
 					requests={quickAdd.requests}
+					{...(quickAdd.shortcutHint === undefined
+						? {}
+						: { shortcutHint: quickAdd.shortcutHint })}
 					onAdded={refresh}
 					onUnauthorized={onUnauthorized}
 				/>

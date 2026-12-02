@@ -1038,6 +1038,137 @@ test("REQ-005 a quick-add request opens the dialog", async () => {
 	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
 });
 
+const noDialog = () =>
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+
+test("REQ-005 AC-25 a request while the flow is loading opens the dialog once the shell shows", async () => {
+	const loading = deferred<ConnectResult<ConnectionView | null>>();
+	const requests = fakeRequests();
+	await openQuick(
+		fakeAdapter({ load: [loading.promise] }).adapter,
+		fakeQuickAddTasks().tasks,
+		requests.requests,
+	);
+	expect(screen.getByText("Connecting…")).toBeDefined();
+
+	await requests.send();
+	await act(async () => loading.resolve(ok(connection())));
+
+	expect(newTaskDialog().hasAttribute("open")).toBe(true);
+	expect(document.activeElement).toBe(dialogBox());
+});
+
+test.each<[string, ConnectResult<ConnectionView | null>]>([
+	["Connect", ok(null)],
+	["a shell without today", ok(connection(["connect"], true))],
+	["the update screen", ok(connection(["x"]))],
+])(
+	"REQ-005 AC-25 a request while loading is dropped when the flow ends on %s",
+	async (screen_, reply) => {
+		const loading = deferred<ConnectResult<ConnectionView | null>>();
+		const requests = fakeRequests();
+		const { adapter } = fakeAdapter({
+			load: [loading.promise],
+			submit: [ok(connection())],
+			recheck: [ok(connection())],
+		});
+		await openQuick(adapter, fakeQuickAddTasks().tasks, requests.requests);
+
+		await requests.send();
+		await act(async () => loading.resolve(reply));
+
+		noDialog();
+		if (screen_ === "Connect") {
+			enterToken(token);
+			await press("Connect");
+			expect(heading()).toBe("WAW Tasks");
+			noDialog();
+		}
+		if (screen_ === "a shell without today") {
+			expect(todayHeading()).toBeNull();
+			await press("Check again");
+			expect(todayHeading()).not.toBeNull();
+			noDialog();
+		}
+	},
+);
+
+test("REQ-005 AC-25 a request while the dialog is open keeps the draft and focuses the field", async () => {
+	const requests = fakeRequests();
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeQuickAddTasks().tasks}
+				quickAddRequests={requests.requests}
+			/>,
+		);
+	});
+	await requests.send();
+	await typeInDialog("Buy milk");
+	await act(async () => {
+		(document.activeElement as HTMLElement).blur();
+	});
+	expect(document.activeElement).not.toBe(dialogBox());
+
+	await requests.send();
+
+	expect(dialogBox().value).toBe("Buy milk");
+	expect(document.activeElement).toBe(dialogBox());
+});
+
+test("REQ-005 AC-25 two requests while loading open one dialog", async () => {
+	const loading = deferred<ConnectResult<ConnectionView | null>>();
+	const requests = fakeRequests();
+	await openQuick(
+		fakeAdapter({ load: [loading.promise] }).adapter,
+		fakeQuickAddTasks().tasks,
+		requests.requests,
+	);
+
+	await requests.send();
+	await requests.send();
+	await act(async () => loading.resolve(ok(connection())));
+	expect(newTaskDialog().hasAttribute("open")).toBe(true);
+
+	await pressInDialog("Close dialog");
+	await act(async () => {});
+
+	noDialog();
+});
+
+test("REQ-005 AC-25 the desktop flow's dialog shows the shortcut badge; the web flow's does not", async () => {
+	const badge = "Ctrl or Cmd + Shift + A";
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeQuickAddTasks().tasks}
+			/>,
+		);
+	});
+	await press("Add task");
+	expect(within(newTaskDialog()).getByText(badge)).not.toBeNull();
+	expect(
+		within(newTaskDialog()).getByText(/The shortcut works from any app/),
+	).not.toBeNull();
+	cleanup();
+
+	await openQuick(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		fakeQuickAddTasks().tasks,
+	);
+	await press("Add task");
+	expect(within(newTaskDialog()).queryByText(badge)).toBeNull();
+	expect(
+		within(newTaskDialog()).getByText(
+			"Type it the way you say it: dates, p1 to p4.",
+		),
+	).not.toBeNull();
+});
+
 test("REQ-010 AC-34 without quick-add the dialog has no time field and makes no parse call", async () => {
 	const { tasks, log } = fakeQuickAddTasks();
 	await openQuick(
