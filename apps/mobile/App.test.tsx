@@ -3,6 +3,29 @@ import { Linking } from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
 
+// react-native loads a module the first time its export is read, so an export first read in
+// a render is loaded, and on a cold cache compiled, inside that test's time. Record the
+// exports read while this file loads, and those a render reads.
+const reactNative = jest.requireActual<Record<string, unknown>>("react-native");
+const readWithTheFile = new Set<string>();
+let reads: Set<string> | null = readWithTheFile;
+for (const [name, property] of Object.entries(
+	Object.getOwnPropertyDescriptors(reactNative),
+)) {
+	const { get } = property;
+	if (!get || !property.configurable) continue;
+	Object.defineProperty(reactNative, name, {
+		...property,
+		get() {
+			reads?.add(name);
+			return get.call(reactNative);
+		},
+	});
+}
+beforeAll(() => {
+	reads = null;
+});
+
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
 
 jest.mock("expo-secure-store", () => {
@@ -132,6 +155,23 @@ describe("App", () => {
 		await render(<App />);
 
 		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+	});
+
+	it("REQ-001 AC-04: the first screen reads no react-native export that the file did not load", async () => {
+		const readInRender = new Set<string>();
+		reads = readInRender;
+		try {
+			await render(<App />);
+		} finally {
+			reads = null;
+		}
+
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInRender).toContain("View");
+		expect(
+			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
 	});
 
 	/** Renders the app and returns how a link reaches it while it is open. */
