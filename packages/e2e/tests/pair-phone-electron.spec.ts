@@ -32,7 +32,7 @@ function shownLink(win: Page): Promise<string | null> {
 			const pattern = /^https:\/\/\S+\/pair#token=\S+$/;
 			for (const element of Array.from(dialog.querySelectorAll("*"))) {
 				const text = (element.textContent ?? "").trim();
-				if (pattern.test(text)) {
+				if (element.children.length === 0 && pattern.test(text)) {
 					return text;
 				}
 			}
@@ -101,7 +101,15 @@ test("REQ-007 AC-28 desktop: the same through the bridge: the shown link redeems
 
 			const link = await shownLink(win);
 			expect(link !== null, "the dialog shows a pairing link").toBe(true);
-			const token = link === null ? null : tokenOf(parsedLink(link));
+			if (link === null) {
+				throw new Error("the dialog shows no pairing link");
+			}
+			const url = parsedLink(link);
+			expect(
+				url.host === new URL(origin).host,
+				"the link names this server",
+			).toBe(true);
+			const token = tokenOf(url);
 			expect(token !== null, "the link carries a token").toBe(true);
 
 			expect(await redeem(origin, token ?? ""), "the first redeem").toBe(201);
