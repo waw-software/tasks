@@ -11,7 +11,12 @@ import {
 } from "./credential-patterns.js";
 import type { HealthResponse } from "./health.js";
 import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
-import type { TaskView, TodayData } from "./today-client.js";
+import type {
+	NewTaskInput,
+	ParseView,
+	TaskView,
+	TodayData,
+} from "./today-client.js";
 
 export {
 	decodeDeviceCredential,
@@ -92,6 +97,18 @@ export type TasksBridge = {
 		id: string,
 		completed: boolean,
 	): Promise<ConnectResult<TaskView>>;
+};
+
+/** Quick-add calls beside the task calls. P10/P14/P16 target this; a later part may fold it into TasksBridge. */
+export type QuickAddTasks = TasksBridge & {
+	/** Aborts this bridge's in-flight parse first; that one resolves {ok:false,error:"unreachable"} at once. */
+	parse(body: {
+		text: string;
+		date: string;
+	}): Promise<ConnectResult<ParseView>>;
+	/** Aborts the in-flight parse, if any. */
+	cancelParse(): Promise<void>;
+	create(input: NewTaskInput): Promise<ConnectResult<TaskView>>;
 };
 
 /** What the desktop preload exposes as window.wawDesktop. */
