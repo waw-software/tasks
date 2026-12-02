@@ -249,6 +249,9 @@ describe("@waw/api-contract/today", () => {
 		vi.doMock("typebox", () => {
 			throw new Error("typebox at runtime");
 		});
+		vi.doMock("typebox/value", () => {
+			throw new Error("typebox at runtime");
+		});
 		try {
 			const entry = await import("../src/today.js");
 			expect(entry.todayModel).toBeTypeOf("function");
@@ -267,8 +270,10 @@ describe("@waw/api-contract/today", () => {
 			expect(entry.manualDueDate).toBeTypeOf("function");
 			// The negative control: a module that needs TypeBox does not load.
 			await expect(import("../src/tasks.js")).rejects.toThrow();
+			await expect(import("typebox/value")).rejects.toThrow();
 		} finally {
 			vi.doUnmock("typebox");
+			vi.doUnmock("typebox/value");
 			vi.resetModules();
 		}
 	});

@@ -255,6 +255,54 @@ describe("decodeParseResult", () => {
 		},
 	);
 
+	it("two label tokens with one label decode", () => {
+		const text = "@𝒜 @𝒜";
+		const value = view({
+			text,
+			title: "",
+			labels: ["𝒜"],
+			tokens: [
+				{ kind: "label", start: 0, end: 3 },
+				{ kind: "label", start: 4, end: 7 },
+			],
+		});
+
+		expect(decodeParseResult(value, text)).toStrictEqual({
+			text: "@𝒜 @𝒜",
+			title: "",
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: null,
+			project: null,
+			labels: ["𝒜"],
+			tokens: [
+				{ kind: "label", start: 0, end: 3 },
+				{ kind: "label", start: 4, end: 7 },
+			],
+		});
+	});
+
+	it("a token covering a whole surrogate pair decodes", () => {
+		const value = view({
+			text: "a🙂b",
+			dueDate: "2026-12-01",
+			tokens: [{ kind: "date", start: 1, end: 3 }],
+		});
+
+		expect(decodeParseResult(value, "a🙂b")).toStrictEqual({
+			text: "a🙂b",
+			title: "x",
+			dueDate: "2026-12-01",
+			dueTime: null,
+			recurrence: null,
+			priority: null,
+			project: null,
+			labels: [],
+			tokens: [{ kind: "date", start: 1, end: 3 }],
+		});
+	});
+
 	it.each<[string, unknown]>([
 		["null", null],
 		["an array", []],
@@ -367,6 +415,12 @@ describe("quick-add requests", () => {
 			BEARER,
 			"invalid-response",
 		],
+		[
+			"a valid echo with duplicate labels",
+			reply(200, { ...VALID, labels: ["money", "money"] }),
+			BEARER,
+			"invalid-response",
+		],
 		["400", reply(400, { error: "bad_request" }), BEARER, "invalid-response"],
 		["413", reply(413, { error: "too_large" }), BEARER, "invalid-response"],
 		["415", reply(415, { error: "media_type" }), BEARER, "invalid-response"],
@@ -435,6 +489,16 @@ describe("quick-add requests", () => {
 		});
 	});
 
+	it('REQ-010 AC-34 createTask of a plain title sends exactly {"title":"Buy milk"}', async () => {
+		const request = answering(reply(201, CREATED));
+
+		await createTask(request, null, ORIGIN, BEARER, { title: "Buy milk" });
+
+		const body = request.mock.calls[0]?.[1].body;
+		expect(body).toBe('{"title":"Buy milk"}');
+		expect(Value.Check(M5_CREATE_BODY, JSON.parse(body ?? "null"))).toBe(true);
+	});
+
 	it("createTask: 201 only", async () => {
 		for (const [name, response, auth, error] of [
 			["200", reply(200, CREATED), BEARER, "invalid-response"],
@@ -495,7 +559,7 @@ describe("createTaskBody", () => {
 
 	it("no key is null", () => {
 		const input: NewTaskInput = JSON.parse(
-			'{"title":"Buy milk","dueDate":null,"dueTime":null,"priority":null}',
+			'{"title":"Buy milk","dueDate":null,"dueTime":null,"recurrence":null,"priority":null}',
 		);
 
 		expect(createTaskBody(input)).toBe('{"title":"Buy milk"}');
