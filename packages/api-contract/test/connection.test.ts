@@ -713,6 +713,48 @@ describe("quick add calls with the active credential", () => {
 		expect(session.listeners()).toEqual([...baseline]);
 	});
 
+	it.each([
+		["sign-out", (c: ReturnType<typeof setup>["connection"]) => c.signOut()],
+		["discard", (c: ReturnType<typeof setup>["connection"]) => c.discard(3000)],
+	] as const)(
+		"REQ-005 sign-out or discard after the reply is decided but before parse settles still ends the parse: %s",
+		async (name, end) => {
+			const { connection, server, controllers } = await loaded();
+			// The session's controller is the one a held today call registers on.
+			const before = controllers.map((controller) => controller.listeners());
+			const heldToday = server.hold(TODAY_LINE);
+			const today = connection.tasks.today(QUERY);
+			await flush();
+			const session = controllers.find(
+				(controller, index) =>
+					controller.listeners().length > (before[index]?.length ?? 0),
+			);
+			if (session === undefined) throw new Error("no session controller");
+			heldToday.release();
+			await expect(today).resolves.toMatchObject({ ok: true });
+			await flush();
+
+			// The parse's listener leaves the session signal in bound()'s finally, after the
+			// reply is decided and before the public parse promise settles: end the
+			// connection right there, once.
+			let ending: Promise<unknown> | undefined;
+			const remove = session.signal.removeEventListener;
+			session.signal.removeEventListener = (type, listener) => {
+				remove(type, listener);
+				ending ??= end(connection);
+			};
+
+			const result = await connection.tasks.parse(PARSE_BODY);
+
+			expect(ending, `${name} ran in the gap`).toBeDefined();
+			expect(result).toEqual(UNREACHABLE);
+			const outcome = await ending;
+			expect(outcome).toEqual(
+				name === "sign-out" ? { ok: true, value: null } : undefined,
+			);
+		},
+	);
+
 	it("REQ-005 parse and create send the Bearer and return the decoded reply", async () => {
 		const { connection, server } = await loaded();
 
