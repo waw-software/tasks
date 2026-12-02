@@ -163,6 +163,17 @@ describe("desktop tasks adapter", () => {
 		expect(findDesktopTasks({ wawDesktop: { tasks } })).toBe(tasks);
 	});
 
+	it.each(["today", "setCompleted", "parse", "cancelParse", "create"] as const)(
+		"REQ-005 findDesktopTasks is null when the bridge lacks %s",
+		(missing) => {
+			const { [missing]: _removed, ...rest } = fakeTasks(
+				() => new Promise<never>(() => {}),
+			);
+
+			expect(findDesktopTasks({ wawDesktop: { tasks: rest } })).toBeNull();
+		},
+	);
+
 	it.each(taskCalls)(
 		"REQ-004 desktop tasks replies pass through unchanged: %s",
 		async (name, args) => {
