@@ -151,20 +151,33 @@ export function taskInputOf(
 		return { error: raw.error };
 	}
 	const parsed = quickAdd && view !== null && view.text === text ? view : null;
-	const removed: QuickAddToken[] = [];
+	const shownTokens: QuickAddToken[] = [];
 	if (parsed !== null) {
 		let cursor = 0;
 		for (const token of parsed.tokens) {
 			if (!usable(token, cursor, text.length, shown)) continue;
-			removed.push(token);
+			shownTokens.push(token);
 			cursor = token.end;
 		}
 	}
 	const has = (kind: QuickAddTokenKind) =>
-		removed.some((token) => token.kind === kind);
+		shownTokens.some((token) => token.kind === kind);
+
+	const parsedDate =
+		parsed !== null && (has("date") || has("recurrence"))
+			? parsed.dueDate
+			: null;
+	const dueDate =
+		manual.dueDate === "none" ? null : (manual.dueDate ?? parsedDate);
+	// A time with no date stays in the title, unless the user chose "No date" or "No time".
+	const timeRemoved =
+		dueDate !== null || manual.dueDate === "none" || manual.dueTime === "none";
+	const removed = shownTokens.filter(
+		(token) => token.kind !== "time" || timeRemoved,
+	);
 
 	let title: string;
-	if (removed.length === 0) {
+	if (parsed === null) {
 		if (!raw.ok) return { error: raw.error };
 		title = raw.title;
 	} else {
@@ -173,11 +186,8 @@ export function taskInputOf(
 		title = checked.title;
 	}
 
-	const parsedDate =
-		parsed !== null && (has("date") || has("recurrence"))
-			? parsed.dueDate
-			: null;
-	const parsedTime = parsed !== null && has("time") ? parsed.dueTime : null;
+	const parsedTime =
+		parsed !== null && timeRemoved && has("time") ? parsed.dueTime : null;
 	const parsedRule =
 		parsed !== null && has("recurrence") && parsed.recurrence !== null
 			? parsed.recurrence.rule
@@ -185,8 +195,6 @@ export function taskInputOf(
 	const parsedPriority =
 		parsed !== null && has("priority") ? parsed.priority : null;
 
-	const dueDate =
-		manual.dueDate === "none" ? null : (manual.dueDate ?? parsedDate);
 	const dueTime =
 		!quickAdd || manual.dueTime === "none" || dueDate === null
 			? null
