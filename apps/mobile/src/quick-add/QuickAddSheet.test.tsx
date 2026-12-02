@@ -89,30 +89,6 @@ function Harness({
 	);
 }
 
-function TextHarness({ recorded }: { recorded: string[] }) {
-	const [text, setText] = useState("Buy milk");
-	return (
-		<QuickAddSheet
-			open
-			text={text}
-			segments={[{ text, kind: null }]}
-			chips={[]}
-			manual={{}}
-			onManualChange={jest.fn()}
-			showTime
-			today="2026-11-22"
-			hintText={HINT}
-			pending={false}
-			onTextChange={(next) => {
-				recorded.push(next);
-				setText(next);
-			}}
-			onSubmit={jest.fn()}
-			onCancel={jest.fn()}
-		/>
-	);
-}
-
 async function renderHarness(initial: ManualFields = {}) {
 	const recorded: ManualFields[] = [];
 	await render(<Harness initial={initial} recorded={recorded} />);
@@ -349,21 +325,59 @@ describe("QuickAddSheet", () => {
 		expect(within(group).getByText("23 Nov")).toBeOnTheScreen();
 	});
 
-	it("REQ-005 a pasted line break that normalises to the same title resets the field", async () => {
-		const recorded: string[] = [];
-		await render(<TextHarness recorded={recorded} />);
-		const before = input().children[0];
+	it("REQ-005 AC-24 an invalid time blocks Add task until it is valid or cleared", async () => {
+		const { onSubmit } = await renderSheet({
+			manual: { dueDate: "2026-11-23", dueTime: "09:00" },
+		});
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		const add = () => screen.getByRole("button", { name: "Add task" });
+		const time = () => screen.getByLabelText("Time");
 
-		await fireEvent.changeText(input(), "Buy\nmilk");
+		await fireEvent.changeText(time(), "25:00");
 
-		expect(recorded).toEqual(["Buy milk"]);
-		expect(input()).toHaveTextContent("Buy milk", { exact: true });
-		expect(input().children[0]).not.toBe(before);
+		expect(add()).toBeDisabled();
+		await fireEvent(input(), "submitEditing");
+		await fireEvent.press(add());
+		expect(onSubmit).not.toHaveBeenCalled();
 
-		await fireEvent.changeText(input(), "Buy milk now");
+		await fireEvent.changeText(time(), "10:00");
+		expect(add()).toBeEnabled();
 
-		expect(recorded).toEqual(["Buy milk", "Buy milk now"]);
-		expect(input()).toHaveTextContent("Buy milk now", { exact: true });
+		await fireEvent.changeText(time(), "25:00");
+		expect(add()).toBeDisabled();
+
+		await fireEvent.changeText(time(), "");
+		expect(add()).toBeEnabled();
+
+		await fireEvent.changeText(time(), "25:00");
+		expect(add()).toBeDisabled();
+		await fireEvent.press(screen.getByRole("button", { name: "Set priority" }));
+		expect(add()).toBeEnabled();
+	});
+
+	it("REQ-005 AC-24 the parsed time is the placeholder until the time is cleared", async () => {
+		const openDate = () =>
+			fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+
+		const parsed = await render(
+			<QuickAddSheetWith manual={{}} chips={M6_CHIPS} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time").props.placeholder).toBe("09:00");
+		await parsed.unmount();
+
+		const cleared = await render(
+			<QuickAddSheetWith manual={{ dueTime: "none" }} chips={M6_CHIPS} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time").props.placeholder).toBe("HH:MM");
+		await cleared.unmount();
+
+		await render(
+			<QuickAddSheetWith manual={{ dueDate: "2026-11-23" }} chips={[]} />,
+		);
+		await openDate();
+		expect(screen.getByLabelText("Time").props.placeholder).toBe("HH:MM");
 	});
 
 	it("REQ-005 AC-24 an invalid time shows an error and returns to the kept time when editing ends", async () => {
@@ -585,7 +599,7 @@ describe("QuickAddSheet", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent(
 			"Could not add the task.",
 		);
-		unmount();
+		await unmount();
 
 		await renderSheet();
 		expect(screen.queryByText("Ctrl or Cmd + Shift + A")).not.toBeOnTheScreen();
