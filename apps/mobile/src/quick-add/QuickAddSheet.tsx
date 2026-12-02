@@ -58,7 +58,8 @@ export function QuickAddSheet({
 	const [picker, setPicker] = useState<Picker | null>(null);
 	const toggle = (next: Picker) =>
 		setPicker((current) => (current === next ? null : next));
-	const canSubmit = !pending && text.trim() !== "";
+	const [timeInvalid, setTimeInvalid] = useState(false);
+	const canSubmit = !pending && !timeInvalid && text.trim() !== "";
 	const submit = () => {
 		if (canSubmit) onSubmit();
 	};
@@ -161,6 +162,7 @@ export function QuickAddSheet({
 						}
 						showTime={showTime}
 						onManualChange={onManualChange}
+						onTimeInvalidChange={setTimeInvalid}
 					/>
 				) : null}
 				{picker === "priority" ? (

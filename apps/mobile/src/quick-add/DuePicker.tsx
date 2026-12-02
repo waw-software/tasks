@@ -1,7 +1,7 @@
 import type { ManualDateChoice, ManualFields } from "@waw/api-contract/today";
 import { manualDueDate } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	TextInput as NativeTextInput,
 	Pressable,
@@ -18,6 +18,7 @@ export type DuePickerProps = {
 	parsedTime: string | null;
 	showTime: boolean;
 	onManualChange: (manual: ManualFields) => void;
+	onTimeInvalidChange: (invalid: boolean) => void;
 };
 
 const choices: readonly { choice: ManualDateChoice; label: string }[] = [
@@ -65,6 +66,7 @@ export function DuePicker({
 	parsedTime,
 	showTime,
 	onManualChange,
+	onTimeInvalidChange,
 }: DuePickerProps) {
 	const dates = choices.map(({ choice, label }) => ({
 		choice,
@@ -90,6 +92,12 @@ export function DuePicker({
 		setDraft(keptTime);
 	}, [keptTime]);
 	const invalid = draft.trim() !== "" && !timePattern.test(draft.trim());
+	const reportInvalid = useRef(onTimeInvalidChange);
+	reportInvalid.current = onTimeInvalidChange;
+	useEffect(() => {
+		reportInvalid.current(invalid);
+		return () => reportInvalid.current(false);
+	}, [invalid]);
 
 	const pressNoDate = () => {
 		setPressed(null);
@@ -188,7 +196,9 @@ export function DuePicker({
 						accessibilityHint={invalid ? timeError : undefined}
 						onChangeText={changeTime}
 						onEndEditing={() => setDraft(keptTime)}
-						placeholder={parsedTime ?? "HH:MM"}
+						placeholder={
+							manual.dueTime === "none" ? "HH:MM" : (parsedTime ?? "HH:MM")
+						}
 						placeholderTextColor={theme.color.muted}
 						keyboardType="numbers-and-punctuation"
 						maxLength={5}
