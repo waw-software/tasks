@@ -8,6 +8,7 @@ export type ShellProps = {
 	signOutPending?: boolean;
 	signOutError?: string;
 	onCheckAgain?: () => void;
+	actions?: React.ReactNode;
 	children?: React.ReactNode;
 };
 
@@ -17,8 +18,17 @@ export function Shell({
 	signOutPending = false,
 	signOutError,
 	onCheckAgain,
+	actions,
 	children,
 }: ShellProps): React.JSX.Element {
+	const signOutButton = onSignOut ? (
+		<Button
+			variant="secondary"
+			label="Sign out"
+			disabled={signOutPending}
+			onPress={onSignOut}
+		/>
+	) : null;
 	return (
 		<main
 			style={{
@@ -41,14 +51,20 @@ export function Shell({
 				}}
 			>
 				<h1 style={{ margin: 0, fontSize: theme.type.screen }}>WAW Tasks</h1>
-				{onSignOut ? (
-					<Button
-						variant="secondary"
-						label="Sign out"
-						disabled={signOutPending}
-						onPress={onSignOut}
-					/>
-				) : null}
+				{signOutButton === null ? null : actions ? (
+					<div
+						style={{
+							display: "flex",
+							alignItems: "center",
+							gap: theme.space.swatchGap,
+						}}
+					>
+						{actions}
+						{signOutButton}
+					</div>
+				) : (
+					signOutButton
+				)}
 			</div>
 			{signOutError ? (
 				<p

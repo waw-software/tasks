@@ -3,7 +3,7 @@ import type {
 	TodayData,
 	TodaySnapshot,
 } from "@waw/api-contract/today";
-import { overdueLabel } from "@waw/api-contract/today";
+import { scheduleTextOf } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useState, useSyncExternalStore } from "react";
 import { Banner } from "../ui/Banner.tsx";
@@ -210,18 +210,19 @@ function Lists({
 					tone={name === "overdue" ? "overdue" : "default"}
 				/>
 				{withLeaving(
-					data[name].tasks.map((task) => (
-						<TaskRow
-							key={task.id}
-							title={task.title}
-							priority={task.priority}
-							checked={false}
-							{...(name === "overdue" && task.dueDate !== null
-								? { scheduleText: overdueLabel(task.dueDate, model.date) }
-								: {})}
-							onCheckedChange={() => onToggle(task.id, true)}
-						/>
-					)),
+					data[name].tasks.map((task) => {
+						const scheduleText = scheduleTextOf(task, model.date);
+						return (
+							<TaskRow
+								key={task.id}
+								title={task.title}
+								priority={task.priority}
+								checked={false}
+								{...(scheduleText !== undefined ? { scheduleText } : {})}
+								onCheckedChange={() => onToggle(task.id, true)}
+							/>
+						);
+					}),
 					name,
 					leaving,
 					onLeft,

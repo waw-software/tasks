@@ -5,13 +5,15 @@ import {
 	capabilitiesFromHealth,
 	type HealthResponse,
 	needsServerUpdate,
+	type QuickAddTasks,
 	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import { createBrowserTodayPort } from "../today/browser-port.ts";
-import { TodayScreen } from "../today/TodayScreen.tsx";
+import { hasQuickAdd, TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
@@ -70,12 +72,38 @@ const desktopRetryStyle: React.CSSProperties = {
  * Today; `null` never shows it.
  */
 export type ConnectFlowProps =
-	| { origin: string; adapter: WebConnectAdapter; tasks?: TasksBridge | null }
+	| {
+			origin: string;
+			adapter: WebConnectAdapter;
+			tasks?: TasksBridge | QuickAddTasks | null;
+			quickAddRequests?: QuickAddRequests;
+	  }
 	| {
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
-			tasks?: TasksBridge | null;
+			tasks?: TasksBridge | QuickAddTasks | null;
+			quickAddRequests?: QuickAddRequests;
 	  };
+
+type Emitter = {
+	emit(): void;
+	subscribe(listener: () => void): () => void;
+};
+
+function createEmitter(): Emitter {
+	const listeners = new Set<() => void>();
+	return {
+		emit: () => {
+			for (const listener of [...listeners]) listener();
+		},
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+}
 
 export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	const { adapter } = props;
@@ -88,7 +116,14 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 				)
 			: null,
 	);
-	const tasks = props.tasks === undefined ? defaultTasks : props.tasks;
+	const tasks: TasksBridge | QuickAddTasks | null =
+		props.tasks === undefined ? defaultTasks : props.tasks;
+	const [emitter] = useState(createEmitter);
+	const { quickAddRequests } = props;
+	useEffect(
+		() => quickAddRequests?.subscribe(emitter.emit),
+		[quickAddRequests, emitter],
+	);
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
 	const [pending, setPending] = useState<Action | null>(null);
 	// The newest action. A ref: a second press can come before the next render.
@@ -178,6 +213,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	function signOut(limited: boolean, health: HealthResponse) {
 		if (running() === "signOut") return;
 		setScreen({ name: "shell", limited, health });
+		if (tasks !== null && hasQuickAdd(tasks)) void tasks.cancelParse();
 		void run(
 			"signOut",
 			() => adapter.signOut(),
@@ -247,10 +283,24 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 					onContinue={() => continueLimited(screen.view.health)}
 				/>
 			);
-		case "shell":
+		case "shell": {
+			const { hasCapability } = capabilitiesFromHealth(screen.health);
+			const today = tasks !== null && hasCapability("today");
+			const quickAdd = tasks !== null && today && hasQuickAdd(tasks);
 			return (
 				<Shell
 					limited={screen.limited}
+					{...(quickAdd
+						? {
+								actions: (
+									<Button
+										variant="primary"
+										label="Add task"
+										onPress={emitter.emit}
+									/>
+								),
+							}
+						: {})}
 					onSignOut={() => signOut(screen.limited, screen.health)}
 					signOutPending={pending === "signOut"}
 					{...(screen.signOutError
@@ -258,11 +308,17 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 						: {})}
 					onCheckAgain={() => void checkAgain()}
 				>
-					{tasks !== null &&
-					capabilitiesFromHealth(screen.health).hasCapability("today") ? (
-						<TodayScreen tasks={tasks} onUnauthorized={checkAgain} />
+					{tasks !== null && today ? (
+						<TodayScreen
+							tasks={tasks}
+							onUnauthorized={checkAgain}
+							{...(quickAdd
+								? { quickAdd: { hasCapability, requests: emitter } }
+								: {})}
+						/>
 					) : null}
 				</Shell>
 			);
+		}
 	}
 }
