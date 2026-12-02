@@ -20,3 +20,9 @@ export const TASKS_CHANNELS = {
 } as const;
 
 export type TasksMethod = keyof typeof TASKS_CHANNELS;
+
+/** The page tells main it is ready (invoke); main asks the page to open quick add (send, no data). */
+export const QUICK_ADD_CHANNELS = {
+	ready: "waw:quick-add:ready",
+	open: "waw:quick-add:open",
+} as const;

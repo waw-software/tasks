@@ -99,7 +99,7 @@ export type TasksBridge = {
 	): Promise<ConnectResult<TaskView>>;
 };
 
-/** Quick-add calls beside the task calls. P10/P14/P16 target this; a later part may fold it into TasksBridge. */
+/** The task calls plus the quick-add calls: parse a sentence, cancel the parse, create a task. */
 export type QuickAddTasks = TasksBridge & {
 	/** Aborts this bridge's in-flight parse first; that one resolves {ok:false,error:"unreachable"} at once. */
 	parse(body: {
@@ -117,8 +117,14 @@ export type DesktopBridge = {
 		/** Health of the server named by a URL or a pairing link; sends no secret. */
 		probe(text: string): Promise<ConnectResult<ServerProbe>>;
 	};
-	/** Absent until the desktop exposes task calls (P10). */
-	tasks?: TasksBridge;
+	/** Absent on a preload without task calls. */
+	tasks?: QuickAddTasks;
+	/**
+	 * The main process asks the page to open quick add (the global shortcut). The
+	 * listener gets no data; one listener at a time, a new one replaces the old.
+	 * Subscribing tells the main process the page is ready for the request.
+	 */
+	onQuickAddRequest?(listener: () => void): () => void;
 };
 
 const LOOPBACK_HOST = /^(?:localhost|\[::1\]|127(?:\.\d{1,3}){3})(?::\d+)?$/i;

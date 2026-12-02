@@ -3,6 +3,7 @@ import { electronApp, optimizer } from "@electron-toolkit/utils";
 import {
 	app,
 	BrowserWindow,
+	globalShortcut,
 	ipcMain,
 	net,
 	type Session,
@@ -10,10 +11,17 @@ import {
 	session,
 	shell,
 } from "electron";
+import { QUICK_ADD_CHANNELS } from "../preload/channels";
 import { createDesktopConnection } from "./connection";
 import { createCredentialStore, secureBox } from "./credential-store";
-import { isTrustedSender } from "./ipc";
+import { type IpcEventLike, isTrustedSender } from "./ipc";
 import { claimSingleInstance, type WindowLike } from "./lifecycle";
+import {
+	createQuickAddOpener,
+	QUICK_ADD_TEST_EVENT,
+	registerQuickAddReady,
+	registerQuickAddShortcut,
+} from "./quick-add-shortcut";
 import { keepSpellcheckLocal } from "./spellcheck";
 import { createTransport } from "./transport";
 import {
@@ -41,7 +49,11 @@ function denyPermissions(session: Session): void {
 	session.setPermissionCheckHandler(() => false);
 }
 
-function createWindow(target: WebTarget, appUrl: string): void {
+function createWindow(
+	target: WebTarget,
+	appUrl: string,
+	onRendererGone: () => void,
+): void {
 	const window = new BrowserWindow({
 		width: 1440,
 		height: 900,
@@ -61,6 +73,7 @@ function createWindow(target: WebTarget, appUrl: string): void {
 
 	window.on("closed", () => {
 		mainWindow = null;
+		onRendererGone();
 	});
 
 	window.on("ready-to-show", () => {
@@ -69,6 +82,12 @@ function createWindow(target: WebTarget, appUrl: string): void {
 
 	const { webContents } = window;
 	guardNavigation(webContents, appUrl);
+
+	// A new page, or a dead renderer, must say ready again before a request is sent.
+	webContents.on("did-start-navigation", (details) => {
+		if (details.isMainFrame && !details.isSameDocument) onRendererGone();
+	});
+	webContents.on("render-process-gone", () => onRendererGone());
 
 	webContents.setWindowOpenHandler((details) => {
 		const link = externalLinkTarget(details.url);
@@ -105,6 +124,16 @@ function currentWindow(): WindowLike | null {
 	};
 }
 
+/** Brings the open window to the front, as a quick-add request does. */
+function showMainWindow(): void {
+	const window = mainWindow;
+	if (window === null) return;
+	if (window.isMinimized()) window.restore();
+	window.show();
+	window.focus();
+	if (process.platform === "darwin") app.focus({ steal: true });
+}
+
 function start(): void {
 	app.whenReady().then(() => {
 		keepSpellcheckLocal(
@@ -135,20 +164,47 @@ function start(): void {
 		});
 		const appUrl = appUrlOf(target);
 
+		const trusted = (event: IpcEventLike) =>
+			isTrustedSender(event, {
+				mainFrame: () => mainWindow?.webContents.mainFrame ?? null,
+				appUrl,
+			});
+
 		const shutdown = wireConnection({
 			ipc: ipcMain,
 			connection,
-			isTrustedSender: (event) =>
-				isTrustedSender(event, {
-					mainFrame: () => mainWindow?.webContents.mainFrame ?? null,
-					appUrl,
-				}),
+			isTrustedSender: trusted,
 			quit: () => app.quit(),
 		});
 		app.on("before-quit", shutdown.onBeforeQuit);
 
-		openWindow = () => createWindow(target, appUrl);
+		const opener = createQuickAddOpener({
+			hasWindow: () => mainWindow !== null,
+			showWindow: showMainWindow,
+			openWindow: () => openWindow(),
+			send: () => mainWindow?.webContents.send(QUICK_ADD_CHANNELS.open),
+		});
+		// Like the other calls, refused from the first quit request on.
+		registerQuickAddReady(
+			ipcMain,
+			(event) => !shutdown.isShuttingDown() && trusted(event),
+			() => opener.rendererReady(),
+		);
+		// The end-to-end test emits this in place of a real key press; the page cannot reach it.
+		(app as NodeJS.EventEmitter).on(QUICK_ADD_TEST_EVENT, () =>
+			opener.trigger(),
+		);
+
+		openWindow = () =>
+			createWindow(target, appUrl, () => opener.rendererGone());
 		openWindow();
+
+		const unregister = registerQuickAddShortcut({
+			globalShortcut,
+			onTrigger: () => opener.trigger(),
+			warn: (line) => console.warn(line),
+		});
+		app.on("will-quit", unregister);
 
 		app.on("activate", () => {
 			if (BrowserWindow.getAllWindows().length === 0) openWindow();
