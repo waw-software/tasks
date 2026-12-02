@@ -38,6 +38,9 @@ jest.mock("expo/fetch", () => ({
 // The connection of a start of the app: a saved one, unless a case says otherwise.
 const mockLoad = jest.fn<Promise<unknown>, []>();
 const mockSignOut = jest.fn<Promise<unknown>, []>();
+const mockParse = jest.fn<Promise<unknown>, [unknown]>();
+const mockCancelParse = jest.fn<Promise<unknown>, []>();
+const mockCreate = jest.fn<Promise<unknown>, [unknown]>();
 
 jest.mock("./src/connect/startup", () => ({
 	createStartup: () => ({
@@ -48,6 +51,9 @@ jest.mock("./src/connect/startup", () => ({
 			tasks: {
 				today: async () => ({ ok: false, error: "unreachable" }),
 				setCompleted: async () => ({ ok: false, error: "unreachable" }),
+				parse: (body: unknown) => mockParse(body),
+				cancelParse: () => mockCancelParse(),
+				create: (input: unknown) => mockCreate(input),
 			},
 		},
 		storeUnreadable: () => false,
@@ -97,6 +103,23 @@ describe("App", () => {
 		mockUseAppFonts.mockReturnValue([true, null]);
 		mockLoad.mockReset().mockResolvedValue(restored);
 		mockSignOut.mockReset().mockResolvedValue(signedOut);
+		mockParse
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
+		mockCancelParse.mockReset().mockResolvedValue(undefined);
+		mockCreate.mockReset().mockResolvedValue({
+			ok: true,
+			value: {
+				id: "t1",
+				title: "Buy milk",
+				priority: 2,
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				completedAt: null,
+				createdAt: "2026-11-22T10:00:00.000Z",
+			},
+		});
 	});
 
 	afterEach(() => {
@@ -209,6 +232,25 @@ describe("App", () => {
 
 			expect(mockSignOut).toHaveBeenCalledTimes(1);
 			expect(heading("Connect to your server")).toBeOnTheScreen();
+		});
+
+		it("REQ-005 the quick-add dev links open the sheet and add in the connected app", async () => {
+			const send = await openApp();
+
+			await send("exp://192.168.1.5:8081/--/dev/do/quick-add-open");
+			expect(heading("New task")).toBeNull();
+
+			await send(action("quick-add-open"));
+			expect(heading("New task")).toBeOnTheScreen();
+
+			await fireEvent.changeText(screen.getByLabelText("New task"), "Buy milk");
+			await send(action("quick-add-p2"));
+			await send(action("quick-add-submit"));
+
+			expect(mockCreate).toHaveBeenCalledWith({
+				title: "Buy milk",
+				priority: 2,
+			});
 		});
 
 		it("REQ-007 AC-28: a dev action does nothing while the flow is not shown", async () => {

@@ -9,8 +9,10 @@ import {
 	devRoute,
 	localServer,
 	NOT_PAIRING_QR,
+	QUICK_ADD_SAMPLE,
 	runDevAction,
 	simulatedCamera,
+	TYPE_STEP_MS,
 	UNREACHABLE_PAIRING_QR,
 } from "./dev-routes";
 
@@ -64,6 +66,14 @@ const TODAY_ACTIONS: DevAction[] = [
 	"today-reopen-first",
 	"today-refresh",
 ];
+
+const QUICK_ADD_ACTIONS = [
+	"quick-add-open",
+	"quick-add-type-sample",
+	"quick-add-tomorrow",
+	"quick-add-p2",
+	"quick-add-submit",
+] as unknown as DevAction[];
 
 describe("devRoute", () => {
 	it.each(["connect", "scan-qr", "scan-qr-denied", "update-server"])(
@@ -167,6 +177,33 @@ describe("devRoute", () => {
 		}
 	});
 
+	it("REQ-005 each quick-add dev action acts only on shell and only from 127.0.0.1:8081 with the flag", () => {
+		for (const action of QUICK_ADD_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`exp://localhost:8081/--/dev/do/${action}`)).toBeNull();
+
+			const { control, calls } = fakeControl("shell");
+			delete control.quickAdd;
+
+			expect(() => runDevAction(action, control)).not.toThrow();
+			expect(calls).toEqual([]);
+
+			for (const name of SCREENS.filter((other) => other !== "shell")) {
+				const other = fakeControl(name);
+				runDevAction(action, other.control);
+				expect(other.calls).toEqual([]);
+			}
+		}
+	});
+
 	it("REQ-007 AC-28 enables actions for the flag 1", () => {
 		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
 
@@ -197,6 +234,13 @@ function fakeControl(name: ScreenName) {
 			showCompleted: record("today.showCompleted"),
 			reopenFirstCompleted: record("today.reopenFirstCompleted"),
 			refresh: record("today.refresh"),
+		},
+		quickAdd: {
+			open: record("quickAdd.open"),
+			setText: record("quickAdd.setText"),
+			chooseDate: record("quickAdd.chooseDate"),
+			choosePriority: record("quickAdd.choosePriority"),
+			submit: record("quickAdd.submit"),
 		},
 	};
 	return { control, calls };
@@ -235,7 +279,11 @@ describe("runDevAction", () => {
 		["today-show-completed", ["shell"], ["today.showCompleted"]],
 		["today-reopen-first", ["shell"], ["today.reopenFirstCompleted"]],
 		["today-refresh", ["shell"], ["today.refresh"]],
-	])(
+		["quick-add-open", ["shell"], ["quickAdd.open"]],
+		["quick-add-tomorrow", ["shell"], ["quickAdd.chooseDate", "tomorrow"]],
+		["quick-add-p2", ["shell"], ["quickAdd.choosePriority", 2]],
+		["quick-add-submit", ["shell"], ["quickAdd.submit"]],
+	] as [DevAction, ScreenName[], unknown[]][])(
 		"REQ-007 AC-28 %s acts only on a fitting screen",
 		(action, fitting, expected) => {
 			setEnv("EXPO_PUBLIC_WAW_DEV_SERVER_URL", LOCAL);
@@ -266,6 +314,61 @@ describe("runDevAction", () => {
 		for (const action of ACTIONS) {
 			expect(() => runDevAction(action, null)).not.toThrow();
 		}
+	});
+});
+
+describe("quick-add-type-sample", () => {
+	const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+	const typed = (calls: unknown[][]) =>
+		calls
+			.filter(([name]) => name === "quickAdd.setText")
+			.map(([, text]) => text);
+	const prefixes = (length: number) =>
+		Array.from({ length }, (_, index) => SAMPLE.slice(0, index + 1));
+
+	beforeEach(() => {
+		jest.useFakeTimers({
+			doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
+		});
+	});
+
+	afterEach(() => {
+		jest.clearAllTimers();
+		jest.useRealTimers();
+	});
+
+	it("REQ-005 AC-22 the sample and the step are the agreed literals", () => {
+		expect(QUICK_ADD_SAMPLE).toBe(SAMPLE);
+		expect(TYPE_STEP_MS).toBe(120);
+	});
+
+	it("REQ-005 AC-22 quick-add-type-sample types the sample one character at a time", () => {
+		const { control, calls } = fakeControl("shell");
+
+		runDevAction("quick-add-type-sample" as DevAction, control);
+
+		expect(typed(calls)).toEqual(["P"]);
+		jest.advanceTimersByTime(41 * 120);
+		expect(typed(calls)).toEqual(prefixes(42));
+		expect(typed(calls).at(-1)).toBe(SAMPLE);
+		jest.advanceTimersByTime(1000);
+		expect(typed(calls)).toEqual(prefixes(42));
+	});
+
+	it("REQ-005 AC-22 a second run restarts from the first character and stops the first", () => {
+		const first = fakeControl("shell");
+		const second = fakeControl("shell");
+
+		runDevAction("quick-add-type-sample" as DevAction, first.control);
+		jest.advanceTimersByTime(20 * 120);
+		expect(typed(first.calls)).toEqual(prefixes(21));
+
+		runDevAction("quick-add-type-sample" as DevAction, second.control);
+		expect(typed(second.calls)).toEqual(["P"]);
+		jest.advanceTimersByTime(5000);
+
+		expect(typed(first.calls)).toEqual(prefixes(21));
+		expect(typed(second.calls)).toEqual(prefixes(42));
 	});
 });
 

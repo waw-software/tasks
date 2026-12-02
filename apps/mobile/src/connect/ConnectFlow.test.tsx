@@ -1,5 +1,13 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react-native";
 import { Animated, Text } from "react-native";
+import { fixtureTask, mixedData } from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
 import {
@@ -7,7 +15,6 @@ import {
 	KEYCHAIN_UNREADABLE,
 	NOT_A_PAIRING_CODE,
 } from "./connect-text";
-import { fixtureTask, mixedData } from "../today/today-fixtures";
 import { type ExpoFetchLike, mobileFetch } from "./reply-fetch";
 import { createStartup, type Startup } from "./startup";
 import type { SecureStoreApi } from "./types";
@@ -69,7 +76,60 @@ function fakeSecureStore(item?: string) {
 	return { items, refused, api };
 }
 
-type Route = (url: string) => Response | Promise<Response>;
+type Route = (url: string, body?: string) => Response | Promise<Response>;
+
+const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+const SAMPLE_REPLY = {
+	text: SAMPLE,
+	title: "Pay rent #Home @money",
+	dueDate: "2026-12-01",
+	dueTime: "09:00",
+	recurrence: {
+		rule: "FREQ=MONTHLY;BYMONTHDAY=1",
+		text: "Every month on the 1st",
+	},
+	priority: 1,
+	project: "Home",
+	labels: ["money"],
+	tokens: [
+		{ kind: "recurrence", start: 9, end: 18 },
+		{ kind: "time", start: 19, end: 26 },
+		{ kind: "priority", start: 27, end: 29 },
+		{ kind: "project", start: 30, end: 35 },
+		{ kind: "label", start: 36, end: 42 },
+	],
+};
+
+/** The server's parse answer: the AC-21 reply for the sample, an echo for any other text. */
+function parseReply(body = "{}"): Response {
+	const { text } = JSON.parse(body) as { text: string };
+	if (text === SAMPLE) return json(200, SAMPLE_REPLY)();
+	return json(200, {
+		text,
+		title: text,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		priority: null,
+		project: null,
+		labels: [],
+		tokens: [],
+	})();
+}
+
+/** The server's answer to a create: the task of the body. */
+function createReply(body = "{}"): Response {
+	return json(201, {
+		id: "00000000-0000-4000-8000-000000000099",
+		priority: 4,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		completedAt: null,
+		createdAt: "2026-12-02T10:00:00.000Z",
+		...JSON.parse(body),
+	})();
+}
 
 const json = (status: number, body: unknown) => () =>
 	new Response(JSON.stringify(body), { status });
@@ -97,7 +157,11 @@ function fakeServer() {
 	/** Request lines, without their query. */
 	const requests: string[] = [];
 	const todayQueries: { date: string; tz: string }[] = [];
+	/** The raw request bodies by request line. */
+	const bodies: Record<string, string[]> = {};
 	const routes: Record<string, Route> = {
+		"POST /parse": (_url, body) => parseReply(body),
+		"POST /tasks": (_url, body) => createReply(body),
 		// The reply is for the day that was asked for.
 		"GET /today": (url) =>
 			json(200, { ...mixedData, date: todayQuery(url).date })(),
@@ -112,10 +176,14 @@ function fakeServer() {
 		const line = `${init.method} ${path}`;
 		requests.push(line);
 		if (line === "GET /today") todayQueries.push(todayQuery(url));
+		const body = typeof init.body === "string" ? init.body : undefined;
+		if (body !== undefined) bodies[line] = [...(bodies[line] ?? []), body];
 		const route = routes[line];
 		if (!route) throw new Error("no such route");
-		return route(url);
+		return route(url, body);
 	};
+	/** The raw body of the last request of a line. */
+	const lastBody = (line: string) => bodies[line]?.at(-1);
 	/** How often a request line was sent. */
 	const sent = (line: string) => requests.filter((r) => r === line).length;
 	/** Holds one route until the test answers it. */
@@ -124,7 +192,7 @@ function fakeServer() {
 		const held = new Promise<Route>((resolve) => {
 			answer = resolve;
 		});
-		routes[line] = async (url) => (await held)(url);
+		routes[line] = async (url, body) => (await held)(url, body);
 		return (route: Route) =>
 			act(async () => {
 				answer(route);
@@ -135,6 +203,7 @@ function fakeServer() {
 		requests,
 		routes,
 		sent,
+		lastBody,
 		hold,
 		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
@@ -190,6 +259,8 @@ function world({ item }: Options = {}) {
 	const rejecting = new Set<Rejecting>();
 	/** Every operation of the connection, in the order it was called. */
 	const called: Rejecting[] = [];
+	/** How often the connection's cancelParse was called. */
+	const cancelled = { parses: 0 };
 	const start = jest.fn((): Startup => {
 		const startup = createStartup({
 			secureStore: keychain.api,
@@ -210,6 +281,13 @@ function world({ item }: Options = {}) {
 			...startup,
 			connection: {
 				...real,
+				tasks: {
+					...real.tasks,
+					cancelParse: async () => {
+						cancelled.parses += 1;
+						return real.tasks.cancelParse();
+					},
+				},
 				load: broken("load", real.load),
 				submit: broken("submit", real.submit),
 				recheck: broken("recheck", real.recheck),
@@ -221,7 +299,7 @@ function world({ item }: Options = {}) {
 			},
 		};
 	});
-	return { keychain, server, rejecting, called, start };
+	return { keychain, server, rejecting, called, cancelled, start };
 }
 
 async function open(options: Options = {}, given = world(options)) {
@@ -1188,6 +1266,212 @@ describe("ConnectFlow Today", () => {
 
 		await drive((c) => c.today?.completeFirst());
 		expect(server.sent(complete)).toBe(1);
+	});
+});
+
+describe("ConnectFlow quick add", () => {
+	const sheetHeader = () => screen.queryByRole("header", { name: "New task" });
+	const NEW_TASK = "POST /tasks";
+
+	/** The sheet's own submit button: the shell has one with the same name. */
+	async function submitSheet() {
+		const surface = screen.getByTestId("sheet-surface");
+		await fireEvent.press(
+			within(surface).getByRole("button", { name: "Add task" }),
+		);
+		await flush();
+	}
+
+	async function typeInSheet(text: string) {
+		await fireEvent.changeText(screen.getByLabelText("New task"), text);
+		await waitFor(() =>
+			expect(JSON.parse(lastParseBody() ?? "{}").text).toBe(text),
+		);
+		await flush();
+	}
+
+	let lastParseBody: () => string | undefined = () => undefined;
+
+	async function openSheet(given = world({ item: SAVED_ITEM })) {
+		const opened = await open({}, given);
+		lastParseBody = () => opened.server.lastBody("POST /parse");
+		await press("Add task");
+		return opened;
+	}
+
+	it("REQ-005 AC-24 Add task sits beside Sign out and opens the New task sheet", async () => {
+		await open({ item: SAVED_ITEM });
+		expect(sheetHeader()).toBeNull();
+		expect(button("Add task")).toBeOnTheScreen();
+		expectShell();
+
+		await press("Add task");
+
+		expect(sheetHeader()).toBeOnTheScreen();
+	});
+
+	it("REQ-010 AC-34 without today the shell has no Add task", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect"],
+		});
+		await open({}, given);
+		await press("Continue with limited features");
+
+		expectShell();
+		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	});
+
+	it("REQ-005 AC-21 AC-23 adding the sample posts the parsed task and refreshes Today", async () => {
+		const { server } = await openSheet();
+		const before = server.sent("GET /today");
+
+		await typeInSheet(SAMPLE);
+		expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+		await submitSheet();
+
+		expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
+			title: "Pay rent #Home @money",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+		});
+		expect(server.sent("GET /today")).toBe(before + 1);
+		expect(sheetHeader()).toBeNull();
+	});
+
+	it("REQ-010 AC-34 a server without quick-add gets no /parse and a body of exactly {title}", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect", "today"],
+		});
+		const { server } = await open({}, given);
+		await press("Continue with limited features");
+		await press("Add task");
+
+		await fireEvent.changeText(screen.getByLabelText("New task"), "Buy milk");
+		await flush();
+		await submitSheet();
+
+		expect(server.sent("POST /parse")).toBe(0);
+		expect(server.lastBody(NEW_TASK)).toBe('{"title":"Buy milk"}');
+	});
+
+	it("REQ-004 a create 401 runs the recheck and ends on Connect", async () => {
+		const { server } = await openSheet();
+		await typeInSheet("Buy milk");
+		server.routes[NEW_TASK] = json(401, { error: "unauthorized" });
+		server.routes["GET /tokens/current"] = json(401, { error: "unauthorized" });
+
+		await submitSheet();
+		await flush();
+
+		expectConnect();
+	});
+
+	it("REQ-005 sign-out cancels the parse", async () => {
+		const { server, cancelled, drive } = await openSheet();
+		const answerParse = server.hold("POST /parse");
+		const answerRevoke = server.hold(REVOKE);
+		await fireEvent.changeText(screen.getByLabelText("New task"), "Buy milk");
+		await waitFor(() =>
+			expect(JSON.parse(lastParseBody() ?? "{}").text).toBe("Buy milk"),
+		);
+		expect(cancelled.parses).toBe(0);
+
+		await drive((c) => c.signOut());
+
+		expect(cancelled.parses).toBeGreaterThanOrEqual(1);
+		await answerParse((_url, body) => parseReply(body));
+		await answerRevoke(noContent);
+		expectConnect();
+		expect(sheetHeader()).toBeNull();
+		expect(screen.queryByTestId(/^chip-/)).toBeNull();
+	});
+
+	it("REQ-005 AC-24 Tomorrow and P2 reach the POST body and the shell shows the Added line for 4 s", async () => {
+		jest.useFakeTimers({
+			doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
+		});
+		try {
+			jest.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+			const { server } = await openSheet();
+			await typeInSheet(SAMPLE);
+			expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+			const surface = () => within(screen.getByTestId("sheet-surface"));
+			await fireEvent.press(
+				surface().getByRole("button", { name: "Set date" }),
+			);
+			await fireEvent.press(surface().getByRole("radio", { name: "Tomorrow" }));
+			await fireEvent.press(
+				surface().getByRole("button", { name: "Set priority" }),
+			);
+			await fireEvent.press(surface().getByRole("radio", { name: "P2" }));
+
+			await submitSheet();
+
+			expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
+				title: "Pay rent #Home @money",
+				dueDate: "2026-12-03",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 2,
+			});
+			expect(screen.getByTestId("quick-add-notice")).toHaveTextContent(
+				"Added “Pay rent #Home @money”.",
+			);
+			await act(async () => {
+				jest.advanceTimersByTime(3999);
+			});
+			expect(screen.getByTestId("quick-add-notice")).toBeOnTheScreen();
+			await act(async () => {
+				jest.advanceTimersByTime(1);
+			});
+			expect(screen.queryByTestId("quick-add-notice")).toBeNull();
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it("REQ-005 FlowControl.quickAdd is there only while the shell shows Today, and drives the sheet", async () => {
+		const { server, control, drive } = await open();
+		expect(control.current?.screen).toBe("connect");
+		expect(control.current?.quickAdd).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, OLD_HEALTH);
+		await drive((c) =>
+			c.submit({ kind: "manual", serverUrl: SERVER, token: TYPED_TOKEN }),
+		);
+		expect(control.current?.screen).toBe("update");
+		expect(control.current?.quickAdd).toBeUndefined();
+
+		await drive((c) => c.continueLimited());
+		expect(control.current?.screen).toBe("shell");
+		expect(control.current?.quickAdd).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, HEALTH);
+		await drive((c) => c.checkAgain());
+		await flush();
+		expect(control.current?.quickAdd).toBeDefined();
+
+		lastParseBody = () => server.lastBody("POST /parse");
+		await drive((c) => c.quickAdd?.open());
+		expect(sheetHeader()).toBeOnTheScreen();
+		await drive((c) => c.quickAdd?.setText("Buy milk"));
+		await waitFor(() =>
+			expect(JSON.parse(lastParseBody() ?? "{}").text).toBe("Buy milk"),
+		);
+		await flush();
+		await drive((c) => c.quickAdd?.choosePriority(2));
+		await drive((c) => c.quickAdd?.submit());
+
+		expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
+			title: "Buy milk",
+			priority: 2,
+		});
 	});
 });
 
