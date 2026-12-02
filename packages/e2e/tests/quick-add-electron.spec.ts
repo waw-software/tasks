@@ -153,6 +153,69 @@ async function emitQuickAdd(app: ElectronApplication): Promise<void> {
 	});
 }
 
+type Send = { channel: string; args: number };
+
+const OPEN_CHANNEL = "waw:quick-add:open";
+
+/**
+ * Wraps `send` on the current window's own webContents, which the main process
+ * sends through: every call is kept with its channel and its argument count.
+ */
+async function recordOpenSends(app: ElectronApplication): Promise<void> {
+	await app.evaluate(({ BrowserWindow }) => {
+		const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+		if (contents === undefined) {
+			throw new Error("there is no window to record");
+		}
+		const sends: Send[] = [];
+		(globalThis as { __wawSends?: Send[] }).__wawSends = sends;
+		const original = contents.send.bind(contents);
+		contents.send = (channel: string, ...args: unknown[]) => {
+			sends.push({ channel, args: args.length });
+			original(channel, ...args);
+		};
+	});
+}
+
+/** The recorded sends on the open channel. */
+function openSends(app: ElectronApplication): Promise<Send[]> {
+	return app.evaluate(
+		(_electron, channel) =>
+			((globalThis as { __wawSends?: Send[] }).__wawSends ?? []).filter(
+				(send) => send.channel === channel,
+			),
+		OPEN_CHANNEL,
+	);
+}
+
+function windowState(app: ElectronApplication) {
+	return app.evaluate(({ BrowserWindow }) => {
+		const w = BrowserWindow.getAllWindows()[0];
+		return {
+			minimized: w?.isMinimized() ?? null,
+			visible: w?.isVisible() ?? null,
+			focused: w?.isFocused() ?? null,
+		};
+	});
+}
+
+/** Puts the window in the background, and waits until it is. */
+async function putAway(app: ElectronApplication): Promise<void> {
+	if (process.platform === "linux") {
+		// CI's Xvfb has no window manager, so minimise is a no-op there; a hidden
+		// window still proves the shortcut brings it forward.
+		await app.evaluate(({ BrowserWindow }) => {
+			BrowserWindow.getAllWindows()[0]?.hide();
+		});
+		await expect.poll(async () => (await windowState(app)).visible).toBe(false);
+		return;
+	}
+	await app.evaluate(({ BrowserWindow }) => {
+		BrowserWindow.getAllWindows()[0]?.minimize();
+	});
+	await expect.poll(async () => (await windowState(app)).minimized).toBe(true);
+}
+
 function windowCount(app: ElectronApplication): Promise<number> {
 	return app.evaluate(
 		({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
@@ -215,25 +278,25 @@ test("REQ-005 AC-25 the window minimised: the shortcut opens the dialog with the
 			await connect(win, origin, owner);
 			await expect(todayHeading(win)).toBeVisible();
 
-			await app.evaluate(({ BrowserWindow }) => {
-				BrowserWindow.getAllWindows()[0]?.minimize();
-			});
+			await recordOpenSends(app);
+			await putAway(app);
 			await emitQuickAdd(app);
 
 			await expect(newTaskDialog(win)).toBeVisible();
 			await expect(field(win)).toBeFocused();
 			await expect
-				.poll(() =>
-					app.evaluate(({ BrowserWindow }) => {
-						const w = BrowserWindow.getAllWindows()[0];
-						return {
-							minimized: w?.isMinimized(),
-							visible: w?.isVisible(),
-						};
-					}),
-				)
+				.poll(async () => {
+					const { minimized, visible } = await windowState(app);
+					return { minimized, visible };
+				})
 				.toEqual({ minimized: false, visible: true });
+			await expect
+				.poll(async () => (await windowState(app)).focused)
+				.toBe(true);
 			expect(await windowCount(app)).toBe(1);
+			expect(await openSends(app)).toEqual([
+				{ channel: OPEN_CHANNEL, args: 0 },
+			]);
 		}),
 	);
 });
@@ -280,6 +343,7 @@ test("REQ-005 AC-25 fired before the renderer loaded: the dialog opens once it h
 			await connect(win, origin, owner);
 			await expect(todayHeading(win)).toBeVisible();
 
+			await recordOpenSends(app);
 			// The app's own did-start-navigation listener was added at window creation,
 			// so it runs first: the press lands while the new page is still loading.
 			await app.evaluate(({ app: electronApp, BrowserWindow }) => {
@@ -298,6 +362,9 @@ test("REQ-005 AC-25 fired before the renderer loaded: the dialog opens once it h
 			await expect(todayHeading(win)).toBeVisible();
 			await expect(newTaskDialog(win)).toBeVisible();
 			await expect(field(win)).toBeFocused();
+			expect(await openSends(app)).toEqual([
+				{ channel: OPEN_CHANNEL, args: 0 },
+			]);
 
 			// One press opens one dialog: closed, it stays closed.
 			await newTaskDialog(win)
@@ -318,21 +385,21 @@ test("REQ-010 AC-34 not connected: only focus", async () => {
 			const { app, win } = await launch();
 			await expect(heading(win, CONNECT_H1)).toBeVisible();
 
+			// A window in the background: only a shortcut that does something brings it back.
+			await putAway(app);
 			await emitQuickAdd(app);
 
+			await expect
+				.poll(async () => {
+					const { minimized, visible } = await windowState(app);
+					return { minimized, visible };
+				})
+				.toEqual({ minimized: false, visible: true });
+			await expect
+				.poll(async () => (await windowState(app)).focused)
+				.toBe(true);
 			await expect(heading(win, CONNECT_H1)).toBeVisible();
 			await expect(newTaskDialog(win)).toHaveCount(0);
-			await expect
-				.poll(() =>
-					app.evaluate(({ BrowserWindow }) => {
-						const w = BrowserWindow.getAllWindows()[0];
-						return {
-							minimized: w?.isMinimized(),
-							visible: w?.isVisible(),
-						};
-					}),
-				)
-				.toEqual({ minimized: false, visible: true });
 
 			// The press is not kept for later: after connecting no dialog opens.
 			await connect(win, origin, owner);
