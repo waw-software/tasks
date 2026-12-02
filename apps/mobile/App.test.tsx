@@ -2,13 +2,42 @@
 import "./src/test-support/react-native-reads";
 
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { Linking } from "react-native";
+import {
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+} from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
 import {
 	readWithTheFile,
 	recordReads,
 } from "./src/test-support/react-native-reads";
+
+// What the first screen reads from react-native, loaded with the file rather than in the
+// first test (about 1 s cold on a laptop, about 5 s on a loaded CI runner). The first test
+// lists any export missing here.
+void [
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+];
 
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
 
