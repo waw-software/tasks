@@ -1,10 +1,10 @@
-import { theme } from "@waw/design-tokens";
 import {
 	fireEvent,
 	render,
 	screen,
 	within,
 } from "@testing-library/react-native";
+import { theme } from "@waw/design-tokens";
 import { StyleSheet } from "react-native";
 import Gallery from "./Gallery";
 
@@ -429,5 +429,77 @@ describe("Gallery", () => {
 
 		expect(screen.getByRole("header", { name: "Today" })).toBeOnTheScreen();
 		expect(screen.getByRole("button", { name: "Add task" })).toBeOnTheScreen();
+	});
+
+	it("REQ-005 AC-22 AC-23 the quick-add section shows the sample highlighted with its chips", async () => {
+		await render(<Gallery section="quick-add" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "New task" })).toBeOnTheScreen();
+		expect(screen.getByLabelText("New task")).toHaveTextContent(
+			"Pay rent every 1st at 9:00 p1 #Home @money",
+		);
+		const segments = screen.getAllByTestId(/^segment-/);
+		expect(segments).toHaveLength(3);
+		["every 1st", "at 9:00", "p1"].forEach((text, index) => {
+			expect(segments[index]).toHaveTextContent(text);
+		});
+		expect(screen.getByTestId("segment-priority")).toHaveStyle({
+			backgroundColor: "#FCEBEE",
+			color: "#8C1427",
+		});
+		const list = screen.getByLabelText("Understood as");
+		expect(list.props.accessibilityRole).toBe("list");
+		const chips = within(list).getAllByTestId(/^chip-/);
+		expect(chips).toHaveLength(3);
+		["Every month on the 1st", "09:00", "Priority 1"].forEach((text, index) => {
+			expect(chips[index]).toHaveTextContent(text);
+		});
+		expect(
+			screen.getByText("Type it the way you say it: dates, p1 to p4."),
+		).toBeOnTheScreen();
+		expect(screen.queryByText(/#project|@label/)).toBeNull();
+		for (const name of ["Set date", "Set priority", "Add task"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+	});
+
+	it("REQ-010 AC-34 the quick-add-plain section has no highlights, chips or time field", async () => {
+		await render(<Gallery section="quick-add-plain" onBack={jest.fn()} />);
+
+		expect(screen.getByLabelText("New task")).toHaveTextContent(
+			"Pay rent every 1st at 9:00 p1 #Home @money",
+		);
+		expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(0);
+		expect(screen.queryByLabelText("Understood as")).toBeNull();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+
+		expect(
+			within(screen.getByLabelText("Due date"))
+				.getAllByRole("radio")
+				.map((radio) => radio.props.accessibilityLabel),
+		).toEqual(["Today", "Tomorrow", "This weekend", "Next week", "No date"]);
+		expect(screen.queryByLabelText("Time")).toBeNull();
+	});
+
+	it("REQ-005 AC-22 editing the gallery sample drops its highlights and chips", async () => {
+		await render(<Gallery section="quick-add" onBack={jest.fn()} />);
+
+		await fireEvent.changeText(
+			screen.getByLabelText("New task"),
+			"Pay rent every 1st at 9:00 p2",
+		);
+
+		expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(0);
+		expect(screen.queryByLabelText("Understood as")).toBeNull();
+	});
+
+	it("REQ-005 AC-24 the quick-add gallery keeps a manual choice", async () => {
+		await render(<Gallery section="quick-add" onBack={jest.fn()} />);
+
+		await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+		await fireEvent.press(screen.getByRole("radio", { name: "Tomorrow" }));
+
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
 	});
 });

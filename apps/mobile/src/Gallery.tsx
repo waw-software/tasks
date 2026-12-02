@@ -1,4 +1,13 @@
-import type { TodayData } from "@waw/api-contract/today";
+import {
+	type HighlightSegment,
+	highlightSegments,
+	type ManualFields,
+	type ParseView,
+	type QuickAddChip,
+	quickAddChips,
+	shownKinds,
+	type TodayData,
+} from "@waw/api-contract/today";
 import {
 	type LabelColor,
 	type Priority,
@@ -10,6 +19,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
 import OverlaysGallery from "./OverlaysGallery";
+import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
 import { TodayView } from "./today/TodayView";
 import {
 	allDoneData,
@@ -27,7 +37,7 @@ import { type ListOption, OptionList } from "./ui/OptionList";
 import { ProgressBar } from "./ui/ProgressBar";
 import { ProjectMarker } from "./ui/ProjectMarker";
 import { SegmentedChoice } from "./ui/SegmentedChoice";
-import { type TabId, TabBar } from "./ui/TabBar";
+import { TabBar, type TabId } from "./ui/TabBar";
 import { TaskRow, type TaskRowProps } from "./ui/TaskRow";
 import { TextInput } from "./ui/TextInput";
 
@@ -171,7 +181,9 @@ export type GallerySection =
 	| "overlays-quick-add"
 	| "today"
 	| "today-done"
-	| "today-empty";
+	| "today-empty"
+	| "quick-add"
+	| "quick-add-plain";
 
 const titles: Record<GallerySection, string> = {
 	components: "Component gallery",
@@ -184,12 +196,64 @@ const titles: Record<GallerySection, string> = {
 	today: "Today",
 	"today-done": "Today",
 	"today-empty": "Today",
+	"quick-add": "New task",
+	"quick-add-plain": "New task",
 };
 
 const todayData: Record<"today" | "today-done" | "today-empty", TodayData> = {
 	today: mixedData,
 	"today-done": allDoneData,
 	"today-empty": emptyData,
+};
+
+const sampleText = "Pay rent every 1st at 9:00 p1 #Home @money";
+const sampleToday = "2026-11-22";
+const sampleParse: ParseView = {
+	text: sampleText,
+	title: "Pay rent #Home @money",
+	dueDate: "2026-12-01",
+	dueTime: "09:00",
+	recurrence: {
+		rule: "FREQ=MONTHLY;BYMONTHDAY=1",
+		text: "Every month on the 1st",
+	},
+	priority: 1,
+	project: "Home",
+	labels: ["money"],
+	tokens: [
+		{ kind: "recurrence", start: 9, end: 18 },
+		{ kind: "time", start: 19, end: 26 },
+		{ kind: "priority", start: 27, end: 29 },
+		{ kind: "project", start: 30, end: 35 },
+		{ kind: "label", start: 36, end: 42 },
+	],
+};
+
+const m6Shown = shownKinds((name) =>
+	["connect", "today", "quick-add"].includes(name),
+);
+const plainShown = shownKinds((name) => ["connect", "today"].includes(name));
+
+type QuickAddFixture = {
+	segments: HighlightSegment[];
+	chips: QuickAddChip[];
+	showTime: boolean;
+};
+
+const quickAddFixtures: Record<
+	"quick-add" | "quick-add-plain",
+	QuickAddFixture
+> = {
+	"quick-add": {
+		segments: highlightSegments(sampleText, sampleParse.tokens, m6Shown),
+		chips: quickAddChips(sampleParse, sampleToday, m6Shown),
+		showTime: true,
+	},
+	"quick-add-plain": {
+		segments: highlightSegments(sampleText, sampleParse.tokens, plainShown),
+		chips: [],
+		showTime: false,
+	},
 };
 
 export default function Gallery({
@@ -224,6 +288,10 @@ export default function Gallery({
 			</Text>
 		</>
 	);
+
+	if (section === "quick-add" || section === "quick-add-plain") {
+		return <QuickAddGallery fixture={quickAddFixtures[section]} />;
+	}
 
 	if (
 		section === "today" ||
@@ -285,6 +353,32 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onRetry={() => {}}
 			/>
 		</ConnectedShell>
+	);
+}
+
+function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
+	const [text, setText] = useState(sampleText);
+	const [manual, setManual] = useState<ManualFields>({});
+	const unchanged = text === sampleText;
+	return (
+		<>
+			<TodayGallery data={mixedData} />
+			<QuickAddSheet
+				open
+				text={text}
+				onTextChange={setText}
+				segments={unchanged ? fixture.segments : [{ text, kind: null }]}
+				chips={unchanged ? fixture.chips : []}
+				manual={manual}
+				onManualChange={setManual}
+				showTime={fixture.showTime}
+				today={sampleToday}
+				hintText={QUICK_ADD_HINT}
+				pending={false}
+				onSubmit={() => {}}
+				onCancel={() => {}}
+			/>
+		</>
 	);
 }
 
