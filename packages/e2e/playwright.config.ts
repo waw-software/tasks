@@ -24,6 +24,7 @@ export default defineConfig({
 		"today-api.spec.ts",
 		"quick-add-api.spec.ts",
 		"today-web.spec.ts",
+		"quick-add-web.spec.ts",
 	],
 	retries: 0,
 	workers: 1,
