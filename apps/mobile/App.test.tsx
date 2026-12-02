@@ -1,7 +1,43 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "./src/test-support/react-native-reads";
+
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { Linking } from "react-native";
+import {
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+} from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
+import {
+	readWithTheFile,
+	recordReads,
+} from "./src/test-support/react-native-reads";
+
+// What the first screen reads from react-native, loaded with the file rather than in the
+// first test (about 1 s cold on a laptop, about 5 s on a loaded CI runner). The first test
+// lists any export missing here.
+void [
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+];
 
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
 
@@ -126,6 +162,24 @@ describe("App", () => {
 		jest.restoreAllMocks();
 		// The preset's Linking methods are already mocks, which restoring leaves as they are.
 		jest.mocked(Linking.getInitialURL).mockResolvedValue(null);
+	});
+
+	// This must stay the first test of the file: it records the file's first render of <App />.
+	it("REQ-001 AC-04: the first screen reads no react-native export that the file did not load", async () => {
+		const readInRender = new Set<string>();
+		recordReads(readInRender);
+		try {
+			await render(<App />);
+		} finally {
+			recordReads(null);
+		}
+
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInRender).toContain("View");
+		expect(
+			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
 	});
 
 	it("REQ-001 AC-04: shows the WAW Tasks header", async () => {
