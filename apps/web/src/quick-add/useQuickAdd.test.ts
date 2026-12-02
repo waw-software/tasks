@@ -593,6 +593,70 @@ test("REQ-005 closing while submit waits for the parse leaves the next dialog us
 	expect(s.create.mock.calls).toEqual([[{ title: "Buy milk", priority: 2 }]]);
 });
 
+test("REQ-005 an edit while submit waits for the parse cancels that submit", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.submit();
+	expect(s.result.current.view.pending).toBe(true);
+	s.type("Pay rent p2");
+	expect(s.parses).toHaveLength(2);
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	expect(s.create.mock.calls).toEqual([]);
+	expect(s.result.current.view.pending).toBe(false);
+	expect(s.result.current.open).toBe(true);
+	expect(s.result.current.view.text).toBe("Pay rent p2");
+	await s.settle(s.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Pay rent p2", {
+			title: "Pay rent",
+			priority: 2,
+			tokens: [{ kind: "priority", start: 9, end: 11 }],
+		}),
+	});
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([[{ title: "Pay rent", priority: 2 }]]);
+
+	const manual = setup(M6_CAPS);
+	manual.type("Buy milk p1");
+	await manual.submit();
+	manual.manual({ priority: 3 });
+	await manual.settle(manual.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Buy milk p1", "Buy milk"),
+	});
+	expect(manual.create.mock.calls).toEqual([]);
+	expect(manual.result.current.view.pending).toBe(false);
+	expect(manual.result.current.view.manual).toEqual({ priority: 3 });
+});
+
+test("REQ-005 AC-24 a manual date keeps the parsed time in the picker", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Call at 9");
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Call at 9", {
+			title: "Call",
+			dueTime: "09:00",
+			tokens: [{ kind: "time", start: 5, end: 9 }],
+		}),
+	});
+	expect(s.result.current.view.parsed?.dueTime).toBeNull();
+	expect(s.result.current.view.chips).toEqual([]);
+	s.manual({ dueDate: "2026-12-01" });
+	expect(s.result.current.view.parsed?.dueTime).toBe("09:00");
+	expect(s.result.current.view.chips.map((chip) => chip.text)).toEqual([
+		"Today",
+		"09:00",
+	]);
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([
+		[{ title: "Call", dueDate: "2026-12-01", dueTime: "09:00" }],
+	]);
+});
+
 test("REQ-005 close calls cancelParse", () => {
 	const s = setup(M6_CAPS);
 	s.type("Pay rent p1");
