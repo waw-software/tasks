@@ -13,10 +13,32 @@ import type {
 } from "@waw/api-contract/today";
 import { useState } from "react";
 import {
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	TextInput,
+	View,
+} from "react-native";
+import {
 	readWithTheFile,
 	recordReads,
 } from "../test-support/react-native-reads";
 import { QuickAddSheet, type QuickAddSheetProps } from "./QuickAddSheet";
+
+// What the first render reads from react-native, loaded with the file rather than in the
+// first test (seconds on a cold, loaded runner). The first test lists any export missing
+// here.
+void [
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	TextInput,
+	View,
+];
 
 const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
 

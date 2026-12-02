@@ -8,7 +8,17 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react-native";
-import { Animated, Text } from "react-native";
+import {
+	AccessibilityInfo,
+	Animated,
+	AppState,
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	View,
+} from "react-native";
 import {
 	readWithTheFile,
 	recordReads,
@@ -24,6 +34,21 @@ import {
 import { type ExpoFetchLike, mobileFetch } from "./reply-fetch";
 import { createStartup, type Startup } from "./startup";
 import type { SecureStoreApi } from "./types";
+
+// What the first screen reads from react-native, loaded with the file rather than in the
+// first test (seconds on a cold, loaded runner). The first test lists any export missing
+// here. Animated is read by the top-level beforeEach, before the first test records.
+void [
+	AccessibilityInfo,
+	Animated,
+	AppState,
+	KeyboardAvoidingView,
+	Modal,
+	Pressable,
+	ScrollView,
+	Text,
+	View,
+];
 
 // Every case passes its own fetch: the native module is never reached.
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
