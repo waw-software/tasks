@@ -1,6 +1,7 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
 import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
-import type { TodayData } from "@waw/api-contract/today";
+import type { ManualFields, TodayData } from "@waw/api-contract/today";
+import { theme } from "@waw/design-tokens";
 import { useEffect, useState } from "react";
 import { defaultBrowserConnectAdapter } from "./connect/browser.ts";
 import { ConnectFlow } from "./connect/ConnectFlow.tsx";
@@ -14,6 +15,18 @@ import {
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
+import {
+	DESKTOP_SHORTCUT_BADGE,
+	DESKTOP_SHORTCUT_HINT,
+	QUICK_ADD_HINT,
+	QuickAddView,
+} from "./quick-add/QuickAddView.tsx";
+import {
+	m6Fixture,
+	plainFixture,
+	type QuickAddFixture,
+	sampleToday,
+} from "./quick-add/quick-add-fixtures.ts";
 import { Setup } from "./Setup.tsx";
 import { TodayView } from "./today/TodayView.tsx";
 import {
@@ -22,6 +35,9 @@ import {
 	mixedData,
 	readySnapshot,
 } from "./today/today-fixtures.ts";
+import { Dialog } from "./ui/Dialog.tsx";
+import { Sheet } from "./ui/Sheet.tsx";
+import { useViewportBelow } from "./ui/useViewportBelow.ts";
 
 // Synthetic values for the visual check; the image is the QR code of the sample link.
 const setupSample: SetupClaimResponse = {
@@ -76,6 +92,38 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onRetry={() => {}}
 			/>
 		</Shell>
+	);
+}
+
+function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
+	const [text, setText] = useState(fixture.text);
+	const [manual, setManual] = useState<ManualFields>({});
+	const phone = useViewportBelow(theme.size.sidebarFrom);
+	const desktop =
+		findDesktopBridge(window as { wawDesktop?: unknown }) !== null;
+	const unchanged = text === fixture.text;
+	const Surface = phone ? Sheet : Dialog;
+	return (
+		<>
+			<TodayGallery data={mixedData} />
+			<Surface open={true} title="New task" onDismiss={() => {}}>
+				<QuickAddView
+					text={text}
+					onTextChange={setText}
+					segments={unchanged ? fixture.segments : [{ text, kind: null }]}
+					chips={unchanged ? fixture.chips : []}
+					manual={manual}
+					onManualChange={setManual}
+					showTime={fixture.showTime}
+					today={sampleToday}
+					hintText={desktop ? DESKTOP_SHORTCUT_HINT : QUICK_ADD_HINT}
+					{...(desktop ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {})}
+					pending={false}
+					onSubmit={() => {}}
+					onCancel={() => {}}
+				/>
+			</Surface>
+		</>
 	);
 }
 
@@ -142,6 +190,12 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/today-empty") {
 		return <TodayGallery key={hash} data={emptyData} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/quick-add") {
+		return <QuickAddGallery key={hash} fixture={m6Fixture} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/quick-add-plain") {
+		return <QuickAddGallery key={hash} fixture={plainFixture} />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });
