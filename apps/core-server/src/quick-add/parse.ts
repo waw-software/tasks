@@ -1,11 +1,11 @@
 import type { ParseResult, QuickAddToken } from "@waw/api-contract";
-import { matchDate, matchTime } from "./dates.js";
+import { matchDate, matchTime } from "./dates.ts";
 import {
 	firstOccurrence,
 	matchRecurrence,
 	type Recurrence,
-} from "./recurrence.js";
-import { type Match, splitWords, type Word } from "./words.js";
+} from "./recurrence.ts";
+import { type Match, splitWords, type Word } from "./words.ts";
 
 type Priority = NonNullable<ParseResult["priority"]>;
 

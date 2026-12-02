@@ -22,6 +22,7 @@ export default defineConfig({
 		"connect-web.spec.ts",
 		"tasks-api.spec.ts",
 		"today-api.spec.ts",
+		"quick-add-api.spec.ts",
 		"today-web.spec.ts",
 	],
 	retries: 0,

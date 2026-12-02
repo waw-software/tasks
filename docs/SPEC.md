@@ -189,7 +189,7 @@ REST, JSON, token in the `Authorization` header. The task routes also accept the
 - `GET|POST /sections`, `PATCH|DELETE /sections/:id`
 - `GET|POST /labels`, `PATCH|DELETE /labels/:id`
 - `GET|POST /filters`, `PATCH|DELETE /filters/:id`, `GET /filters/:id/tasks`
-- `POST /parse` returns the structured result of a quick-add string, so every client parses the same way
+- `POST /parse` with `{ text, date }` (no other keys; `date` is the client's local today) returns the structured result of a quick-add string, so every client parses the same way: `text`, `title`, `dueDate`, `dueTime`, `recurrence` (`rule`, `text`), `priority`, `project`, `labels`, and `tokens` (`kind`, `start`, `end` as UTF-16 offsets into `text`). `text` is 1 to 1000 code points without control characters or lone surrogates and `date` a real calendar date; a body over 8192 bytes is a 413, a non-JSON body a 415, and every other refusal a 400 in Fastify's validation shape. It writes nothing.
 - `POST /tokens` creates a device or bot token
 
 Request and response schemas live in `packages/api-contract` (the `@waw/api-contract` package) and are imported on both sides.

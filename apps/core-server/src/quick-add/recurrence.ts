@@ -1,6 +1,6 @@
-import { addDays, parseCalendarDate } from "../tasks/local-day.js";
-import { addMonthsClamped, inDateRange } from "./dates.js";
-import type { Match, Word } from "./words.js";
+import { addDays, parseCalendarDate } from "../tasks/local-day.ts";
+import { addMonthsClamped, inDateRange } from "./dates.ts";
+import type { Match, Word } from "./words.ts";
 
 export type Recurrence = { rule: string; text: string };
 

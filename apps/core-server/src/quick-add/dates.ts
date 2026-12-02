@@ -1,5 +1,5 @@
-import { addDays, parseCalendarDate } from "../tasks/local-day.js";
-import type { Match, Word } from "./words.js";
+import { addDays, parseCalendarDate } from "../tasks/local-day.ts";
+import type { Match, Word } from "./words.ts";
 
 export const MIN_DATE = "0001-01-01";
 export const MAX_DATE = "9999-12-31";
