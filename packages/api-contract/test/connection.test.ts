@@ -638,6 +638,69 @@ describe("pairing with the active credential", () => {
 		expect(server.lines()).toContain(PAIRING_LINE);
 	});
 
+	/** Like setup(SAVED), with a hook that runs once after the transport has decided a run. */
+	function setupWithHook() {
+		const server = scriptedServer();
+		const inner = createTransport(server.fetch, fakeController);
+		let hook: (() => void) | null = null;
+		const transport: typeof inner = {
+			run: async (exchange, options) => {
+				const result = await inner.run(exchange, options);
+				const next = hook;
+				hook = null;
+				next?.();
+				return result;
+			},
+		};
+		const connection = createClientConnection({
+			store: memoryStore(SAVED).store,
+			transport,
+			makeController: fakeController,
+			now: () => 0,
+		});
+		return {
+			connection,
+			server,
+			onNextAnswer: (next: () => void) => {
+				hook = next;
+			},
+		};
+	}
+
+	it("REQ-007 a sign-out that starts after the server answered and before issue settles gives unreachable", async () => {
+		const { connection, server, onNextAnswer } = setupWithHook();
+		await connection.load();
+		let signOut: Promise<unknown> | undefined;
+		onNextAnswer(() => {
+			signOut = connection.signOut();
+		});
+
+		const result = await connection.pairing.issue();
+
+		expect(server.lines()).toContain(PAIRING_LINE);
+		expect(signOut).toBeDefined();
+		expect(result.ok).toBe(false);
+		expect(result).toStrictEqual({ ok: false, error: "unreachable" });
+		await signOut;
+	});
+
+	it("REQ-007 a discard that starts after the server answered and before issue settles gives unreachable", async () => {
+		const { connection, server, onNextAnswer } = setupWithHook();
+		await connection.load();
+		let discarded: Promise<unknown> | undefined;
+		onNextAnswer(() => {
+			discarded = connection.discard(3000);
+		});
+
+		const result = await connection.pairing.issue();
+
+		expect(server.lines()).toContain(PAIRING_LINE);
+		expect(discarded).toBeDefined();
+		expect(result.ok).toBe(false);
+		expect(result).toStrictEqual({ ok: false, error: "unreachable" });
+		await discarded;
+	});
+
 	it("REQ-007 after sign-out issue is unauthorized and sends no request", async () => {
 		const { connection, server } = setup(SAVED);
 		await connection.load();

@@ -197,7 +197,11 @@ describe("issuePairingLink", () => {
 		);
 
 		expect(failed.ok).toBe(false);
-		expect(failed).toStrictEqual({ ok: false, error: "unreachable" });
+		expect(
+			failed.ok === false &&
+				failed.error === "unreachable" &&
+				Object.keys(failed).length === 2,
+		).toBe(true);
 		expect(JSON.stringify(failed).includes("waw_pair_")).toBe(false);
 
 		const limited = fake(() =>
@@ -223,7 +227,7 @@ describe("issuePairingLink", () => {
 		);
 		expect(refusedResult.ok).toBe(false);
 		expect(JSON.stringify(refusedResult).includes("waw_pair_")).toBe(false);
-		for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+		expect(spies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
 	});
 });
 
