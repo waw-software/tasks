@@ -964,6 +964,24 @@ test("REQ-005 the shell offers Add task before Sign out when the server lists to
 			Node.DOCUMENT_POSITION_FOLLOWING) !==
 			0,
 	).toBe(true);
+	expect(add.getAttribute("data-variant")).toBe("primary");
+	expect(signOut.previousElementSibling).toBe(add);
+});
+
+test("REQ-005 closing the dialog cancels the parse", async () => {
+	const log: string[] = [];
+	await openQuick(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		fakeQuickAddTasks({}, log).tasks,
+	);
+	await press("Add task");
+	await typeInDialog("Pay rent p1");
+
+	await pressInDialog("Close dialog");
+
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(log.indexOf("parse")).toBeGreaterThanOrEqual(0);
+	expect(log.indexOf("cancelParse")).toBeGreaterThan(log.indexOf("parse"));
 });
 
 test("REQ-010 AC-34 no Add task without today or without the quick-add calls", async () => {
@@ -1032,8 +1050,9 @@ test("REQ-010 AC-34 without quick-add the dialog has no time field and makes no 
 	await pressInDialog("Set date");
 
 	expect(dialogBox().value).toBe("Buy milk tomorrow p1");
-	expect(screen.getByRole("radiogroup", { name: "Due date" })).not.toBeNull();
-	expect(screen.queryByLabelText("Time")).toBeNull();
+	const surface = within(newTaskDialog());
+	expect(surface.getByRole("group", { name: "Due date" })).not.toBeNull();
+	expect(surface.queryByLabelText("Time")).toBeNull();
 	expect(log).not.toContain("parse");
 });
 
@@ -1052,7 +1071,10 @@ test("REQ-005 a plain add posts the title, closes the dialog and reads Today aga
 	expect(created).toEqual([{ title: "Buy milk" }]);
 	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
 	expect(log.filter((call) => call === "today")).toHaveLength(readsBefore + 1);
-	expect(screen.getByRole("status").textContent).toBe("Added “Buy milk”.");
+	// The limited shell's banner is a status too, so the line is found by its text.
+	expect(screen.getByText("Added “Buy milk”.").getAttribute("role")).toBe(
+		"status",
+	);
 });
 
 test("REQ-005 a failed create keeps the text and shows the server line", async () => {

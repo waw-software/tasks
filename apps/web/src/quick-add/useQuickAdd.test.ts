@@ -197,6 +197,38 @@ test("REQ-005 AC-22 a superseded reply is ignored", async () => {
 		error: "unreachable",
 	});
 	expect(other.result.current.view.error).toBeUndefined();
+
+	// A superseded reply for the same text as the latest call must not win either.
+	const again = setup(M6_CAPS);
+	again.type("Pay rent p1");
+	again.type("Pay rent p2");
+	again.type("Pay rent p1");
+	expect(again.parses).toHaveLength(3);
+	await again.settle(again.parses[2] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Pay rent p1", "Pay rent"),
+	});
+	const stale = parseReply("Pay rent p1", {
+		title: "Pay rent",
+		priority: 3,
+		tokens: [{ kind: "priority", start: 9, end: 11 }],
+	});
+	for (const index of [0, 1]) {
+		await again.settle(
+			again.parses[index] as Deferred<ConnectResult<ParseView>>,
+			{
+				ok: true,
+				value: index === 0 ? stale : priorityReply("Pay rent p2", "Pay rent"),
+			},
+		);
+		expect(again.result.current.view.segments).toEqual([
+			{ text: "Pay rent ", kind: null },
+			{ text: "p1", kind: "priority" },
+		]);
+		expect(again.result.current.view.chips.map((chip) => chip.text)).toEqual([
+			"Priority 1",
+		]);
+	}
 });
 
 test("REQ-005 AC-22 earlier highlights stay while a newer parse is pending", async () => {
@@ -314,6 +346,28 @@ test("REQ-005 submit waits for the parse of the current text", async () => {
 		error: "invalid-response",
 	});
 	expect(failed.create.mock.calls).toEqual([[{ title: "Pay rent p1" }]]);
+
+	const lost = setup(M6_CAPS);
+	lost.type("Pay rent p1");
+	await lost.settle(lost.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	lost.manual({ dueDate: "2026-12-02", priority: 2 });
+	await lost.submit();
+	expect(lost.parse.mock.calls.map(([body]) => body)).toEqual([
+		{ text: "Pay rent p1", date: TODAY },
+		{ text: "Pay rent p1", date: TODAY },
+	]);
+	expect(lost.result.current.view.pending).toBe(true);
+	expect(lost.create.mock.calls).toEqual([]);
+	await lost.settle(lost.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "invalid-response",
+	});
+	expect(lost.create.mock.calls).toEqual([
+		[{ title: "Pay rent p1", dueDate: "2026-12-02", priority: 2 }],
+	]);
 });
 
 test("REQ-010 AC-34 a plain add sends exactly the title", async () => {
@@ -462,7 +516,8 @@ test("REQ-005 a successful add refreshes Today and closes", async () => {
 
 test("REQ-005 an undated or later add shows Added for 4 s", async () => {
 	vi.useFakeTimers();
-	for (const dueDate of [null, "2026-12-02"]) {
+	expect(ADDED_MS).toBe(4000);
+	for (const dueDate of [null, "2026-12-02", "2026-11-30"]) {
 		const s = setup(PLAIN_CAPS);
 		s.type("Buy milk");
 		await s.submit();
@@ -472,7 +527,7 @@ test("REQ-005 an undated or later add shows Added for 4 s", async () => {
 		});
 		expect(s.result.current.added).toBe("Added “Buy milk”.");
 		await act(async () => {
-			await vi.advanceTimersByTimeAsync(ADDED_MS - 1);
+			await vi.advanceTimersByTimeAsync(3999);
 		});
 		expect(s.result.current.added).toBe("Added “Buy milk”.");
 		await act(async () => {
@@ -501,7 +556,7 @@ test("REQ-005 an undated or later add shows Added for 4 s", async () => {
 	});
 	expect(again.result.current.added).toBe("Added “Walk dog”.");
 	await act(async () => {
-		await vi.advanceTimersByTimeAsync(ADDED_MS - 1);
+		await vi.advanceTimersByTimeAsync(3999);
 	});
 	expect(again.result.current.added).toBe("Added “Walk dog”.");
 	await act(async () => {
