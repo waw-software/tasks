@@ -1,0 +1,49 @@
+.waw-quick-add-field {
+	display: grid;
+	border: var(--qa-border-width) solid var(--qa-border);
+	border-radius: var(--qa-radius);
+	background: var(--qa-bg);
+}
+
+.waw-quick-add-field:focus-within {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-quick-add-mirror,
+.waw-quick-add-input {
+	grid-area: 1 / 1;
+	box-sizing: border-box;
+	margin: 0;
+	border: 0;
+	padding: var(--qa-pad-block) var(--qa-pad-inline);
+	font: inherit;
+	font-size: var(--qa-font-size);
+	line-height: var(--qa-line-height);
+	letter-spacing: normal;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	word-break: normal;
+	tab-size: 4;
+	min-width: 0;
+}
+
+.waw-quick-add-mirror {
+	color: var(--qa-ink);
+	pointer-events: none;
+}
+
+.waw-quick-add-input {
+	z-index: 1;
+	resize: none;
+	overflow: hidden;
+	background: transparent;
+	color: transparent;
+	caret-color: var(--qa-ink);
+	outline: none;
+}
+
+.waw-quick-add-input::selection {
+	color: transparent;
+	background: var(--qa-selection);
+}
