@@ -35,6 +35,7 @@ const clipboardDescriptor = Object.getOwnPropertyDescriptor(
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	if (clipboardDescriptor) {
 		Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
 	} else {
@@ -49,6 +50,8 @@ const V1: PairingView = {
 	qrDataUrl: "data:image/png;base64,AAAA",
 };
 
+const V2_LINK = `https://tasks.example.com/pair#token=waw_pair_${"C".repeat(43)}`;
+
 const INTRO =
 	"Open WAW Tasks on your phone and scan this code. It carries the server address and a one-time token.";
 
@@ -62,7 +65,7 @@ function stubWidth(width: number) {
 }
 
 function setup() {
-	const now = new Date("2026-12-02T12:00:00.000Z");
+	let now = new Date("2026-12-02T12:00:00.000Z");
 	const timers: { run(): void; cancelled: boolean }[] = [];
 	const clock: TodayClock = {
 		now: () => now,
@@ -83,7 +86,26 @@ function setup() {
 			}),
 	);
 	const bridge: PairingBridge = { issue };
-	return { timers, replies, issue, clock, bridge };
+	return {
+		timers,
+		replies,
+		issue,
+		clock,
+		bridge,
+		setNow(value: string) {
+			now = new Date(value);
+		},
+	};
+}
+
+function dismiss(container: HTMLElement, how: string): void {
+	if (how === "close") {
+		fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+		return;
+	}
+	const dialog = container.querySelector("dialog");
+	expect(dialog).not.toBeNull();
+	if (dialog) fireEvent.keyDown(dialog, { key: "Escape" });
 }
 
 function Harness({
@@ -234,27 +256,116 @@ describe("PairPhoneDialog", () => {
 		const rig = setup();
 		const { container } = await openShown(rig);
 		expect(document.body.innerHTML).toContain("waw_pair_");
-		if (how === "close") {
-			fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
-		} else {
-			const dialog = container.querySelector("dialog");
-			expect(dialog).not.toBeNull();
-			if (dialog) fireEvent.keyDown(dialog, { key: "Escape" });
-		}
+		dismiss(container, how);
 		expect(document.body.innerHTML).not.toContain("waw_pair_");
 		expect(document.body.innerHTML).not.toContain(V1.qrDataUrl);
 		expect(screen.queryByRole("heading", { name: "Pair a phone" })).toBeNull();
+	});
+
+	it.each([
+		["the close button", "close"],
+		["Escape", "escape"],
+	])(
+		"REQ-007 closing while the code loads keeps the dialog closed when the reply lands (%s)",
+		async (_name, how) => {
+			stubWidth(1440);
+			const rig = setup();
+			const { container } = render(
+				<Harness bridge={rig.bridge} clock={rig.clock} />,
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Open" }));
+			expect(
+				screen.getByRole("heading", { level: 1, name: "Pair a phone" }),
+			).toBeTruthy();
+			dismiss(container, how);
+			await act(async () => {
+				rig.replies[0]?.({ ok: true, value: V1 });
+			});
+			expect(
+				screen.queryByRole("heading", { name: "Pair a phone" }),
+			).toBeNull();
+			expect(document.body.innerHTML).not.toContain("waw_pair_");
+			expect(document.body.innerHTML).not.toContain(V1.qrDataUrl);
+		},
+	);
+
+	it("REQ-007 the dialog never writes the link to storage, the URL or the console", async () => {
+		stubWidth(1440);
+		const setItem = vi.spyOn(Storage.prototype, "setItem");
+		const pushState = vi.spyOn(window.history, "pushState");
+		const replaceState = vi.spyOn(window.history, "replaceState");
+		const consoleSpies = (
+			["log", "info", "warn", "error", "debug"] as const
+		).map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const rig = setup();
+		const noLinkInUrl = () =>
+			expect(window.location.href).not.toContain("waw_pair_");
+
+		await openShown(rig);
+		noLinkInUrl();
+		fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+		noLinkInUrl();
+		fireEvent.click(screen.getByRole("button", { name: "New code" }));
+		await act(async () => {
+			rig.replies[1]?.({
+				ok: true,
+				value: { ...V1, pairingLink: V2_LINK },
+			});
+		});
+		noLinkInUrl();
+		await act(async () => {
+			rig.timers.at(-1)?.run();
+		});
+		noLinkInUrl();
+		fireEvent.click(screen.getByRole("button", { name: "New code" }));
+		await act(async () => {
+			rig.replies[2]?.({ ok: true, value: V1 });
+		});
+		noLinkInUrl();
+		fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+		noLinkInUrl();
+
+		expect(setItem).not.toHaveBeenCalled();
+		for (const spy of [pushState, replaceState]) {
+			for (const call of spy.mock.calls) {
+				expect(JSON.stringify(call)).not.toContain("waw_pair_");
+			}
+		}
+		expect(localStorage.length).toBe(0);
+		expect(sessionStorage.length).toBe(0);
+		for (const spy of consoleSpies) {
+			for (const call of spy.mock.calls) {
+				for (const arg of call) {
+					expect(String(arg)).not.toContain("waw_pair_");
+					expect(JSON.stringify(arg) ?? "").not.toContain("waw_pair_");
+				}
+			}
+		}
 	});
 
 	it("REQ-007 expiry swaps to the expired state", async () => {
 		stubWidth(1440);
 		const rig = setup();
 		await openShown(rig);
+		rig.setNow(V1.expiresAt);
 		await act(async () => {
 			rig.timers[0]?.run();
 		});
 		expect(screen.getByText("This code has expired.")).toBeTruthy();
 		expect(document.body.innerHTML).not.toContain("waw_pair_");
+		expect(document.body.innerHTML).not.toContain(V1.qrDataUrl);
+		expect(
+			screen.queryByRole("img", { name: "QR code for the pairing link" }),
+		).toBeNull();
+		const button = screen.getByRole("button", {
+			name: "New code",
+		}) as HTMLButtonElement;
+		expect(button.disabled).toBe(false);
 	});
 
 	it("REQ-007 New code calls issue again", async () => {
@@ -282,8 +393,8 @@ describe("PairPhoneDialog", () => {
 	});
 
 	it.each([
-		[390, "Close sheet"],
-		[1440, "Close dialog"],
+		[699, "Close sheet"],
+		[700, "Close dialog"],
 	])(
 		"REQ-007 under 700 px the dialog is a sheet (width %i)",
 		async (width, label) => {
