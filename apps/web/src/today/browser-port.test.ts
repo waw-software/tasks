@@ -164,3 +164,217 @@ describe("createBrowserTodayPort", () => {
 		expect(calls[0]?.init.signal?.aborted).toBe(true);
 	});
 });
+
+const parseBody = { text: "Buy milk tomorrow", date: "2026-11-22" };
+const unreachable = { ok: false, error: "unreachable" };
+
+function echoView(text: string) {
+	return {
+		text,
+		title: text,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		priority: null,
+		project: null,
+		labels: [],
+		tokens: [],
+	};
+}
+
+type Step = Answer | "hold" | "never";
+
+/**
+ * Plays the calls in order: an answer replies at once, "hold" settles on
+ * release(), "never" ignores its signal and never settles.
+ */
+function scriptedFetcher(...steps: Step[]) {
+	const calls: { url: string; init: RequestInit }[] = [];
+	const releases = new Map<number, (response: Response) => void>();
+	const fetcher = async (url: string, init: RequestInit) => {
+		const index = calls.length;
+		calls.push({ url, init });
+		const step = steps.shift();
+		if (step === undefined) throw new Error("unexpected request");
+		if (step === "never") return new Promise<Response>(() => {});
+		if (step === "hold") {
+			return new Promise<Response>((resolve) => {
+				releases.set(index, resolve);
+			});
+		}
+		if (step instanceof Error) throw step;
+		return new Response(JSON.stringify(step.body), { status: step.status });
+	};
+	return {
+		calls,
+		fetcher,
+		release: (index: number, response: Response) =>
+			releases.get(index)?.(response),
+	};
+}
+
+/** A response whose body counts the reads made on it. */
+function countedResponse(status: number, body: unknown) {
+	const counter = { reads: 0 };
+	const response = new Response(JSON.stringify(body), { status });
+	const real = response.body;
+	if (real === null) throw new Error("no body");
+	Object.defineProperty(response, "body", {
+		value: {
+			getReader: () => {
+				const reader = real.getReader();
+				return {
+					read: () => {
+						counter.reads += 1;
+						return reader.read();
+					},
+					cancel: (reason?: unknown) => reader.cancel(reason),
+					releaseLock: () => reader.releaseLock(),
+				};
+			},
+		},
+	});
+	return { response, counter };
+}
+
+async function flush(): Promise<void> {
+	for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+}
+
+describe("createBrowserTodayPort quick add", () => {
+	it("REQ-005 a second parse aborts the first fetch's signal", async () => {
+		vi.useFakeTimers();
+		const { calls, fetcher } = scriptedFetcher("never", "hold");
+		const port = createBrowserTodayPort(origin, fetcher);
+
+		const first = port.parse(parseBody);
+		await flush();
+		const second = port.parse(parseBody);
+		await flush();
+
+		expect(calls[0]?.init.signal?.aborted).toBe(true);
+		await expect(first).resolves.toEqual(unreachable);
+		expect(calls[1]?.init.signal?.aborted).toBe(false);
+
+		await port.cancelParse();
+
+		expect(calls[1]?.init.signal?.aborted).toBe(true);
+		await expect(second).resolves.toEqual(unreachable);
+	});
+
+	it("REQ-005 cancelParse aborts the in-flight parse; with nothing in flight it resolves", async () => {
+		vi.useFakeTimers();
+		const { calls, fetcher } = scriptedFetcher("hold", {
+			status: 200,
+			body: echoView(parseBody.text),
+		});
+		const port = createBrowserTodayPort(origin, fetcher);
+
+		const held = port.parse(parseBody);
+		await flush();
+		await expect(port.cancelParse()).resolves.toBeUndefined();
+
+		await expect(held).resolves.toEqual(unreachable);
+		expect(calls[0]?.init.signal?.aborted).toBe(true);
+
+		await expect(port.cancelParse()).resolves.toBeUndefined();
+		await expect(port.parse(parseBody)).resolves.toEqual({
+			ok: true,
+			value: echoView(parseBody.text),
+		});
+		expect(calls).toHaveLength(2);
+	});
+
+	it("REQ-005 a late response of an aborted parse is discarded without its body being read", async () => {
+		vi.useFakeTimers();
+		const { fetcher, release } = scriptedFetcher("hold");
+		const port = createBrowserTodayPort(origin, fetcher);
+		const late = countedResponse(200, echoView(parseBody.text));
+
+		const parse = port.parse(parseBody);
+		await flush();
+		await port.cancelParse();
+		release(0, late.response);
+		await flush();
+
+		await expect(parse).resolves.toEqual(unreachable);
+		expect(late.counter.reads).toBe(0);
+	});
+
+	it("REQ-005 parse posts {text,date} to <origin>/parse with the cookie and no Authorization", async () => {
+		const { calls, fetcher } = fakeFetcher({
+			status: 200,
+			body: echoView(parseBody.text),
+		});
+
+		const result = await createBrowserTodayPort(origin, fetcher).parse(
+			parseBody,
+		);
+
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://tasks.example.com/parse",
+		]);
+		expectCookieRequest(calls[0]?.init, "POST");
+		expect(new Headers(calls[0]?.init.headers).get("content-type")).toBe(
+			"application/json",
+		);
+		expect(calls[0]?.init.body).toBe(
+			'{"text":"Buy milk tomorrow","date":"2026-11-22"}',
+		);
+		expect(result).toEqual({ ok: true, value: echoView(parseBody.text) });
+	});
+
+	it("REQ-005 create sends same-origin credentials, no Authorization, and only the set keys", async () => {
+		const created = fixtureTask({
+			id,
+			title: "Buy milk",
+			dueDate: "2026-11-22",
+		});
+		const { calls, fetcher } = fakeFetcher({ status: 201, body: created });
+
+		const result = await createBrowserTodayPort(origin, fetcher).create({
+			title: "Buy milk",
+			dueDate: "2026-11-22",
+		});
+
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://tasks.example.com/tasks",
+		]);
+		expectCookieRequest(calls[0]?.init, "POST");
+		expect(calls[0]?.init.body).toBe(
+			'{"title":"Buy milk","dueDate":"2026-11-22"}',
+		);
+		expect(result).toEqual({
+			ok: true,
+			value: {
+				id,
+				title: "Buy milk",
+				priority: 4,
+				dueDate: "2026-11-22",
+				dueTime: null,
+				recurrence: null,
+				completedAt: null,
+				createdAt: "2026-11-01T08:00:00.000Z",
+			},
+		});
+	});
+
+	it("REQ-005 a parse or cancelParse does not abort a create in flight", async () => {
+		vi.useFakeTimers();
+		const { calls, fetcher, release } = scriptedFetcher("hold", {
+			status: 200,
+			body: echoView(parseBody.text),
+		});
+		const port = createBrowserTodayPort(origin, fetcher);
+		const task = fixtureTask({ id, title: "Buy milk" });
+
+		const created = port.create({ title: "Buy milk" });
+		await flush();
+		await port.parse(parseBody);
+		await port.cancelParse();
+
+		expect(calls[0]?.init.signal?.aborted).toBe(false);
+		release(0, new Response(JSON.stringify(task), { status: 201 }));
+		await expect(created).resolves.toEqual({ ok: true, value: task });
+	});
+});

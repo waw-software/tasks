@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectReply } from "../src/connect.js";
 import {
 	type ConnectSignal,
@@ -72,6 +72,7 @@ function fakeController() {
 	};
 	return {
 		signal,
+		listenerCount: () => listeners.size,
 		abort() {
 			if (aborted) return;
 			aborted = true;
@@ -89,10 +90,34 @@ function reply(status: number, body?: unknown): ConnectReply {
 	};
 }
 
+/** The echo of a parse request: the text back, nothing recognised. */
+function echoView(text: string) {
+	return {
+		text,
+		title: text,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		priority: null,
+		project: null,
+		labels: [],
+		tokens: [],
+	};
+}
+
 /** A WAW server that accepts every token; `requests` lists what reached it. */
 function scriptedServer() {
 	const requests: { line: string; authorization: string | undefined }[] = [];
-	const replies = new Map<string, () => ConnectReply>([
+	/** The same requests with the signal and the body they carried. */
+	const calls: {
+		line: string;
+		signal: ConnectSignal;
+		body: string | undefined;
+	}[] = [];
+	const replies = new Map<
+		string,
+		(request: { body: string | undefined }) => ConnectReply
+	>([
 		["GET /health", () => reply(200, HEALTH)],
 		["GET /tokens/current", () => reply(200, { id: ID })],
 		["POST /tokens", () => reply(201, { id: ID, token: DEVICE_TOKEN })],
@@ -100,11 +125,27 @@ function scriptedServer() {
 		[TODAY_LINE, () => reply(200, TODAY)],
 		[COMPLETE_LINE, () => reply(200, DONE_TASK)],
 		[UNCOMPLETE_LINE, () => reply(200, OPEN_TASK)],
+		[
+			"POST /parse",
+			({ body }) =>
+				reply(200, echoView(JSON.parse(body ?? "{}").text as string)),
+		],
+		["POST /tasks", () => reply(201, OPEN_TASK)],
 	]);
 	const held = new Map<string, Promise<void>>();
+	const stalled = new Map<string, Promise<ConnectReply | undefined>>();
 	const fetch: PlatformFetch<ConnectSignal> = async (url, init) => {
 		const line = `${init.method} ${url.slice(ORIGIN.length)}`;
 		requests.push({ line, authorization: init.headers.authorization });
+		calls.push({ line, signal: init.signal, body: init.body });
+		const stall = stalled.get(line);
+		if (stall !== undefined) {
+			stalled.delete(line);
+			// Deaf to the abort: only release() settles it.
+			const answer = await stall;
+			if (answer !== undefined) return answer;
+			return replies.get(line)?.({ body: init.body }) ?? reply(404);
+		}
 		const wait = held.get(line);
 		if (wait !== undefined) {
 			held.delete(line);
@@ -115,7 +156,18 @@ function scriptedServer() {
 				void wait.then(resolve);
 			});
 		}
-		return replies.get(line)?.() ?? reply(404);
+		return replies.get(line)?.({ body: init.body }) ?? reply(404);
+	};
+	/** The next request on `line` is deaf to its abort and settles only on `release()`. */
+	const stall = (line: string) => {
+		let release = (_answer?: ConnectReply) => {};
+		stalled.set(
+			line,
+			new Promise<ConnectReply | undefined>((resolve) => {
+				release = resolve;
+			}),
+		);
+		return { release };
 	};
 	/** The next request on `line` waits for `release()` or for its abort. */
 	const hold = (line: string) => {
@@ -131,8 +183,10 @@ function scriptedServer() {
 	return {
 		fetch,
 		requests,
+		calls,
 		replies,
 		hold,
+		stall,
 		lines: () => requests.map(({ line }) => line),
 	};
 }
@@ -160,13 +214,24 @@ function memoryStore(initial: StoredConnection | null = null) {
 function setup(initial: StoredConnection | null = null) {
 	const server = scriptedServer();
 	const memory = memoryStore(initial);
+	/** The controllers the core made itself: the quit first, then one per credential. */
+	const controllers: ReturnType<typeof fakeController>[] = [];
 	const connection = createClientConnection({
 		store: memory.store,
 		transport: createTransport(server.fetch, fakeController),
-		makeController: fakeController,
+		makeController: () => {
+			const controller = fakeController();
+			controllers.push(controller);
+			return controller;
+		},
 		now: () => 0,
 	});
-	return { connection, server, memory };
+	return { connection, server, memory, controllers };
+}
+
+/** Lets every promise already settled run its continuations; no timer moves. */
+async function flush(): Promise<void> {
+	for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
 }
 
 const VIEW = {
@@ -416,5 +481,243 @@ describe("task calls with the active credential", () => {
 		await expect(today).resolves.toEqual(UNREACHABLE);
 		await expect(submit).resolves.toEqual({ ok: true, value: VIEW });
 		expect(server.lines()).toContain(TODAY_LINE);
+	});
+});
+
+const PARSE_LINE = "POST /parse";
+const CREATE_LINE = "POST /tasks";
+const PARSE_BODY = { text: "Buy milk tomorrow", date: "2026-11-29" };
+const NEW_TASK = { title: "Buy milk", dueDate: "2026-11-30" };
+
+describe("quick add calls with the active credential", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	async function loaded() {
+		vi.useFakeTimers();
+		const ready = setup(SAVED);
+		await ready.connection.load();
+		return ready;
+	}
+
+	it("REQ-005 a second parse aborts the first: the fake transport sees the first signal aborted and the first call resolves unreachable", async () => {
+		const { connection, server } = await loaded();
+		server.stall(PARSE_LINE);
+		server.hold(PARSE_LINE);
+
+		const first = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		const second = connection.tasks.parse(PARSE_BODY);
+		await flush();
+
+		const parses = server.calls.filter((call) => call.line === PARSE_LINE);
+		expect(parses).toHaveLength(2);
+		expect(parses[0]?.signal.aborted).toBe(true);
+		await expect(first).resolves.toEqual(UNREACHABLE);
+		expect(parses[1]?.signal.aborted).toBe(false);
+
+		await expect(connection.tasks.cancelParse()).resolves.toBeUndefined();
+
+		expect(parses[1]?.signal.aborted).toBe(true);
+		await expect(second).resolves.toEqual(UNREACHABLE);
+	});
+
+	it("REQ-005 a late reply of a superseded parse is not delivered and its body is not read", async () => {
+		const { connection, server } = await loaded();
+		const stalled = server.stall(PARSE_LINE);
+		let reads = 0;
+
+		const first = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		const second = connection.tasks.parse(PARSE_BODY);
+		await expect(second).resolves.toEqual({
+			ok: true,
+			value: echoView(PARSE_BODY.text),
+		});
+		stalled.release({
+			status: 200,
+			headers: { get: () => null },
+			text: async () => {
+				reads += 1;
+				return JSON.stringify(echoView(PARSE_BODY.text));
+			},
+		});
+		await flush();
+
+		await expect(first).resolves.toEqual(UNREACHABLE);
+		expect(reads).toBe(0);
+	});
+
+	it("REQ-005 cancelParse aborts the in-flight parse", async () => {
+		const { connection, server } = await loaded();
+		server.hold(PARSE_LINE);
+
+		const parse = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		await expect(connection.tasks.cancelParse()).resolves.toBeUndefined();
+
+		await expect(parse).resolves.toEqual(UNREACHABLE);
+		expect(server.calls.at(-1)?.signal.aborted).toBe(true);
+	});
+
+	it("REQ-005 cancelParse with nothing in flight resolves and a later parse runs", async () => {
+		const { connection, server } = await loaded();
+
+		await expect(connection.tasks.cancelParse()).resolves.toBeUndefined();
+		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual({
+			ok: true,
+			value: echoView(PARSE_BODY.text),
+		});
+
+		expect(server.lines().filter((line) => line === PARSE_LINE)).toHaveLength(
+			1,
+		);
+	});
+
+	it("REQ-005 sign-out aborts a parse", async () => {
+		const { connection, server } = await loaded();
+		server.hold(PARSE_LINE);
+
+		const parse = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		const signOut = connection.signOut();
+
+		await expect(parse).resolves.toEqual(UNREACHABLE);
+		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+	});
+
+	it("REQ-005 discard aborts a parse", async () => {
+		const { connection, server } = await loaded();
+		server.hold(PARSE_LINE);
+
+		const parse = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		const discarded = connection.discard(3000);
+
+		await expect(parse).resolves.toEqual(UNREACHABLE);
+		await expect(discarded).resolves.toBeUndefined();
+	});
+
+	it("REQ-005 a parse listens on the session signal only while it runs", async () => {
+		const { connection, server, controllers } = await loaded();
+		const session = controllers[1];
+		if (session === undefined) throw new Error("no session controller");
+		const baseline = session.listenerCount();
+		const held = server.hold(PARSE_LINE);
+
+		const parse = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		expect(session.listenerCount()).toBe(baseline + 1);
+		held.release();
+		await expect(parse).resolves.toMatchObject({ ok: true });
+		await flush();
+		expect(session.listenerCount()).toBe(baseline);
+
+		const stalled = server.stall(PARSE_LINE);
+		const current = server.hold(PARSE_LINE);
+		const first = connection.tasks.parse(PARSE_BODY);
+		await flush();
+		const second = connection.tasks.parse(PARSE_BODY);
+		await expect(first).resolves.toEqual(UNREACHABLE);
+		await flush();
+		expect(session.listenerCount()).toBe(baseline + 1);
+		current.release();
+		await expect(second).resolves.toMatchObject({ ok: true });
+		stalled.release();
+		await flush();
+		expect(session.listenerCount()).toBe(baseline);
+	});
+
+	it("REQ-005 parse and create send the Bearer and return the decoded reply", async () => {
+		const { connection, server } = await loaded();
+
+		const parsed = await connection.tasks.parse(PARSE_BODY);
+
+		expect(server.requests.at(-1)).toEqual({
+			line: PARSE_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+		expect(server.calls.at(-1)?.body).toBe(
+			'{"text":"Buy milk tomorrow","date":"2026-11-29"}',
+		);
+		expect(parsed).toEqual({ ok: true, value: echoView(PARSE_BODY.text) });
+
+		const created = await connection.tasks.create(NEW_TASK);
+
+		expect(server.requests.at(-1)).toEqual({
+			line: CREATE_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+		expect(server.calls.at(-1)?.body).toBe(
+			'{"title":"Buy milk","dueDate":"2026-11-30"}',
+		);
+		expect(created).toEqual({ ok: true, value: OPEN_TASK });
+		for (const result of [parsed, created]) {
+			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+			expect(JSON.stringify(result)).not.toContain(OWNER_TOKEN);
+		}
+	});
+
+	it("REQ-005 a parse or create reply that carries the device token is invalid-response", async () => {
+		const { connection, server } = await loaded();
+		const invalid = { ok: false, error: "invalid-response" };
+
+		server.replies.set(PARSE_LINE, () =>
+			reply(200, {
+				...echoView(PARSE_BODY.text),
+				title: `Buy milk ${DEVICE_TOKEN}`,
+			}),
+		);
+		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual(invalid);
+
+		server.replies.set(PARSE_LINE, () =>
+			reply(200, { ...echoView(PARSE_BODY.text), labels: [DEVICE_TOKEN] }),
+		);
+		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual(invalid);
+
+		server.replies.set(CREATE_LINE, () =>
+			reply(201, { ...OPEN_TASK, title: `Water ${DEVICE_TOKEN}` }),
+		);
+		await expect(connection.tasks.create(NEW_TASK)).resolves.toEqual(invalid);
+	});
+
+	it("REQ-005 parse after sign-out is unauthorized and sends nothing", async () => {
+		const { connection, server } = await loaded();
+		await connection.signOut();
+		const before = server.lines();
+
+		await expect(connection.tasks.parse(PARSE_BODY)).resolves.toEqual(
+			UNAUTHORIZED,
+		);
+
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("REQ-005 create after sign-out sends nothing", async () => {
+		const { connection, server } = await loaded();
+		await connection.signOut();
+		const before = server.lines();
+
+		await expect(connection.tasks.create(NEW_TASK)).resolves.toEqual(
+			UNAUTHORIZED,
+		);
+
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("REQ-005 a later parse or cancelParse does not abort a create", async () => {
+		const { connection, server } = await loaded();
+		const held = server.hold(CREATE_LINE);
+
+		const created = connection.tasks.create(NEW_TASK);
+		await flush();
+		await connection.tasks.parse(PARSE_BODY);
+		await connection.tasks.cancelParse();
+
+		const create = server.calls.find((call) => call.line === CREATE_LINE);
+		expect(create?.signal.aborted).toBe(false);
+		held.release();
+		await expect(created).resolves.toEqual({ ok: true, value: OPEN_TASK });
 	});
 });
