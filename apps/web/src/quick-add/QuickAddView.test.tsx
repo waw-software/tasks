@@ -5,6 +5,8 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
+import type { ManualFields } from "@waw/api-contract/today";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { QuickAddView, type QuickAddViewProps } from "./QuickAddView.tsx";
 import {
@@ -39,6 +41,39 @@ function renderView(over: Partial<QuickAddViewProps> = {}) {
 		/>,
 	);
 	return { ...callbacks, container };
+}
+
+function Harness({
+	onRecord,
+	...props
+}: {
+	onRecord(manual: ManualFields): void;
+	text: string;
+	segments: QuickAddViewProps["segments"];
+	chips: QuickAddViewProps["chips"];
+	showTime: boolean;
+	today: string;
+}): React.JSX.Element {
+	const [manual, setManual] = useState<ManualFields>({});
+	return (
+		<QuickAddView
+			{...props}
+			manual={manual}
+			onManualChange={(next) => {
+				onRecord(next);
+				setManual(next);
+			}}
+			onTextChange={vi.fn()}
+			onSubmit={vi.fn()}
+			onCancel={vi.fn()}
+			hintText="hint"
+			pending={false}
+		/>
+	);
+}
+
+function toggle(name: string): HTMLElement {
+	return screen.getByRole("button", { name });
 }
 
 function fromFixture(fixture: QuickAddFixture): Partial<QuickAddViewProps> {
@@ -113,6 +148,136 @@ test("REQ-010 AC-34 without quick-add no highlights, chips or time field", () =>
 	expect(textbox()).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
+	fireEvent.click(toggle("Set date"));
+	expect(screen.queryByLabelText("Time")).toBeNull();
+	expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeTruthy();
+	fireEvent.click(toggle("Set priority"));
+	expect(screen.getByRole("radio", { name: "P1" })).toBeTruthy();
+});
+
+test("REQ-005 AC-24 toggles open and close the pickers", () => {
+	const { onSubmit, onCancel } = renderView();
+	const date = toggle("Set date");
+	const priority = toggle("Set priority");
+	for (const button of [date, priority]) {
+		expect(button.getAttribute("aria-expanded")).toBe("false");
+		expect(button.hasAttribute("aria-controls")).toBe(false);
+	}
+	expect(screen.queryByRole("group", { name: "Due date" })).toBeNull();
+	expect(screen.queryByRole("group", { name: "Priority" })).toBeNull();
+
+	fireEvent.click(date);
+	expect(date.getAttribute("aria-expanded")).toBe("true");
+	const dateId = date.getAttribute("aria-controls");
+	if (dateId === null) throw new Error("no aria-controls");
+	const datePanel = document.getElementById(dateId);
+	if (datePanel === null) throw new Error("no date panel");
+	expect(
+		within(datePanel).getByRole("radio", { name: "Tomorrow" }),
+	).toBeTruthy();
+	expect(
+		datePanel.compareDocumentPosition(date) & Node.DOCUMENT_POSITION_FOLLOWING,
+	).not.toBe(0);
+	expect(document.activeElement).toBe(
+		screen.getByRole("radio", { name: "Today" }),
+	);
+	expect(screen.queryByRole("group", { name: "Priority" })).toBeNull();
+
+	fireEvent.click(priority);
+	expect(date.getAttribute("aria-expanded")).toBe("false");
+	expect(date.hasAttribute("aria-controls")).toBe(false);
+	expect(priority.getAttribute("aria-expanded")).toBe("true");
+	const priorityId = priority.getAttribute("aria-controls");
+	if (priorityId === null) throw new Error("no aria-controls");
+	const priorityPanel = document.getElementById(priorityId);
+	if (priorityPanel === null) throw new Error("no priority panel");
+	expect(
+		within(priorityPanel).getByRole("group", { name: "Priority" }),
+	).toBeTruthy();
+	expect(document.activeElement).toBe(
+		screen.getByRole("radio", { name: "P1" }),
+	);
+	expect(screen.queryByRole("group", { name: "Due date" })).toBeNull();
+
+	fireEvent.click(priority);
+	expect(date.getAttribute("aria-expanded")).toBe("false");
+	expect(priority.getAttribute("aria-expanded")).toBe("false");
+	expect(screen.queryByRole("group", { name: "Due date" })).toBeNull();
+	expect(screen.queryByRole("group", { name: "Priority" })).toBeNull();
+	expect(onSubmit).not.toHaveBeenCalled();
+	expect(onCancel).not.toHaveBeenCalled();
+});
+
+test("REQ-005 AC-24 Tomorrow + 09:00 + P2 set manual values", () => {
+	const records: ManualFields[] = [];
+	render(
+		<Harness
+			onRecord={(value) => records.push(value)}
+			text="Buy milk"
+			segments={[{ text: "Buy milk", kind: null }]}
+			chips={[]}
+			showTime={true}
+			today="2026-11-22"
+		/>,
+	);
+	fireEvent.click(toggle("Set date"));
+	expect(screen.getByRole("status").textContent).toBe("No date");
+	expect((screen.getByLabelText("Time") as HTMLInputElement).disabled).toBe(
+		true,
+	);
+	fireEvent.click(screen.getByRole("radio", { name: "Tomorrow" }));
+	fireEvent.change(screen.getByLabelText("Time"), {
+		target: { value: "09:00" },
+	});
+	fireEvent.click(toggle("Set priority"));
+	fireEvent.click(screen.getByRole("radio", { name: "P2" }));
+	expect(records[records.length - 1]).toStrictEqual({
+		dueDate: "2026-11-23",
+		dueTime: "09:00",
+		priority: 2,
+	});
+	expect(
+		(screen.getByRole("radio", { name: "P2" }) as HTMLInputElement).checked,
+	).toBe(true);
+	fireEvent.click(toggle("Set date"));
+	expect(
+		(screen.getByRole("radio", { name: "Tomorrow" }) as HTMLInputElement)
+			.checked,
+	).toBe(true);
+	expect((screen.getByLabelText("Time") as HTMLInputElement).value).toBe(
+		"09:00",
+	);
+	expect(screen.getByRole("status").textContent).toBe("Due Tomorrow");
+});
+
+test("REQ-005 AC-24 the pickers show the parsed values", () => {
+	const { onManualChange } = renderView({
+		...fromFixture(m6Fixture),
+		parsed: { dueDate: "2026-12-01", dueTime: "09:00", priority: 1 },
+	});
+	fireEvent.click(toggle("Set date"));
+	for (const name of [
+		"Today",
+		"Tomorrow",
+		"This weekend",
+		"Next week",
+		"No date",
+	]) {
+		expect(
+			(screen.getByRole("radio", { name }) as HTMLInputElement).checked,
+		).toBe(false);
+	}
+	expect(screen.getByRole("status").textContent).toBe("Due Tue 1 Dec");
+	const time = screen.getByLabelText("Time") as HTMLInputElement;
+	expect(time.disabled).toBe(false);
+	expect(time.value).toBe("09:00");
+	fireEvent.click(toggle("Set priority"));
+	const p1 = screen.getByRole("radio", { name: "P1" }) as HTMLInputElement;
+	expect(p1.checked).toBe(true);
+	expect(document.activeElement).toBe(p1);
+	fireEvent.click(screen.getByRole("radio", { name: "P3" }));
+	expect(onManualChange).toHaveBeenCalledTimes(1);
+	expect(onManualChange.mock.calls[0]?.[0]).toStrictEqual({ priority: 3 });
 });
 
 test("Escape cancels", () => {
