@@ -2,8 +2,10 @@ import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
+	createDesktopPairingAdapter,
 	createDesktopTasksAdapter,
 	findDesktopBridge,
+	findDesktopPairing,
 	findDesktopQuickAddRequests,
 	findDesktopTasks,
 } from "./desktop.ts";
@@ -217,6 +219,61 @@ describe("desktop tasks adapter", () => {
 		);
 
 		expect(await adapter.cancelParse()).toBeUndefined();
+	});
+});
+
+describe("desktop pairing adapter", () => {
+	it("REQ-007 findDesktopPairing is null without a pairing object with issue", () => {
+		const connect = fakeBridge(() => new Promise<never>(() => {}));
+		const hosts = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: { connect } },
+			{ wawDesktop: { pairing: null } },
+			{ wawDesktop: { pairing: {} } },
+			{ wawDesktop: { pairing: { issue: "x" } } },
+		];
+
+		for (const host of hosts) expect(findDesktopPairing(host)).toBeNull();
+	});
+
+	it("REQ-007 findDesktopPairing returns the preload's pairing object", () => {
+		const pairing = { issue: vi.fn() };
+
+		expect(findDesktopPairing({ wawDesktop: { pairing } })).toBe(pairing);
+	});
+
+	it("REQ-007 the pairing adapter passes the limited flag through", async () => {
+		const limited = {
+			ok: false,
+			error: "invalid-response",
+			limited: true,
+		} as const;
+		const adapter = createDesktopPairingAdapter({
+			issue: async () => limited,
+		});
+
+		const result = await adapter.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toStrictEqual({
+			ok: false,
+			error: "invalid-response",
+			limited: true,
+		});
+	});
+
+	it("REQ-007 a rejected pairing call resolves invalid-response", async () => {
+		const adapter = createDesktopPairingAdapter({
+			issue: async () => {
+				throw new Error("refused");
+			},
+		});
+
+		const result = await adapter.issue();
+
+		expect(result.ok).toBe(false);
+		expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
 	});
 });
 

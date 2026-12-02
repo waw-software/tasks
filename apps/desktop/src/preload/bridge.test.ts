@@ -74,7 +74,7 @@ const TASK_CALLS: {
 ];
 
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 REQ-005 the bridge has exactly the six connect calls and the five task calls, and also onQuickAddRequest", () => {
+	it("REQ-007 AC-28 REQ-004 REQ-005 the bridge has exactly the six connect calls, the five task calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
 		const methods: (keyof QuickAddTasks)[] = Object.keys(
 			bridge.tasks,
@@ -83,8 +83,11 @@ describe("createBridge", () => {
 		expect(Object.keys(bridge)).toEqual([
 			"connect",
 			"tasks",
+			"pairing",
 			"onQuickAddRequest",
 		]);
+		expect(Object.keys(bridge.pairing)).toEqual(["issue"]);
+		expect(Object.isFrozen(bridge.pairing)).toBe(true);
 		expect(methods.sort()).toEqual([
 			"cancelParse",
 			"create",
@@ -147,6 +150,27 @@ describe("createBridge", () => {
 		for (const { call } of TASK_CALLS) {
 			await expect(call(tasks)).rejects.toBe(failure);
 		}
+	});
+});
+
+describe("pairing", () => {
+	it("REQ-007 pairing.issue invokes waw:pairing:issue with no argument and returns the main process answer", async () => {
+		const sentinel = { answerOf: "waw:pairing:issue" };
+		const seen: unknown[][] = [];
+		const bridge = createBridge(async (channel, ...rest) => {
+			seen.push([channel, ...rest]);
+			return sentinel;
+		}, noListen);
+
+		await expect(bridge.pairing.issue()).resolves.toBe(sentinel);
+		expect(seen).toEqual([["waw:pairing:issue"]]);
+	});
+
+	it("REQ-007 a rejected invoke rejects pairing.issue", async () => {
+		const failure = new Error("refused");
+		const bridge = createBridge(() => Promise.reject(failure), noListen);
+
+		await expect(bridge.pairing.issue()).rejects.toBe(failure);
 	});
 });
 
