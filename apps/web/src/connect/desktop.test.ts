@@ -1,4 +1,4 @@
-import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
@@ -128,10 +128,10 @@ function fakeTasks(answer: () => Promise<never>) {
 		parse: vi.fn(answer),
 		cancelParse: vi.fn(answer),
 		create: vi.fn(answer),
-	} satisfies QuickAddTasks;
+	} satisfies TasksBridge;
 }
 
-const taskCalls: [keyof QuickAddTasks, unknown[]][] = [
+const taskCalls: [keyof TasksBridge, unknown[]][] = [
 	["today", [todayQuery]],
 	["setCompleted", [taskId, true]],
 	["parse", [{ date: "2026-12-02", text: "Buy milk" }]],

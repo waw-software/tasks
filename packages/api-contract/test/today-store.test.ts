@@ -63,6 +63,11 @@ function fakePort() {
 			writes.push({ id, completed, ...call });
 			return call.promise;
 		},
+		parse: () => new Promise(() => {}),
+		cancelParse: async () => {},
+		create: async () => {
+			throw new Error("unexpected create");
+		},
 	};
 	/** The read made as number `index`, counted from 0. */
 	function read(index: number) {

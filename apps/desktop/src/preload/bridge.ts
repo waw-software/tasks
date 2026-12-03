@@ -2,7 +2,7 @@
 import type {
 	DesktopBridge,
 	PairingBridge,
-	QuickAddTasks,
+	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
@@ -21,7 +21,7 @@ export type Listen = (
 
 /** The desktop bridge with the quick-add task calls and the quick-add request. */
 export type DesktopQuickAddBridge = DesktopBridge & {
-	tasks: QuickAddTasks;
+	tasks: TasksBridge;
 	pairing: PairingBridge;
 	onQuickAddRequest(listener: () => void): () => void;
 };
@@ -47,7 +47,7 @@ export function createBridge(
 			signOut: () => forward(CONNECT_CHANNELS.signOut),
 			probe: (text) => forward(CONNECT_CHANNELS.probe, text),
 		}),
-		tasks: Object.freeze<QuickAddTasks>({
+		tasks: Object.freeze<TasksBridge>({
 			today: (query) => forward(TASKS_CHANNELS.today, query),
 			setCompleted: (id, completed) =>
 				forward(TASKS_CHANNELS.setCompleted, id, completed),

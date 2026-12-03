@@ -6,7 +6,6 @@ import {
 	type HealthResponse,
 	needsServerUpdate,
 	type PairingBridge,
-	type QuickAddTasks,
 	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
@@ -17,7 +16,7 @@ import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
 import { pairingClock, usePairing } from "../pair/usePairing.ts";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import { createBrowserTodayPort } from "../today/browser-port.ts";
-import { hasQuickAdd, TodayScreen } from "../today/TodayScreen.tsx";
+import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
@@ -79,14 +78,14 @@ export type ConnectFlowProps =
 	| {
 			origin: string;
 			adapter: WebConnectAdapter;
-			tasks?: TasksBridge | QuickAddTasks | null;
+			tasks?: TasksBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
 	  }
 	| {
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
-			tasks?: TasksBridge | QuickAddTasks | null;
+			tasks?: TasksBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
 	  };
@@ -156,7 +155,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 				)
 			: null,
 	);
-	const tasks: TasksBridge | QuickAddTasks | null =
+	const tasks: TasksBridge | null =
 		props.tasks === undefined ? defaultTasks : props.tasks;
 	const [defaultPairing] = useState<PairingBridge | null>(() =>
 		"origin" in props
@@ -179,8 +178,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	const shellQuickAdd =
 		screen.name === "shell" &&
 		tasks !== null &&
-		capabilitiesFromHealth(screen.health).hasCapability("today") &&
-		hasQuickAdd(tasks);
+		capabilitiesFromHealth(screen.health).hasCapability("today");
 	latchable.current = screen.name === "loading" || shellQuickAdd;
 	useEffect(() => {
 		if (screen.name !== "loading" && !shellQuickAdd) emitter.clear();
@@ -273,7 +271,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	function signOut(limited: boolean, health: HealthResponse) {
 		if (running() === "signOut") return;
 		setScreen({ name: "shell", limited, health });
-		if (tasks !== null && hasQuickAdd(tasks)) void tasks.cancelParse();
+		if (tasks !== null) void tasks.cancelParse();
 		void run(
 			"signOut",
 			() => adapter.signOut(),
@@ -346,7 +344,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 		case "shell": {
 			const { hasCapability } = capabilitiesFromHealth(screen.health);
 			const today = tasks !== null && hasCapability("today");
-			const quickAdd = tasks !== null && today && hasQuickAdd(tasks);
+			const quickAdd = today;
 			const pair = pairingPort !== null && hasCapability("quick-add");
 			return (
 				<Shell

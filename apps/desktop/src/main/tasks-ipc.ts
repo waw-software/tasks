@@ -1,4 +1,4 @@
-import type { QuickAddTasks } from "@waw/api-contract/connect";
+import type { TasksBridge } from "@waw/api-contract/connect";
 import type { NewTaskInput } from "@waw/api-contract/today";
 import { recurrenceText } from "@waw/api-contract/today";
 import { TASKS_CHANNELS } from "../preload/channels";
@@ -132,7 +132,7 @@ function refused(): Error {
 /** One handler per task call; the tasks see only trusted, well-formed calls. */
 export function registerTasksHandlers(
 	ipc: IpcMainLike,
-	tasks: QuickAddTasks,
+	tasks: TasksBridge,
 	isTrusted: (event: IpcEventLike) => boolean,
 ): void {
 	ipc.handle(TASKS_CHANNELS.today, async (event, ...args) => {

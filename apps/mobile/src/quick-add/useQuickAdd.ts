@@ -1,4 +1,4 @@
-import type { QuickAddTasks } from "@waw/api-contract/connect";
+import type { TasksBridge } from "@waw/api-contract/connect";
 import {
 	dueDayLabel,
 	type HighlightSegment,
@@ -39,7 +39,7 @@ export type QuickAddActions = {
 };
 
 export type UseQuickAddOptions = {
-	tasks: QuickAddTasks;
+	tasks: TasksBridge;
 	hasCapability(name: string): boolean;
 	today(): string;
 	onUnauthorized(): Promise<void>;

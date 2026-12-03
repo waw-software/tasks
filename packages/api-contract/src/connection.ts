@@ -4,7 +4,7 @@ import {
 	type ConnectionView,
 	type PairingBridge,
 	type PairingResult,
-	type QuickAddTasks,
+	type TasksBridge,
 	type ConnectResult,
 	capabilityKey,
 	connect,
@@ -67,11 +67,6 @@ function carriesToken(value: unknown, token: string): boolean {
 	return false;
 }
 
-export type QuickAddConnection = ClientConnection & {
-	tasks: QuickAddTasks;
-	pairing: PairingBridge;
-};
-
 export function createClientConnection<S extends ConnectSignal>(opts: {
 	store: CredentialStore;
 	transport: Transport<S>;
@@ -84,7 +79,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	now: () => number;
 	/** Called once when a removal of the record failed; no path, no token. */
 	onStoreProblem?: (what: "clear-failed") => void;
-}): QuickAddConnection {
+}): ClientConnection {
 	const { store, transport, onStoreProblem } = opts;
 	const records = createRecordKeeper(store, onStoreProblem);
 	let active: Active | null = null;
@@ -284,7 +279,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	}
 
 	return {
-		tasks: Object.freeze<QuickAddTasks>({
+		tasks: Object.freeze<TasksBridge>({
 			today: (query) =>
 				bound((request, signal, serverUrl, auth) =>
 					fetchToday(request, signal, serverUrl, auth, query),

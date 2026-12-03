@@ -2,7 +2,7 @@ import type { SetupClaimResponse } from "@waw/api-contract";
 import type {
 	DesktopBridge,
 	PairingBridge,
-	QuickAddTasks,
+	TasksBridge,
 } from "@waw/api-contract/connect";
 import type { ManualFields, TodayData } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
@@ -78,7 +78,7 @@ function WebApp() {
 function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
 	const [adapter] = useState(() => createDesktopConnectAdapter(bridge));
 	// Created once: the Today store is rebuilt whenever the port changes.
-	const [tasks] = useState<QuickAddTasks | null>(() => {
+	const [tasks] = useState<TasksBridge | null>(() => {
 		const found = findDesktopTasks(window as { wawDesktop?: unknown });
 		return found === null ? null : createDesktopTasksAdapter(found);
 	});

@@ -54,7 +54,15 @@ function fakeTasks() {
 		ReturnType<SetCompletedAnswer>,
 		Parameters<SetCompletedAnswer>
 	>((id, completed) => answers.setCompleted(id, completed));
-	const tasks: TasksBridge = { today, setCompleted };
+	const tasks: TasksBridge = {
+		today,
+		setCompleted,
+		parse: () => new Promise(() => {}),
+		cancelParse: async () => {},
+		create: async () => {
+			throw new Error("unexpected create");
+		},
+	};
 	return { tasks, today, setCompleted, answers };
 }
 

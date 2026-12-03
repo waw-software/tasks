@@ -1,4 +1,4 @@
-import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
+import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
 import { describe, expect, it } from "vitest";
 import { createBridge, type Listen } from "./bridge";
 import {
@@ -36,10 +36,10 @@ const QUERY = { date: "2026-11-22", tz: "Europe/Kyiv" };
 const TASK_ID = "abcdef01-2345-4678-9abc-def012345678";
 
 const TASK_CALLS: {
-	method: keyof QuickAddTasks;
+	method: keyof TasksBridge;
 	channel: string;
 	args: unknown[];
-	call: (tasks: QuickAddTasks) => Promise<unknown>;
+	call: (tasks: TasksBridge) => Promise<unknown>;
 }[] = [
 	{
 		method: "today",
@@ -76,9 +76,9 @@ const TASK_CALLS: {
 describe("createBridge", () => {
 	it("REQ-007 AC-28 REQ-004 REQ-005 the bridge has exactly the six connect calls, the five task calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
-		const methods: (keyof QuickAddTasks)[] = Object.keys(
+		const methods: (keyof TasksBridge)[] = Object.keys(
 			bridge.tasks,
-		) as (keyof QuickAddTasks)[];
+		) as (keyof TasksBridge)[];
 
 		expect(Object.keys(bridge)).toEqual([
 			"connect",

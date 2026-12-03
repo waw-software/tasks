@@ -1,10 +1,10 @@
 // The mobile connection: the shared core over the Keychain store and expo/fetch.
 // `discard` is never called: a mobile app has no clean quit (ADR 0005).
 import {
+	type ClientConnection,
 	createClientConnection,
 	createTransport,
 	type PlatformFetch,
-	type QuickAddConnection,
 } from "@waw/api-contract/connection";
 import { createCredentialStore } from "./credential-store";
 import { mobileFetch } from "./reply-fetch";
@@ -15,7 +15,7 @@ export function createMobileConnection(
 		fetch?: PlatformFetch<AbortSignal>;
 		secureStore?: SecureStoreApi;
 	} = {},
-): QuickAddConnection {
+): ClientConnection {
 	const { fetch = mobileFetch(), secureStore } = opts;
 	// Left out, not undefined: exactOptionalPropertyTypes.
 	const store = createCredentialStore(

@@ -1,4 +1,4 @@
-import type { QuickAddTasks, TasksBridge } from "@waw/api-contract/connect";
+import type { TasksBridge } from "@waw/api-contract/connect";
 import { localToday, type TodaySnapshot } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useRef, useState } from "react";
@@ -11,10 +11,10 @@ import { TodayView } from "./TodayView.tsx";
 import { useToday } from "./useToday.ts";
 
 export type TodayScreenProps = {
-	tasks: TasksBridge | QuickAddTasks;
+	tasks: TasksBridge;
 	/** The flow's recheck; resolves when it is over (also when it was skipped). */
 	onUnauthorized(): Promise<void>;
-	/** With it and a bridge that has the quick-add calls, the screen hosts the dialog. */
+	/** With it, the screen hosts the dialog. */
 	quickAdd?: {
 		hasCapability(name: string): boolean;
 		requests: QuickAddRequests;
@@ -22,19 +22,8 @@ export type TodayScreenProps = {
 	};
 };
 
-export function hasQuickAdd(
-	tasks: TasksBridge | QuickAddTasks,
-): tasks is QuickAddTasks {
-	const candidate = tasks as Partial<QuickAddTasks>;
-	return (
-		typeof candidate.parse === "function" &&
-		typeof candidate.cancelParse === "function" &&
-		typeof candidate.create === "function"
-	);
-}
-
 type QuickAddHostProps = {
-	tasks: QuickAddTasks;
+	tasks: TasksBridge;
 	hasCapability(name: string): boolean;
 	requests: QuickAddRequests;
 	shortcutHint?: boolean;
@@ -121,7 +110,7 @@ export function TodayScreen({
 
 	return (
 		<>
-			{quickAdd !== undefined && hasQuickAdd(tasks) ? (
+			{quickAdd !== undefined ? (
 				<QuickAddHost
 					tasks={tasks}
 					hasCapability={quickAdd.hasCapability}

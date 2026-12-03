@@ -6,6 +6,7 @@ import type {
 	DesktopBridge,
 	HealthResponse,
 	LimitedAck,
+	PairingBridge,
 	TasksBridge,
 } from "./connect.js";
 
@@ -78,4 +79,6 @@ export type ClientConnection = DesktopBridge["connect"] & {
 	discard(timeoutMs: number): Promise<void>;
 	/** Task calls with the active credential; the core adds the Authorization header. */
 	tasks: TasksBridge;
+	/** The pairing call with the active credential. */
+	pairing: PairingBridge;
 };
