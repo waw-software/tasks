@@ -136,6 +136,24 @@ function split(bytes: Uint8Array, size: number): Uint8Array[] {
 	return chunks;
 }
 
+/**
+ * The chunks of `{...body, "pad": "aaa…"}` with `padLength` bytes of padding: the JSON's
+ * prefix and suffix are encoded once and one 64 KiB chunk of "a" is reused for the padding.
+ */
+function paddedChunks(body: object, padLength: number): Uint8Array[] {
+	const empty = ascii(JSON.stringify({ ...body, pad: "" }));
+	// The empty padding ends the JSON with `"pad":""}`: the closing `"}` is the suffix.
+	const prefix = empty.subarray(0, empty.byteLength - 2);
+	const suffix = empty.subarray(empty.byteLength - 2);
+	const full = new Uint8Array(65_536).fill(97);
+	const chunks = [prefix];
+	let left = padLength;
+	for (; left >= full.byteLength; left -= full.byteLength) chunks.push(full);
+	if (left > 0) chunks.push(full.subarray(0, left));
+	chunks.push(suffix);
+	return chunks;
+}
+
 function answering(response: ConnectReply) {
 	const request = vi.fn<RequestFn<null>>();
 	request.mockResolvedValue(response);
@@ -544,18 +562,16 @@ describe("today requests", () => {
 			),
 		).resolves.toEqual(INVALID);
 		// Valid Today JSON: only its size can reject it.
-		const large = JSON.stringify({ ...TODAY, pad: "a".repeat(17_825_792) });
 		await expect(
-			today(streamedReply(200, split(ascii(large), 65_536))),
+			today(streamedReply(200, paddedChunks(TODAY, 17_825_792))),
 		).resolves.toEqual(INVALID);
 		// A valid reply past the default 64 KiB limit is read.
 		const medium = JSON.stringify({ ...TODAY, pad: "a".repeat(100_000) });
 		await expect(
 			today(streamedReply(200, split(ascii(medium), 65_536))),
 		).resolves.toEqual({ ok: true, value: TODAY_DECODED });
-		const fourMiB = JSON.stringify({ ...TODAY, pad: "a".repeat(4_194_304) });
 		await expect(
-			today(streamedReply(200, split(ascii(fourMiB), 65_536))),
+			today(streamedReply(200, paddedChunks(TODAY, 4_194_304))),
 		).resolves.toEqual({ ok: true, value: TODAY_DECODED });
 
 		const bearer = answering(reply(200, TODAY));
