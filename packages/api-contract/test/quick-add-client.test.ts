@@ -932,17 +932,34 @@ describe("taskInputOf", () => {
 		},
 	);
 
-	it.each([
-		["all kinds", all, "Pay rent"],
-		["M6 kinds", m6, "Pay rent #Home @money"],
-	])("title without shown tokens only: %s", (_name, shown, title) => {
-		expect(taskInputOf(VALID, SAMPLE, {}, shown(), true)).toStrictEqual({
-			title,
-			dueDate: "2026-12-01",
-			dueTime: "09:00",
-			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
-			priority: 1,
-		});
+	it.each<[string, () => ReadonlySet<QuickAddTokenKind>, NewTaskInput]>([
+		[
+			"all kinds",
+			all,
+			{
+				title: "Pay rent",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 1,
+				labels: ["money"],
+			},
+		],
+		[
+			"M6 kinds",
+			m6,
+			{
+				title: "Pay rent #Home @money",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 1,
+			},
+		],
+	])("title without shown tokens only: %s", (_name, shown, expected) => {
+		expect(taskInputOf(VALID, SAMPLE, {}, shown(), true)).toStrictEqual(
+			expected,
+		);
 	});
 
 	it("title without shown tokens only: no kinds", () => {

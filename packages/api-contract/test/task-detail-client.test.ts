@@ -402,12 +402,32 @@ describe("task detail requests", () => {
 				expect(request, name).toHaveBeenCalledTimes(0);
 			}
 		}
+	});
 
-		const request = answering(reply(200, DETAIL));
-		await expect(
-			getTask(request, null, ORIGIN, BEARER, ID, "2026-13-01"),
-		).resolves.toStrictEqual(INVALID_INPUT);
-		expect(request).toHaveBeenCalledTimes(0);
+	it("REQ-002 the date is checked before the URL", async () => {
+		for (const date of ["2026-13-01", "2026-02-30"]) {
+			const dated: readonly [string, (request: Request) => Promise<unknown>][] =
+				[
+					["getTask", (r) => getTask(r, null, ORIGIN, BEARER, ID, date)],
+					[
+						"updateTask",
+						(r) =>
+							updateTask(r, null, ORIGIN, BEARER, ID, { title: "Pay" }, date),
+					],
+					[
+						"completeTask",
+						(r) => completeTask(r, null, ORIGIN, BEARER, ID, true, date),
+					],
+				];
+			for (const [name, call] of dated) {
+				const request = answering(reply(200, DETAIL));
+
+				await expect(call(request), `${name} ${date}`).resolves.toStrictEqual(
+					INVALID_INPUT,
+				);
+				expect(request, `${name} ${date}`).toHaveBeenCalledTimes(0);
+			}
+		}
 	});
 
 	it("REQ-002 listLabels unwraps {labels:[…]}", async () => {
@@ -501,7 +521,12 @@ describe("task detail requests", () => {
 			) => call(answering(reply(status, body)), auth);
 
 			await expect(
-				outcome(400, { error: "bad_request" }),
+				outcome(400, {
+					statusCode: 400,
+					code: "FST_ERR_VALIDATION",
+					error: "Bad Request",
+					message: "body/title must NOT have fewer than 1 characters",
+				}),
 			).resolves.toStrictEqual(INVALID_INPUT);
 			await expect(outcome(404, { error: "not_found" })).resolves.toStrictEqual(
 				{
