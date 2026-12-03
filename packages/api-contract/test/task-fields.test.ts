@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as root from "../src/index.js";
 import {
 	checkLabelName,
 	checkTaskDescription,
@@ -11,17 +12,40 @@ import {
 	mergeLabelNames,
 	SUBTASKS_MAX,
 } from "../src/task-fields.js";
+import * as today from "../src/today.js";
 
 describe("task field rules", () => {
 	it.each([
 		["CRLF becomes LF", "a\r\nb", { ok: true, description: "a\nb" }],
 		["a lone CR becomes LF", "a\rb", { ok: true, description: "a\nb" }],
 		[
-			"a leading tab is kept",
+			"a leading tab is trimmed",
 			"\tindent",
-			{ ok: true, description: "\tindent" },
+			{ ok: true, description: "indent" },
+		],
+		["an interior tab is kept", "a\tb", { ok: true, description: "a\tb" }],
+		[
+			"an interior newline is kept",
+			"line1\nline2",
+			{ ok: true, description: "line1\nline2" },
 		],
 		["a BEL", "x\u0007", { ok: false, error: "control-character" }],
+		["a DEL", "x\u007f", { ok: false, error: "control-character" }],
+		[
+			"a BEL before the text (checked before trim)",
+			"\u0007hi",
+			{ ok: false, error: "control-character" },
+		],
+		[
+			"a control before a lone surrogate",
+			"\u0007\uD800",
+			{ ok: false, error: "control-character" },
+		],
+		[
+			"10,000 emoji with spaces around (trim before the length check)",
+			`  ${"😀".repeat(10_000)}  `,
+			{ ok: true, description: "😀".repeat(10_000) },
+		],
 		[
 			"a C1 control U+0085",
 			"x\u0085",
@@ -72,6 +96,10 @@ describe("task field rules", () => {
 			["a", "B", "c"],
 		],
 		[[], []],
+		[
+			["has space", "x", "Has Space"],
+			["has space", "x"],
+		],
 	])(
 		"REQ-002 mergeLabelNames keeps the first spelling: %j",
 		(names, merged) => {
@@ -81,6 +109,13 @@ describe("task field rules", () => {
 
 	it("REQ-002 labelKey lowercases", () => {
 		expect(labelKey("Ünïcode")).toBe("ünïcode");
+	});
+
+	it("REQ-002 both entries export the field rules", () => {
+		for (const entry of [root, today]) {
+			expect(entry.checkLabelName).toBe(checkLabelName);
+			expect(entry.checkTaskDescription).toBe(checkTaskDescription);
+		}
 	});
 
 	it("REQ-002 the limits", () => {

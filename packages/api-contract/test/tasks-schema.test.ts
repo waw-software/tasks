@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
 	CompleteTaskBodySchema,
 	CompleteTaskReplySchema,
+	ConflictSchema,
 	CreateLabelBodySchema,
 	CreateTaskBodySchema,
+	LabelListSchema,
+	LabelWithCountSchema,
+	TaskDetailQuerySchema,
 	TaskDetailSchema,
 	TaskSchema,
 	UpdateTaskBodySchema,
@@ -80,6 +84,16 @@ describe("task schemas", () => {
 			minLength: 1,
 		});
 		expect(Object.keys(properties).at(-1)).toBe("title");
+		expect(Object.keys(properties)).toStrictEqual([
+			"dueDate",
+			"dueTime",
+			"recurrence",
+			"priority",
+			"description",
+			"labels",
+			"parentId",
+			"title",
+		]);
 	});
 
 	it("REQ-002 CreateTaskBodySchema accepts description, labels and parentId", () => {
@@ -109,6 +123,21 @@ describe("task schemas", () => {
 			}),
 		).toBe(true);
 		expect(Value.Check(CreateTaskBodySchema, { ...base, extra: 1 })).toBe(
+			false,
+		);
+		expect(
+			Value.Check(CreateTaskBodySchema, { ...base, parentId: "not-a-uuid" }),
+		).toBe(false);
+	});
+
+	it("REQ-002 UpdateTaskBodySchema takes at most 20 labels", () => {
+		const labels = (count: number) =>
+			Array.from({ length: count }, (_, i) => `l${i}`);
+
+		expect(Value.Check(UpdateTaskBodySchema, { labels: labels(20) })).toBe(
+			true,
+		);
+		expect(Value.Check(UpdateTaskBodySchema, { labels: labels(21) })).toBe(
 			false,
 		);
 	});
@@ -164,6 +193,50 @@ describe("task schemas", () => {
 			expect(Value.Check(TaskSchema, rest)).toBe(false);
 		},
 	);
+
+	it.each([
+		["a negative done", { done: -1, total: 0 }],
+		["a fractional done", { done: 0.5, total: 1 }],
+	])("REQ-002 TaskSchema refuses subtasks with %s", (_name, subtasks) => {
+		expect(Value.Check(TaskSchema, { ...task, subtasks })).toBe(false);
+	});
+
+	it.each(["subtaskItems", "nextDueDate"])(
+		"REQ-002 TaskDetailSchema refuses a detail without %s",
+		(key) => {
+			const { [key]: _removed, ...rest } = detail as Record<string, unknown>;
+
+			expect(Value.Check(TaskDetailSchema, rest)).toBe(false);
+		},
+	);
+
+	it("REQ-002 LabelWithCountSchema and LabelListSchema", () => {
+		const label = { id: otherId, name: "money", color: "green" };
+
+		expect(Value.Check(LabelWithCountSchema, { ...label, openTasks: 0 })).toBe(
+			true,
+		);
+		expect(Value.Check(LabelWithCountSchema, { ...label, openTasks: -1 })).toBe(
+			false,
+		);
+		expect(Value.Check(LabelListSchema, { labels: [] })).toBe(true);
+	});
+
+	it.each([
+		["{}", {}, true],
+		["a date", { date: "2026-12-03" }, true],
+		["a word instead of a date", { date: "tomorrow" }, false],
+	])("REQ-002 TaskDetailQuerySchema: %s", (_name, query, valid) => {
+		expect(Value.Check(TaskDetailQuerySchema, query)).toBe(valid);
+	});
+
+	it.each([
+		["too_many_subtasks", true],
+		["too_many_labels", true],
+		["not_found", false],
+	])("REQ-002 ConflictSchema: %s", (error, valid) => {
+		expect(Value.Check(ConflictSchema, { error })).toBe(valid);
+	});
 
 	it("REQ-002 TaskDetailSchema and CompleteTaskReplySchema", () => {
 		expect(Value.Check(TaskDetailSchema, detail)).toBe(true);
