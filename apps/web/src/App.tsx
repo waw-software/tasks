@@ -1,5 +1,9 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
-import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
+import type {
+	DesktopBridge,
+	PairingBridge,
+	QuickAddTasks,
+} from "@waw/api-contract/connect";
 import type { ManualFields, TodayData } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useState } from "react";
@@ -8,8 +12,10 @@ import { ConnectFlow } from "./connect/ConnectFlow.tsx";
 import { ConnectView } from "./connect/ConnectView.tsx";
 import {
 	createDesktopConnectAdapter,
+	createDesktopPairingAdapter,
 	createDesktopTasksAdapter,
 	findDesktopBridge,
+	findDesktopPairing,
 	findDesktopQuickAddRequests,
 	findDesktopTasks,
 } from "./connect/desktop.ts";
@@ -42,6 +48,7 @@ import {
 	mixedData,
 	readySnapshot,
 } from "./today/today-fixtures.ts";
+import { Button } from "./ui/Button.tsx";
 import { Dialog } from "./ui/Dialog.tsx";
 import { Sheet } from "./ui/Sheet.tsx";
 import { useViewportBelow } from "./ui/useViewportBelow.ts";
@@ -78,11 +85,16 @@ function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
 	const [quickAddRequests] = useState(() =>
 		findDesktopQuickAddRequests(window as { wawDesktop?: unknown }),
 	);
+	const [pairing] = useState<PairingBridge | null>(() => {
+		const found = findDesktopPairing(window as { wawDesktop?: unknown });
+		return found === null ? null : createDesktopPairingAdapter(found);
+	});
 	return (
 		<ConnectFlow
 			adapter={adapter}
 			probe={(origin) => adapter.probe(origin)}
 			tasks={tasks}
+			pairing={pairing}
 			{...(quickAddRequests === null ? {} : { quickAddRequests })}
 		/>
 	);
@@ -197,7 +209,22 @@ export default function App() {
 		);
 	}
 	if (galleryEnabled && hash === "#/gallery/shell") {
-		return <Shell limited={false} />;
+		return (
+			<Shell
+				limited={false}
+				onSignOut={() => {}}
+				actions={
+					<>
+						<Button
+							variant="secondary"
+							label="Pair a phone"
+							onPress={() => {}}
+						/>
+						<Button variant="primary" label="Add task" onPress={() => {}} />
+					</>
+				}
+			/>
+		);
 	}
 	// The keys keep each page's state apart when the hash changes between them.
 	if (galleryEnabled && hash === "#/gallery/today") {

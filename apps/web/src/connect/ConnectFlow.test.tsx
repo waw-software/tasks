@@ -11,12 +11,16 @@ import type {
 	ConnectionView,
 	ConnectResult,
 	DesktopBridge,
+	PairingBridge,
+	PairingResult,
 	QuickAddTasks,
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type { NewTaskInput, TaskView } from "@waw/api-contract/today";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { samplePairingLink, samplePairingView } from "../pair/pair-fixtures.ts";
+import { PAIRING_ERROR_TEXT } from "../pair/usePairing.ts";
 import { fixtureTask, mixedData } from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { createDesktopConnectAdapter } from "./desktop.ts";
@@ -39,6 +43,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	cleanup();
 	vi.unstubAllGlobals();
 });
@@ -1288,4 +1293,271 @@ test("REQ-005 under 700 px the dialog is a sheet", async () => {
 		expect(surface.queryByRole("button", { name: absent })).toBeNull();
 		cleanup();
 	}
+});
+
+/** Each call answers with its next scripted result; an unscripted call fails the test. */
+function fakePairing(results: PairingResult[]): {
+	bridge: PairingBridge;
+	calls: () => number;
+} {
+	let count = 0;
+	const bridge: PairingBridge = {
+		issue: async () => {
+			count += 1;
+			const result = results.shift();
+			if (result === undefined) throw new Error("unscripted issue");
+			return result;
+		},
+	};
+	return { bridge, calls: () => count };
+}
+
+const pairingShown: PairingResult = { ok: true, value: samplePairingView };
+
+// The fixture's code expires at 2026-12-02T14:05Z.
+function pinClock() {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.setSystemTime(new Date("2026-12-02T13:05:00Z"));
+}
+
+async function openPairing(
+	adapter: WebConnectAdapter,
+	pairing: PairingBridge | null,
+) {
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={null}
+				pairing={pairing}
+			/>,
+		);
+	});
+}
+
+async function openDesktopPairing(
+	adapter: WebConnectAdapter,
+	pairing?: PairingBridge,
+) {
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={adapter}
+				probe={probe}
+				{...(pairing ? { pairing } : {})}
+			/>,
+		);
+	});
+}
+
+function pairDialog() {
+	return screen.getByRole("dialog", { name: "Pair a phone" });
+}
+
+test("REQ-007 AC-28 the shell offers Pair a phone before Add task and Sign out when the server lists quick-add", async () => {
+	const { bridge } = fakePairing([]);
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				tasks={fakeQuickAddTasks().tasks}
+				pairing={bridge}
+			/>,
+		);
+	});
+
+	const pair = button("Pair a phone");
+	const add = button("Add task");
+	if (!pair || !add) throw new Error("a top bar button is missing");
+	expect(pair.compareDocumentPosition(add)).toBe(
+		Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+	expect(pair.dataset.variant).toBe("secondary");
+	expect(button("Sign out")?.previousElementSibling).toBe(add);
+	cleanup();
+
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		bridge,
+	);
+	expect(button("Pair a phone")).not.toBeNull();
+});
+
+test.each([
+	["the server lists no quick-add", connection(withToday, true), true],
+	["the shell is the limited one", connection([], true), true],
+	["the pairing port is null", connection(), false],
+])(
+	"REQ-010 AC-34 web: no Pair a phone without quick-add, in the limited shell, or with pairing null (%s)",
+	async (_, view, withBridge) => {
+		await openPairing(
+			fakeAdapter({ load: [ok(view)] }).adapter,
+			withBridge ? fakePairing([]).bridge : null,
+		);
+
+		expect(heading()).toBe("WAW Tasks");
+		expect(button("Pair a phone")).toBeNull();
+		expect(button("Sign out")).not.toBeNull();
+	},
+);
+
+test("REQ-010 AC-34 desktop: Pair a phone only with the pairing bridge and quick-add", async () => {
+	const { bridge } = fakePairing([]);
+
+	await openDesktopPairing(fakeAdapter({ load: [ok(connection())] }).adapter);
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).toBeNull();
+	cleanup();
+
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection(withToday, true))] }).adapter,
+		bridge,
+	);
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).toBeNull();
+	cleanup();
+
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		bridge,
+	);
+	expect(button("Pair a phone")).not.toBeNull();
+	cleanup();
+
+	// Today is not needed: quick-add alone, in the limited shell, is enough.
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection(["connect", "quick-add"], true))] })
+			.adapter,
+		bridge,
+	);
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).not.toBeNull();
+});
+
+test("REQ-010 AC-34 web: Pair a phone shows with quick-add even without today", async () => {
+	await openPairing(
+		fakeAdapter({ load: [ok(connection(["connect", "quick-add"], true))] })
+			.adapter,
+		fakePairing([]).bridge,
+	);
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Pair a phone")).not.toBeNull();
+});
+
+test("REQ-007 AC-28 Pair a phone opens the dialog titled Pair a phone with the issued code", async () => {
+	pinClock();
+	const { bridge, calls } = fakePairing([pairingShown]);
+	await openPairing(fakeAdapter({ load: [ok(connection())] }).adapter, bridge);
+
+	await press("Pair a phone");
+
+	const dialog = pairDialog();
+	expect(dialog.hasAttribute("open")).toBe(true);
+	expect(
+		within(dialog).getByRole("img", { name: "QR code for the pairing link" }),
+	).not.toBeNull();
+	expect(
+		within(dialog).getByText(`For ${samplePairingView.linkHost}`),
+	).not.toBeNull();
+	expect(calls()).toBe(1);
+});
+
+test("REQ-007 AC-28 web: Pair a phone posts to its own origin with the session cookie and no Authorization header", async () => {
+	pinClock();
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		if (url === `${origin}/tokens/pairing`) {
+			return new Response(
+				JSON.stringify({
+					pairingLink: samplePairingLink,
+					expiresAt: samplePairingView.expiresAt,
+					qrDataUrl: samplePairingView.qrDataUrl,
+				}),
+				{ status: 201 },
+			);
+		}
+		const date = new URL(url).searchParams.get("date");
+		return new Response(JSON.stringify({ ...mixedData, date }), {
+			status: 200,
+		});
+	});
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+
+	await press("Pair a phone");
+
+	const request = requests.find(({ url }) => url.includes("/tokens/pairing"));
+	expect(request?.url).toBe(`${origin}/tokens/pairing`);
+	expect(request?.init.method).toBe("POST");
+	expect(request?.init.credentials).toBe("same-origin");
+	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+	expect(
+		within(pairDialog()).getByText(`For ${samplePairingView.linkHost}`),
+	).not.toBeNull();
+});
+
+test("REQ-007 AC-28 desktop: Pair a phone issues through the pairing bridge, not fetch", async () => {
+	const urls: string[] = [];
+	vi.stubGlobal("fetch", async (url: string) => {
+		urls.push(String(url));
+		return new Response("{}", { status: 500 });
+	});
+	const { bridge, calls } = fakePairing([pairingShown]);
+	await openDesktopPairing(
+		fakeAdapter({ load: [ok(connection())] }).adapter,
+		bridge,
+	);
+
+	await press("Pair a phone");
+
+	expect(calls()).toBe(1);
+	expect(urls.some((url) => url.includes("/tokens/pairing"))).toBe(false);
+});
+
+test("REQ-007 a pairing 401 shows the dialog's error and keeps the shell without a recheck", async () => {
+	const { bridge } = fakePairing([{ ok: false, error: "unauthorized" }]);
+	const { adapter, calls } = fakeAdapter({ load: [ok(connection())] });
+	await openPairing(adapter, bridge);
+
+	await press("Pair a phone");
+
+	expect(
+		within(pairDialog()).getByText(PAIRING_ERROR_TEXT.unauthorized ?? ""),
+	).not.toBeNull();
+	// The open dialog has an h1 of its own, so the shell's is found by name.
+	expect(
+		screen.queryByRole("heading", { level: 1, name: "WAW Tasks" }),
+	).not.toBeNull();
+	expect(calls).not.toContain("recheck");
+});
+
+test("REQ-007 the pairing link leaves the page on close and on sign-out", async () => {
+	pinClock();
+	const linkInPage = () => document.body.innerHTML.includes("/pair#token=");
+	const { bridge } = fakePairing([pairingShown, pairingShown]);
+	await openPairing(
+		fakeAdapter({
+			load: [ok(connection())],
+			signOut: [ok(null)],
+		}).adapter,
+		bridge,
+	);
+
+	await press("Pair a phone");
+	expect(linkInPage()).toBe(true);
+	await press("Close dialog");
+	expect(linkInPage()).toBe(false);
+
+	await press("Pair a phone");
+	expect(linkInPage()).toBe(true);
+	await press("Sign out");
+
+	expect(heading()).toBe("Connect to your server");
+	expect(linkInPage()).toBe(false);
 });
