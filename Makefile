@@ -40,8 +40,9 @@ health: ## Ask the server for its health
 setup-code: ## Print the first-run setup code from the server log
 	@id=$$($(COMPOSE) ps -q server); \
 	if [ -z "$$id" ]; then echo 'The server is not running: start it with "make up".' >&2; exit 1; fi; \
-	started=$$($(DOCKER) inspect -f '{{.State.StartedAt}}' "$$id"); \
-	code=$$($(COMPOSE) logs --no-log-prefix --since "$$started" server | grep -o 'waw_setup_[A-Za-z0-9_-]*' | tail -n 1); \
+	started=$$($(DOCKER) inspect -f '{{.State.StartedAt}}' "$$id") && [ -n "$$started" ] || { echo 'Could not read when the server container started.' >&2; exit 1; }; \
+	logs=$$($(DOCKER) logs --since "$$started" "$$id" 2>&1) || { echo 'Could not read the server log.' >&2; exit 1; }; \
+	code=$$(printf '%s\n' "$$logs" | grep -o 'waw_setup_[A-Za-z0-9_-]*' | tail -n 1); \
 	if [ -z "$$code" ]; then echo 'No setup code in the server log since it started: the server is already claimed, or it is still starting (try again in a few seconds).' >&2; exit 1; fi; \
 	echo "$$code"
 
@@ -60,6 +61,7 @@ mobile: ## Start the mobile app (Expo)
 	pnpm --filter @waw/mobile start
 
 web: ## Start the web client dev server
+	pnpm --filter @waw/api-contract build
 	pnpm --filter @waw/web dev
 
 install: ## Install dependencies from the lockfile
