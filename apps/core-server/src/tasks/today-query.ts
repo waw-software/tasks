@@ -108,10 +108,19 @@ export async function queryToday(
 	}
 	return {
 		date,
-		overdue: { tasks: overdueRows.map(toTask), count: counts.overdue },
-		today: { tasks: todayRows.map(toTask), count: counts.today },
-		completed: { tasks: completedRows.map(toTask), count: counts.completed },
-		tomorrow: { tasks: tomorrowRows.map(toTask), count: counts.tomorrow },
+		overdue: {
+			tasks: overdueRows.map((row) => toTask(row)),
+			count: counts.overdue,
+		},
+		today: { tasks: todayRows.map((row) => toTask(row)), count: counts.today },
+		completed: {
+			tasks: completedRows.map((row) => toTask(row)),
+			count: counts.completed,
+		},
+		tomorrow: {
+			tasks: tomorrowRows.map((row) => toTask(row)),
+			count: counts.tomorrow,
+		},
 		progress: {
 			done: counts.completed,
 			total: counts.completed + counts.overdue + counts.today,
