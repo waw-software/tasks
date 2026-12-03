@@ -702,8 +702,9 @@ describe("task store, task detail", () => {
 		);
 		expect(marked && setOf(marked)).toMatchObject({ deleted_at: "now()" });
 		expect(marked?.params).toEqual([taskId, taskId]);
-		expect(marked?.text).toContain("parent_id");
-		expect(marked?.text).toContain('deleted_at" is null');
+		expect(marked?.text).toMatch(
+			/where \(\("tasks"\."id" = \$1 or "tasks"\."parent_id" = \$2\) and "tasks"\."deleted_at" is null\)$/,
+		);
 
 		const second = sqlDb(deletedTask(taskRow({ deletedAt: DELETED })));
 
@@ -864,6 +865,68 @@ describe("task store, task detail", () => {
 		);
 		expect(children?.text).toContain('"deleted_at" is null');
 		expect(children?.text).toMatch(/order by "id" for update$/);
+	});
+
+	it("upper-case ids are the same task", async () => {
+		const lower = "abcdef01-2345-4678-89ab-cdef01234567";
+		const upper = lower.toUpperCase();
+
+		const edited = await update({ [lower]: taskRow({ id: lower }) }, upper, {
+			title: "x",
+		});
+
+		expect(lockTargets(edited.statements)).toEqual([`row:${lower}`]);
+		expect(mainUpdate(edited.statements)).toBeDefined();
+		expect(edited.result).not.toHaveProperty("refused");
+
+		const removal = sqlDb(world({ rows: { [lower]: taskRow({ id: lower }) } }));
+
+		expect(await deleteTask(removal.db, upper)).toBe(true);
+		expect(lockTargets(removal.statements)).toEqual([
+			`row:${lower}`,
+			`children:${lower}`,
+		]);
+
+		const creation = sqlDb(
+			world({
+				rows: { [lower]: taskRow({ id: lower }) },
+				slots: { live: 0, last: 0 },
+				inserted: taskRow({ parentId: lower, position: 1 }),
+			}),
+		);
+
+		const created = await createTaskFull(creation.db, {
+			...subtaskDefaults,
+			parentId: upper,
+		});
+
+		expect(created).not.toHaveProperty("refused");
+		const insert = tasksInsert(creation.statements);
+		expect(insert && insertOf(insert)).toMatchObject({ parent_id: lower });
+	});
+
+	it("a PATCH of dueTime on an undated task keeps its stored recurrence", async () => {
+		const stored = {
+			[taskId]: taskRow({ recurrence: "FREQ=DAILY", dueDate: null }),
+		};
+
+		const timed = await update(stored, taskId, { dueTime: null });
+
+		const main = mainUpdate(timed.statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: null,
+			due_time: null,
+			recurrence: "FREQ=DAILY",
+			recurrence_anchor: null,
+		});
+		expect(timed.result).not.toHaveProperty("refused");
+
+		const cleared = await update(stored, taskId, { recurrence: null });
+
+		const clearedUpdate = mainUpdate(cleared.statements);
+		expect(clearedUpdate && setOf(clearedUpdate)).toMatchObject({
+			recurrence: null,
+		});
 	});
 
 	it("a subtask create locks the parent", async () => {

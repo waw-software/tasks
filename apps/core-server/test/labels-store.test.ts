@@ -135,7 +135,7 @@ describe("labels store", () => {
 			if (isInsert(s)) {
 				const [id, name, color] = s.params;
 				inserted = [{ id, name, color }];
-				return [];
+				return [{}];
 			}
 			return isLabelSelect(s) ? inserted : [];
 		});
@@ -159,6 +159,28 @@ describe("labels store", () => {
 			created: false,
 		});
 		expect(existing.statements.filter(isInsert)).toHaveLength(0);
+	});
+
+	it("createLabel reports created false when the insert hits the unique index", async () => {
+		const winner = {
+			id: "44444444-4444-4444-8444-444444444444",
+			name: "Money",
+			color: "blue",
+		};
+		let conflicted = false;
+		const { db, statements } = sqlDb((s) => {
+			if (isCount(s)) return [{ count: 0 }];
+			if (isInsert(s)) {
+				conflicted = true;
+				return [];
+			}
+			return isLabelSelect(s) && conflicted ? [winner] : [];
+		});
+		expect(await createLabel(db, "money")).toEqual({
+			label: winner,
+			created: false,
+		});
+		expect(statements.filter(isInsert)).toHaveLength(1);
 	});
 
 	it("openTasks counts live open top-level tasks only", async () => {

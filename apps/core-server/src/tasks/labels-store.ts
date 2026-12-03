@@ -72,10 +72,11 @@ async function ensureWithCreated(
 			(name, i) =>
 				sql`(${randomUUID()}, ${name}, ${LABEL_HUES[(count + i) % 4]})`,
 		);
-		await tx.execute(
+		const inserted = await tx.execute(
 			sql`insert into ${labels} (id, name, color) values ${sql.join(values, sql`, `)} on conflict (lower(name)) do nothing`,
 		);
-		created = true;
+		// A conflict inserts nothing: the name existed under another lowercasing.
+		created = (inserted.rowCount ?? 0) > 0;
 		rows = await selectExisting();
 	}
 

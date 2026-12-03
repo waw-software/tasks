@@ -134,6 +134,9 @@ export async function setTaskCompleted(
 	return row ? toTask(row) : null;
 }
 
+// The routes accept upper-case UUIDs; Postgres returns them in lower case.
+const idKey = (id: string) => id.toLowerCase();
+
 /** Locks the top-level task of `taskId` (the task itself, or the parent of a subtask) and returns its row. */
 export async function lockTopLevel(
 	tx: AppTx,
@@ -142,7 +145,7 @@ export async function lockTopLevel(
 	const [found] = await tx
 		.select()
 		.from(tasks)
-		.where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
+		.where(and(eq(tasks.id, idKey(taskId)), isNull(tasks.deletedAt)));
 	if (!found) {
 		return null;
 	}
@@ -282,7 +285,7 @@ export async function getTaskDetail(
 		const [row] = await db
 			.select()
 			.from(tasks)
-			.where(and(eq(tasks.id, id), isNull(tasks.deletedAt)));
+			.where(and(eq(tasks.id, idKey(id)), isNull(tasks.deletedAt)));
 		return row ? await detailOf(db, row) : null;
 	} catch (error) {
 		return hideQuery(error);
@@ -347,7 +350,7 @@ export async function createTaskFull(
 	if (mergeLabelNames(input.labels).length > LABELS_PER_TASK_MAX) {
 		return { refused: "too-many-labels", field: "labels" };
 	}
-	const parentId = input.parentId;
+	const parentId = input.parentId === null ? null : idKey(input.parentId);
 	return db
 		.transaction(async (tx): Promise<Task | StoreRefusal> => {
 			let position: number | undefined;
@@ -413,10 +416,11 @@ export async function createTaskFull(
 
 export async function updateTask(
 	db: AppDb,
-	id: string,
+	taskId: string,
 	changes: TaskChanges,
 	_today: string,
 ): Promise<TaskDetail | StoreRefusal> {
+	const id = idKey(taskId);
 	return db
 		.transaction(async (tx): Promise<TaskDetail | StoreRefusal> => {
 			const top = await lockTopLevel(tx, id);
@@ -465,11 +469,12 @@ export async function updateTask(
 					: changes.dueTime !== undefined
 						? changes.dueTime
 						: top.dueTime;
+			// An undated task keeps its stored rule unless the PATCH clears the date or the rule.
 			const recurrence =
-				dueDate === null
-					? null
-					: changes.recurrence !== undefined
-						? changes.recurrence
+				changes.recurrence !== undefined
+					? changes.recurrence
+					: changes.dueDate === null
+						? null
 						: top.recurrence;
 			const ruleChanged =
 				changes.dueDate !== undefined || changes.recurrence !== undefined;
@@ -489,7 +494,7 @@ export async function updateTask(
 				dueDate = moved;
 			}
 			const anchor = recurrence
-				? ruleChanged
+				? ruleChanged && dueDate !== null
 					? dueDate
 					: top.recurrenceAnchor
 				: null;
@@ -536,7 +541,8 @@ export async function updateTask(
 		.catch(hideQuery);
 }
 
-export async function deleteTask(db: AppDb, id: string): Promise<boolean> {
+export async function deleteTask(db: AppDb, taskId: string): Promise<boolean> {
+	const id = idKey(taskId);
 	return db
 		.transaction(async (tx) => {
 			const top = await lockTopLevel(tx, id);
