@@ -1,0 +1,715 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ConnectResult, QuickAddTasks } from "@waw/api-contract/connect";
+import type {
+	ManualFields,
+	NewTaskInput,
+	ParseView,
+	TaskView,
+} from "@waw/api-contract/today";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+	DESKTOP_SHORTCUT_BADGE,
+	DESKTOP_SHORTCUT_HINT,
+	QUICK_ADD_HINT,
+} from "./QuickAddView.tsx";
+import {
+	ADDED_MS,
+	FAILED_TEXT,
+	TITLE_ERROR_TEXT,
+	UNREACHABLE_TEXT,
+	useQuickAdd,
+} from "./useQuickAdd.ts";
+
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
+
+const TODAY = "2026-12-01";
+const M6_CAPS = ["connect", "today", "quick-add"];
+const PLAIN_CAPS = ["connect", "today"];
+const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+
+type Deferred<T> = { promise: Promise<T>; resolve(value: T): void };
+
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+
+function parseReply(text: string, over: Partial<ParseView> = {}): ParseView {
+	return {
+		text,
+		title: text,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		priority: null,
+		project: null,
+		labels: [],
+		tokens: [],
+		...over,
+	};
+}
+
+function sampleReply(): ParseView {
+	return parseReply(SAMPLE, {
+		title: "Pay rent #Home @money",
+		dueDate: TODAY,
+		dueTime: "09:00",
+		recurrence: {
+			rule: "FREQ=MONTHLY;BYMONTHDAY=1",
+			text: "Every month on the 1st",
+		},
+		priority: 1,
+		project: "Home",
+		labels: ["money"],
+		tokens: [
+			{ kind: "recurrence", start: 9, end: 18 },
+			{ kind: "time", start: 19, end: 26 },
+			{ kind: "priority", start: 27, end: 29 },
+			{ kind: "project", start: 30, end: 35 },
+			{ kind: "label", start: 36, end: 42 },
+		],
+	});
+}
+
+function priorityReply(text: string, title: string): ParseView {
+	return parseReply(text, {
+		title,
+		priority: 1,
+		tokens: [{ kind: "priority", start: text.length - 2, end: text.length }],
+	});
+}
+
+function taskOf(over: Partial<TaskView> = {}): TaskView {
+	return {
+		id: "task-1",
+		title: "Buy milk",
+		priority: 4,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		completedAt: null,
+		createdAt: "2026-12-01T08:00:00.000Z",
+		...over,
+	};
+}
+
+function fakeTasks() {
+	const parses: Deferred<ConnectResult<ParseView>>[] = [];
+	const creates: Deferred<ConnectResult<TaskView>>[] = [];
+	const parse = vi.fn((_body: { text: string; date: string }) => {
+		const call = deferred<ConnectResult<ParseView>>();
+		parses.push(call);
+		return call.promise;
+	});
+	const create = vi.fn((_input: NewTaskInput) => {
+		const call = deferred<ConnectResult<TaskView>>();
+		creates.push(call);
+		return call.promise;
+	});
+	const cancelParse = vi.fn(async () => {});
+	const tasks: QuickAddTasks = {
+		today: vi.fn(() => Promise.reject(new Error("unused"))),
+		setCompleted: vi.fn(() => Promise.reject(new Error("unused"))),
+		parse,
+		cancelParse,
+		create,
+	};
+	return { tasks, parse, create, cancelParse, parses, creates };
+}
+
+function setup(caps: string[], extra: { shortcutHint?: boolean } = {}) {
+	const fake = fakeTasks();
+	const onAdded = vi.fn((_task: TaskView) => {});
+	const onUnauthorized = vi.fn(async () => {});
+	const hook = renderHook(() =>
+		useQuickAdd({
+			tasks: fake.tasks,
+			hasCapability: (name) => caps.includes(name),
+			today: () => TODAY,
+			onAdded,
+			onUnauthorized,
+			...extra,
+		}),
+	);
+	act(() => hook.result.current.show());
+	const type = (text: string) =>
+		act(() => hook.result.current.view.onTextChange(text));
+	const manual = (fields: ManualFields) =>
+		act(() => hook.result.current.view.onManualChange(fields));
+	const submit = () =>
+		act(async () => {
+			hook.result.current.view.onSubmit();
+		});
+	const settle = <T>(call: Deferred<T>, value: T) =>
+		act(async () => {
+			call.resolve(value);
+		});
+	return {
+		...fake,
+		...hook,
+		onAdded,
+		onUnauthorized,
+		type,
+		manual,
+		submit,
+		settle,
+	};
+}
+
+test("REQ-005 AC-25 with shortcutHint the dialog shows the desktop hint and the shortcut badge; without it the web hint and no badge", () => {
+	const desktop = setup(M6_CAPS, { shortcutHint: true });
+	expect(desktop.result.current.view.hintText).toBe(DESKTOP_SHORTCUT_HINT);
+	expect(desktop.result.current.view.shortcutBadge).toBe(
+		DESKTOP_SHORTCUT_BADGE,
+	);
+
+	const web = setup(M6_CAPS);
+	expect(web.result.current.view.hintText).toBe(QUICK_ADD_HINT);
+	expect("shortcutBadge" in web.result.current.view).toBe(false);
+});
+
+test("REQ-005 AC-25 show while the dialog is open keeps the text and the manual fields", () => {
+	const s = setup(M6_CAPS);
+	s.type("Buy milk");
+	s.manual({ priority: 2 });
+	const parsesBefore = s.parse.mock.calls.length;
+
+	act(() => s.result.current.show());
+
+	expect(s.result.current.open).toBe(true);
+	expect(s.result.current.view.text).toBe("Buy milk");
+	expect(s.result.current.view.manual).toEqual({ priority: 2 });
+	expect(s.parse.mock.calls).toHaveLength(parsesBefore);
+});
+
+test("REQ-010 AC-34 no parse call without quick-add", () => {
+	const s = setup(PLAIN_CAPS);
+	s.type("Buy milk tomorrow p1");
+	expect(s.parse.mock.calls).toEqual([]);
+	expect(s.result.current.view.chips).toEqual([]);
+	expect(s.result.current.view.showTime).toBe(false);
+	expect(s.result.current.view.segments).toEqual([
+		{ text: "Buy milk tomorrow p1", kind: null },
+	]);
+});
+
+test("REQ-005 AC-22 a superseded reply is ignored", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p");
+	s.type("Pay rent p1");
+	expect(s.parse.mock.calls.map(([body]) => body)).toEqual([
+		{ text: "Pay rent p", date: TODAY },
+		{ text: "Pay rent p1", date: TODAY },
+	]);
+
+	await s.settle(s.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Pay rent p1", "Pay rent"),
+	});
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Pay rent p"),
+	});
+	expect(s.result.current.view.segments).toEqual([
+		{ text: "Pay rent ", kind: null },
+		{ text: "p1", kind: "priority" },
+	]);
+
+	const other = setup(M6_CAPS);
+	other.type("Pay rent p");
+	other.type("Pay rent p1");
+	await other.settle(other.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	expect(other.result.current.view.error).toBeUndefined();
+
+	// A superseded reply for the same text as the latest call must not win either.
+	const again = setup(M6_CAPS);
+	again.type("Pay rent p1");
+	again.type("Pay rent p2");
+	again.type("Pay rent p1");
+	expect(again.parses).toHaveLength(3);
+	await again.settle(again.parses[2] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Pay rent p1", "Pay rent"),
+	});
+	const stale = parseReply("Pay rent p1", {
+		title: "Pay rent",
+		priority: 3,
+		tokens: [{ kind: "priority", start: 9, end: 11 }],
+	});
+	for (const index of [0, 1]) {
+		await again.settle(
+			again.parses[index] as Deferred<ConnectResult<ParseView>>,
+			{
+				ok: true,
+				value: index === 0 ? stale : priorityReply("Pay rent p2", "Pay rent"),
+			},
+		);
+		expect(again.result.current.view.segments).toEqual([
+			{ text: "Pay rent ", kind: null },
+			{ text: "p1", kind: "priority" },
+		]);
+		expect(again.result.current.view.chips.map((chip) => chip.text)).toEqual([
+			"Priority 1",
+		]);
+	}
+});
+
+test("REQ-005 AC-22 earlier highlights stay while a newer parse is pending", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Pay rent p1", "Pay rent"),
+	});
+	s.type("Pay rent p1 x");
+	expect(s.parses).toHaveLength(2);
+	expect(s.result.current.view.segments).toEqual([
+		{ text: "Pay rent ", kind: null },
+		{ text: "p1", kind: "priority" },
+		{ text: " x", kind: null },
+	]);
+});
+
+test("REQ-005 AC-23 chips show what will be saved", async () => {
+	const rows: {
+		label: string;
+		reply: ParseView;
+		manual: ManualFields;
+		chips: string[];
+	}[] = [
+		{
+			label: "sample, no manual",
+			reply: sampleReply(),
+			manual: {},
+			chips: ["Every month on the 1st", "09:00", "Priority 1"],
+		},
+		{
+			label: "manual no date",
+			reply: sampleReply(),
+			manual: { dueDate: "none" },
+			chips: ["Priority 1"],
+		},
+		{
+			label: "manual no time",
+			reply: sampleReply(),
+			manual: { dueTime: "none" },
+			chips: ["Every month on the 1st", "Priority 1"],
+		},
+		{
+			label: "manual date, time and priority",
+			reply: sampleReply(),
+			manual: { dueDate: "2026-12-02", dueTime: "10:30", priority: 2 },
+			chips: ["Tomorrow", "Every month on the 1st", "10:30", "Priority 2"],
+		},
+		{
+			label: "a time without a date",
+			reply: parseReply("Call at 9", {
+				title: "Call",
+				dueTime: "09:00",
+				tokens: [{ kind: "time", start: 5, end: 9 }],
+			}),
+			manual: {},
+			chips: [],
+		},
+	];
+	for (const row of rows) {
+		const s = setup(M6_CAPS);
+		s.type(row.reply.text);
+		await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+			ok: true,
+			value: row.reply,
+		});
+		s.manual(row.manual);
+		expect({
+			label: row.label,
+			chips: s.result.current.view.chips.map((chip) => chip.text),
+		}).toEqual({ label: row.label, chips: row.chips });
+		s.unmount();
+	}
+});
+
+test("REQ-005 AC-24 parsed values feed the pickers", async () => {
+	const s = setup(M6_CAPS);
+	s.type(SAMPLE);
+	expect(s.result.current.view.parsed).toEqual({
+		dueDate: null,
+		dueTime: null,
+		priority: null,
+	});
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: sampleReply(),
+	});
+	expect(s.result.current.view.parsed).toEqual({
+		dueDate: "2026-12-01",
+		dueTime: "09:00",
+		priority: 1,
+	});
+});
+
+test("REQ-005 submit waits for the parse of the current text", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.submit();
+	expect(s.result.current.view.pending).toBe(true);
+	expect(s.create.mock.calls).toEqual([]);
+	expect(s.parse).toHaveBeenCalledTimes(1);
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Pay rent p1", "Pay rent"),
+	});
+	expect(s.create.mock.calls).toEqual([[{ title: "Pay rent", priority: 1 }]]);
+
+	const failed = setup(M6_CAPS);
+	failed.type("Pay rent p1");
+	await failed.submit();
+	expect(failed.result.current.view.pending).toBe(true);
+	await failed.settle(failed.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "invalid-response",
+	});
+	expect(failed.create.mock.calls).toEqual([[{ title: "Pay rent p1" }]]);
+
+	const lost = setup(M6_CAPS);
+	lost.type("Pay rent p1");
+	await lost.settle(lost.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	lost.manual({ dueDate: "2026-12-02", priority: 2 });
+	await lost.submit();
+	expect(lost.parse.mock.calls.map(([body]) => body)).toEqual([
+		{ text: "Pay rent p1", date: TODAY },
+		{ text: "Pay rent p1", date: TODAY },
+	]);
+	expect(lost.result.current.view.pending).toBe(true);
+	expect(lost.create.mock.calls).toEqual([]);
+	await lost.settle(lost.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "invalid-response",
+	});
+	expect(lost.create.mock.calls).toEqual([
+		[{ title: "Pay rent p1", dueDate: "2026-12-02", priority: 2 }],
+	]);
+});
+
+test("REQ-010 AC-34 a plain add sends exactly the title", async () => {
+	const s = setup(PLAIN_CAPS);
+	s.type("Buy milk");
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([[{ title: "Buy milk" }]]);
+	expect(s.parse.mock.calls).toEqual([]);
+
+	const manual = setup(PLAIN_CAPS);
+	manual.type("Buy milk");
+	manual.manual({ dueDate: "2026-12-02", dueTime: "10:30", priority: 2 });
+	await manual.submit();
+	expect(manual.create.mock.calls).toEqual([
+		[{ title: "Buy milk", dueDate: "2026-12-02", priority: 2 }],
+	]);
+});
+
+test("REQ-005 a title the client refuses shows its line", async () => {
+	const rows: { label: string; caps: string[]; text: string; error: string }[] =
+		[
+			{
+				label: "blank after the tokens",
+				caps: M6_CAPS,
+				text: "p1",
+				error: "Type a title for the task.",
+			},
+			{
+				label: "too long",
+				caps: PLAIN_CAPS,
+				text: "a".repeat(501),
+				error: "The title is too long. Use at most 500 characters.",
+			},
+			{
+				label: "control character",
+				caps: PLAIN_CAPS,
+				text: "Buy\u0007milk",
+				error: "The title has characters that cannot be saved.",
+			},
+		];
+	for (const row of rows) {
+		const s = setup(row.caps);
+		s.type(row.text);
+		if (row.caps === M6_CAPS) {
+			await s.submit();
+			await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+				ok: true,
+				value: priorityReply(row.text, ""),
+			});
+		} else {
+			await s.submit();
+		}
+		expect({ label: row.label, error: s.result.current.view.error }).toEqual({
+			label: row.label,
+			error: row.error,
+		});
+		expect(s.create.mock.calls).toEqual([]);
+		expect(s.result.current.view.pending).toBe(false);
+		s.unmount();
+	}
+	expect(TITLE_ERROR_TEXT.blank).toBe("Type a title for the task.");
+	expect(TITLE_ERROR_TEXT["too-long"]).toBe(
+		"The title is too long. Use at most 500 characters.",
+	);
+	expect(TITLE_ERROR_TEXT["control-character"]).toBe(
+		"The title has characters that cannot be saved.",
+	);
+	expect(TITLE_ERROR_TEXT.malformed).toBe(
+		"The title has characters that cannot be saved.",
+	);
+});
+
+test("REQ-005 a create error keeps the text", async () => {
+	const rows = [
+		{ error: "unreachable", line: "The server did not answer. Try again." },
+		{ error: "invalid-response", line: "Something went wrong. Try again." },
+	] as const;
+	for (const row of rows) {
+		const s = setup(PLAIN_CAPS);
+		const manual: ManualFields = { dueDate: "2026-12-02", priority: 3 };
+		s.type("Buy milk");
+		s.manual(manual);
+		await s.submit();
+		expect(s.result.current.view.pending).toBe(true);
+		await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+			ok: false,
+			error: row.error,
+		});
+		expect({ error: row.error, line: s.result.current.view.error }).toEqual({
+			error: row.error,
+			line: row.line,
+		});
+		expect(s.result.current.view.text).toBe("Buy milk");
+		expect(s.result.current.view.manual).toEqual(manual);
+		expect(s.result.current.open).toBe(true);
+		expect(s.result.current.view.pending).toBe(false);
+		expect(s.onAdded.mock.calls).toEqual([]);
+		s.unmount();
+	}
+	expect(UNREACHABLE_TEXT).toBe("The server did not answer. Try again.");
+	expect(FAILED_TEXT).toBe("Something went wrong. Try again.");
+});
+
+test("REQ-007 AC-28 unauthorized from create runs the recheck", async () => {
+	const s = setup(PLAIN_CAPS);
+	s.type("Buy milk");
+	await s.submit();
+	await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+		ok: false,
+		error: "unauthorized",
+	});
+	expect(s.onUnauthorized).toHaveBeenCalledTimes(1);
+	expect(s.result.current.view.error).toBe("Something went wrong. Try again.");
+	expect(s.result.current.view.text).toBe("Buy milk");
+	expect(s.result.current.open).toBe(true);
+
+	const parsing = setup(M6_CAPS);
+	parsing.type("Buy milk p1");
+	await parsing.settle(
+		parsing.parses[0] as Deferred<ConnectResult<ParseView>>,
+		{ ok: false, error: "unauthorized" },
+	);
+	expect(parsing.onUnauthorized).toHaveBeenCalledTimes(1);
+	expect(parsing.result.current.view.error).toBeUndefined();
+});
+
+test("REQ-005 a successful add refreshes Today and closes", async () => {
+	const s = setup(PLAIN_CAPS);
+	s.type("Buy milk");
+	s.manual({ dueDate: TODAY });
+	await s.submit();
+	const task = taskOf({ dueDate: TODAY });
+	await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+		ok: true,
+		value: task,
+	});
+	expect(s.onAdded.mock.calls).toEqual([[task]]);
+	expect(s.result.current.open).toBe(false);
+	expect(s.result.current.added).toBeNull();
+	act(() => s.result.current.show());
+	expect(s.result.current.open).toBe(true);
+	expect(s.result.current.view.text).toBe("");
+	expect(s.result.current.view.manual).toEqual({});
+	expect(s.result.current.view.error).toBeUndefined();
+});
+
+test("REQ-005 an undated or later add shows Added for 4 s", async () => {
+	vi.useFakeTimers();
+	expect(ADDED_MS).toBe(4000);
+	for (const dueDate of [null, "2026-12-02", "2026-11-30"]) {
+		const s = setup(PLAIN_CAPS);
+		s.type("Buy milk");
+		await s.submit();
+		await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+			ok: true,
+			value: taskOf({ dueDate }),
+		});
+		expect(s.result.current.added).toBe("Added “Buy milk”.");
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(3999);
+		});
+		expect(s.result.current.added).toBe("Added “Buy milk”.");
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(s.result.current.added).toBeNull();
+		s.unmount();
+	}
+
+	const again = setup(PLAIN_CAPS);
+	again.type("Buy milk");
+	await again.submit();
+	await again.settle(again.creates[0] as Deferred<ConnectResult<TaskView>>, {
+		ok: true,
+		value: taskOf({ title: "Buy milk" }),
+	});
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(3000);
+	});
+	act(() => again.result.current.show());
+	again.type("Walk dog");
+	await again.submit();
+	await again.settle(again.creates[1] as Deferred<ConnectResult<TaskView>>, {
+		ok: true,
+		value: taskOf({ id: "task-2", title: "Walk dog" }),
+	});
+	expect(again.result.current.added).toBe("Added “Walk dog”.");
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(3999);
+	});
+	expect(again.result.current.added).toBe("Added “Walk dog”.");
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(1);
+	});
+	expect(again.result.current.added).toBeNull();
+});
+
+test("REQ-005 closing while submit waits for the parse leaves the next dialog usable", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.submit();
+	expect(s.result.current.view.pending).toBe(true);
+	expect(s.create.mock.calls).toEqual([]);
+	act(() => s.result.current.view.onCancel());
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	act(() => s.result.current.show());
+	expect(s.result.current.view.pending).toBe(false);
+	expect(s.create.mock.calls).toEqual([]);
+
+	s.type("Buy milk p2");
+	await s.settle(s.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Buy milk p2", {
+			title: "Buy milk",
+			priority: 2,
+			tokens: [{ kind: "priority", start: 9, end: 11 }],
+		}),
+	});
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([[{ title: "Buy milk", priority: 2 }]]);
+});
+
+test("REQ-005 an edit while submit waits for the parse cancels that submit", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	await s.submit();
+	expect(s.result.current.view.pending).toBe(true);
+	s.type("Pay rent p2");
+	expect(s.parses).toHaveLength(2);
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: false,
+		error: "unreachable",
+	});
+	expect(s.create.mock.calls).toEqual([]);
+	expect(s.result.current.view.pending).toBe(false);
+	expect(s.result.current.open).toBe(true);
+	expect(s.result.current.view.text).toBe("Pay rent p2");
+	await s.settle(s.parses[1] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Pay rent p2", {
+			title: "Pay rent",
+			priority: 2,
+			tokens: [{ kind: "priority", start: 9, end: 11 }],
+		}),
+	});
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([[{ title: "Pay rent", priority: 2 }]]);
+
+	const manual = setup(M6_CAPS);
+	manual.type("Buy milk p1");
+	await manual.submit();
+	manual.manual({ priority: 3 });
+	await manual.settle(manual.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: priorityReply("Buy milk p1", "Buy milk"),
+	});
+	expect(manual.create.mock.calls).toEqual([]);
+	expect(manual.result.current.view.pending).toBe(false);
+	expect(manual.result.current.view.manual).toEqual({ priority: 3 });
+});
+
+test("REQ-005 AC-24 a manual date keeps the parsed time in the picker", async () => {
+	const s = setup(M6_CAPS);
+	s.type("Call at 9");
+	await s.settle(s.parses[0] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value: parseReply("Call at 9", {
+			title: "Call",
+			dueTime: "09:00",
+			tokens: [{ kind: "time", start: 5, end: 9 }],
+		}),
+	});
+	expect(s.result.current.view.parsed?.dueTime).toBeNull();
+	expect(s.result.current.view.chips).toEqual([]);
+	s.manual({ dueDate: "2026-12-01" });
+	expect(s.result.current.view.parsed?.dueTime).toBe("09:00");
+	expect(s.result.current.view.chips.map((chip) => chip.text)).toEqual([
+		"Today",
+		"09:00",
+	]);
+	await s.submit();
+	expect(s.create.mock.calls).toEqual([
+		[{ title: "Call", dueDate: "2026-12-01", dueTime: "09:00" }],
+	]);
+});
+
+test("REQ-005 close calls cancelParse", () => {
+	const s = setup(M6_CAPS);
+	s.type("Pay rent p1");
+	act(() => s.result.current.view.onCancel());
+	expect(s.cancelParse).toHaveBeenCalledTimes(1);
+	expect(s.result.current.open).toBe(false);
+	s.unmount();
+	expect(s.cancelParse).toHaveBeenCalledTimes(2);
+});
+
+test("REQ-005 a create that answers after close is still added", async () => {
+	const s = setup(PLAIN_CAPS);
+	s.type("Buy milk");
+	await s.submit();
+	act(() => s.result.current.view.onCancel());
+	expect(s.result.current.open).toBe(false);
+	const task = taskOf({ dueDate: null });
+	await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+		ok: true,
+		value: task,
+	});
+	expect(s.onAdded.mock.calls).toEqual([[task]]);
+	expect(s.result.current.added).toBe("Added “Buy milk”.");
+});

@@ -7,9 +7,9 @@ import {
 	decodeToday,
 	fetchToday,
 	setTaskCompleted,
+	type TasksAuth,
 	TODAY_LISTED_LIMITS,
 	TODAY_MAX_REPLY_BYTES,
-	type TasksAuth,
 } from "../src/today-client.js";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c";
@@ -29,6 +29,8 @@ const TASK = {
 	title: "Water the plants",
 	priority: 2,
 	dueDate: DATE,
+	dueTime: null,
+	recurrence: null,
 	completedAt: null,
 	createdAt: CREATED_AT,
 };
@@ -175,6 +177,10 @@ describe("today decoders", () => {
 			"createdAt 2026-11-28T25:00:00.000Z",
 			{ ...TASK, createdAt: "2026-11-28T25:00:00.000Z" },
 		],
+		["dueTime 9:00", { ...TASK, dueTime: "9:00" }],
+		["dueTime 24:00", { ...TASK, dueTime: "24:00" }],
+		["dueTime 900", { ...TASK, dueTime: 900 }],
+		["recurrence 1", { ...TASK, recurrence: 1 }],
 	])(
 		"a task with priority 5 or no id rejects the reply (%s)",
 		(_name, task) => {
@@ -253,10 +259,51 @@ describe("today decoders", () => {
 		expect(TODAY_LISTED_LIMITS).toEqual(TODAY_GROUP_LIMITS);
 	});
 
+	it("REQ-010 AC-36 an M5 task without dueTime or recurrence decodes with null", () => {
+		const m5Task = {
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			completedAt: null,
+			createdAt: CREATED_AT,
+		};
+
+		expect(decodeTask(m5Task)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+		});
+	});
+
+	it("decodeTask keeps dueTime and recurrence", () => {
+		const task = {
+			...TASK,
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+		};
+
+		expect(decodeTask(task)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			completedAt: null,
+			createdAt: CREATED_AT,
+		});
+	});
+
 	it("decodeTask drops an own __proto__ key", () => {
 		const result = decodeTask(
 			JSON.parse(
-				`{"id":"${ID}","title":"Water the plants","priority":2,"dueDate":null,"completedAt":null,"createdAt":"${CREATED_AT}","__proto__":{"x":1}}`,
+				`{"id":"${ID}","title":"Water the plants","priority":2,"dueDate":null,"dueTime":null,"recurrence":null,"completedAt":null,"createdAt":"${CREATED_AT}","__proto__":{"x":1}}`,
 			),
 		);
 
@@ -265,6 +312,8 @@ describe("today decoders", () => {
 			"title",
 			"priority",
 			"dueDate",
+			"dueTime",
+			"recurrence",
 			"completedAt",
 			"createdAt",
 		]);

@@ -199,6 +199,14 @@ describe("parseArgs", () => {
 		expect(needs("today.ios")).toBe(false);
 		expect(needs("today-done.ios")).toBe(false);
 		expect(needs("today-empty.ios")).toBe(false);
+		expect(needs("quick-add.web-390")).toBe(true);
+		expect(needs("quick-add.electron")).toBe(true);
+		expect(needs("quick-add.ios")).toBe(false);
+		expect(needs("quick-add-plain.web-1440")).toBe(true);
+		expect(needs("quick-add-plain.electron")).toBe(true);
+		expect(needs("quick-add-plain.ios")).toBe(false);
+		expect(needs("pair-phone.web-390")).toBe(true);
+		expect(needs("pair-phone.electron")).toBe(true);
 		expect(
 			needsGalleryBuild([
 				{
@@ -251,7 +259,14 @@ describe("manifest", () => {
 		);
 		expect(
 			paired.filter((s) => s.surface === "electron").map((s) => s.id),
-		).toEqual(["connect.electron", "today.electron", "today-done.electron"]);
+		).toEqual([
+			"connect.electron",
+			"today.electron",
+			"today-done.electron",
+			"quick-add.electron",
+			"quick-add-plain.electron",
+			"pair-phone.electron",
+		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
 		for (const mockup of mockups) {
@@ -321,12 +336,29 @@ describe("manifest", () => {
 			"today.ios",
 			"today-done.ios",
 			"today-empty.ios",
+			"quick-add.web-390",
+			"quick-add.web-1440",
+			"quick-add.electron",
+			"quick-add.ios",
+			"quick-add-plain.web-390",
+			"quick-add-plain.web-1440",
+			"quick-add-plain.electron",
+			"quick-add-plain.ios",
+			"pair-phone.web-390",
+			"pair-phone.web-1440",
+			"pair-phone.electron",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(59);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(70);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
 		expect(viewports).toEqual([
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
@@ -431,6 +463,15 @@ describe("manifest", () => {
 			["today-empty.web-390", "/#/gallery/today-empty", "WAW Tasks"],
 			["today-empty.web-1440", "/#/gallery/today-empty", "WAW Tasks"],
 			["today-empty.electron", "#/gallery/today-empty", "WAW Tasks"],
+			["quick-add.web-390", "/#/gallery/quick-add", "New task"],
+			["quick-add.web-1440", "/#/gallery/quick-add", "New task"],
+			["quick-add.electron", "#/gallery/quick-add", "New task"],
+			["quick-add-plain.web-390", "/#/gallery/quick-add-plain", "New task"],
+			["quick-add-plain.web-1440", "/#/gallery/quick-add-plain", "New task"],
+			["quick-add-plain.electron", "#/gallery/quick-add-plain", "New task"],
+			["pair-phone.web-390", "/#/gallery/pair-phone", "Pair a phone"],
+			["pair-phone.web-1440", "/#/gallery/pair-phone", "Pair a phone"],
+			["pair-phone.electron", "#/gallery/pair-phone", "Pair a phone"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -450,6 +491,16 @@ describe("manifest", () => {
 			["today-done.electron", "docs/design/screens/desktop/States.png"],
 			["today.ios", "docs/design/screens/mobile/Main.png"],
 			["today-done.ios", "docs/design/screens/mobile/EmptyToday.png"],
+			["quick-add.web-390", "docs/design/screens/mobile/QuickAdd.png"],
+			["quick-add.web-1440", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add.electron", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add.ios", "docs/design/screens/mobile/QuickAdd.png"],
+			["quick-add-plain.web-390", "docs/design/screens/mobile/QuickAdd.png"],
+			["quick-add-plain.web-1440", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add-plain.electron", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add-plain.ios", "docs/design/screens/mobile/QuickAdd.png"],
+			["pair-phone.web-1440", "docs/design/screens/desktop/Settings.png"],
+			["pair-phone.electron", "docs/design/screens/desktop/Settings.png"],
 		]);
 	});
 });

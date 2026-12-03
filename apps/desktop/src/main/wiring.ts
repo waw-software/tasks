@@ -4,6 +4,7 @@ import {
 	registerConnectHandlers,
 } from "./ipc";
 import { createShutdown, type Shutdown } from "./lifecycle";
+import { registerPairingHandlers } from "./pairing-ipc";
 import { registerTasksHandlers } from "./tasks-ipc";
 import type { DesktopConnection } from "./types";
 
@@ -27,5 +28,6 @@ export function wireConnection(deps: {
 		!shutdown.isShuttingDown() && deps.isTrustedSender(event);
 	registerConnectHandlers(deps.ipc, deps.connection, isTrusted);
 	registerTasksHandlers(deps.ipc, deps.connection.tasks, isTrusted);
+	registerPairingHandlers(deps.ipc, deps.connection.pairing, isTrusted);
 	return shutdown;
 }

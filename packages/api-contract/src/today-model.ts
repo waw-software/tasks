@@ -235,6 +235,18 @@ export function overdueLabel(dueDate: string, today: string): string {
 		: `${dayAndMonth(due)} ${due.getUTCFullYear()}`;
 }
 
+/** Today, Tomorrow, else the weekday and date, with its year if that differs from today's. */
+export function dueDayLabel(dueDate: string, today: string): string {
+	const due = utcDay(dueDate);
+	const now = utcDay(today);
+	const days = (due.getTime() - now.getTime()) / DAY_MS;
+	if (days === 0) return "Today";
+	if (days === 1) return "Tomorrow";
+	return due.getUTCFullYear() === now.getUTCFullYear()
+		? dayLabel(dueDate)
+		: `${dayLabel(dueDate)} ${due.getUTCFullYear()}`;
+}
+
 export type TodayModel = {
 	date: string;
 	subtitle: string;

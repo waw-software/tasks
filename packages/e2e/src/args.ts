@@ -27,6 +27,9 @@ const galleryHashes: readonly string[] = [
 	"#/gallery/today",
 	"#/gallery/today-done",
 	"#/gallery/today-empty",
+	"#/gallery/quick-add",
+	"#/gallery/quick-add-plain",
+	"#/gallery/pair-phone",
 ];
 
 export function needsGalleryBuild(screens: readonly Screen[]): boolean {

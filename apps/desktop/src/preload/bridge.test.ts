@@ -1,12 +1,13 @@
-import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import type { DesktopBridge, QuickAddTasks } from "@waw/api-contract/connect";
 import { describe, expect, it } from "vitest";
-import { createBridge } from "./bridge";
+import { createBridge, type Listen } from "./bridge";
 import {
 	CONNECT_CHANNELS,
 	type ConnectMethod,
-	TASKS_CHANNELS,
-	type TasksMethod,
+	QUICK_ADD_CHANNELS,
 } from "./channels";
+
+const noListen: Listen = () => () => {};
 
 const LINK = "https://tasks.example.com/pair#token=abc";
 
@@ -35,29 +36,62 @@ const QUERY = { date: "2026-11-22", tz: "Europe/Kyiv" };
 const TASK_ID = "abcdef01-2345-4678-9abc-def012345678";
 
 const TASK_CALLS: {
-	method: TasksMethod;
+	method: keyof QuickAddTasks;
+	channel: string;
 	args: unknown[];
-	call: (tasks: TasksBridge) => Promise<unknown>;
+	call: (tasks: QuickAddTasks) => Promise<unknown>;
 }[] = [
-	{ method: "today", args: [QUERY], call: (t) => t.today(QUERY) },
+	{
+		method: "today",
+		channel: "waw:tasks:today",
+		args: [QUERY],
+		call: (t) => t.today(QUERY),
+	},
 	{
 		method: "setCompleted",
+		channel: "waw:tasks:set-completed",
 		args: [TASK_ID, true],
 		call: (t) => t.setCompleted(TASK_ID, true),
 	},
+	{
+		method: "parse",
+		channel: "waw:tasks:parse",
+		args: [{ date: "2026-12-02", text: "Buy milk" }],
+		call: (t) => t.parse({ date: "2026-12-02", text: "Buy milk" }),
+	},
+	{
+		method: "cancelParse",
+		channel: "waw:tasks:parse-cancel",
+		args: [],
+		call: (t) => t.cancelParse(),
+	},
+	{
+		method: "create",
+		channel: "waw:tasks:create",
+		args: [{ title: "Buy milk", priority: 2 }],
+		call: (t) => t.create({ title: "Buy milk", priority: 2 }),
+	},
 ];
 
-function tasksOf(bridge: DesktopBridge): TasksBridge {
-	if (!bridge.tasks) throw new Error("the bridge has no task calls");
-	return bridge.tasks;
-}
-
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 the bridge has exactly the six connect calls and the two task calls", () => {
-		const bridge = createBridge(async () => undefined);
+	it("REQ-007 AC-28 REQ-004 REQ-005 the bridge has exactly the six connect calls, the five task calls, pairing.issue, and also onQuickAddRequest", () => {
+		const bridge = createBridge(async () => undefined, noListen);
+		const methods: (keyof QuickAddTasks)[] = Object.keys(
+			bridge.tasks,
+		) as (keyof QuickAddTasks)[];
 
-		expect(Object.keys(bridge)).toEqual(["connect", "tasks"]);
-		expect(Object.keys(bridge.tasks ?? {}).sort()).toEqual([
+		expect(Object.keys(bridge)).toEqual([
+			"connect",
+			"tasks",
+			"pairing",
+			"onQuickAddRequest",
+		]);
+		expect(Object.keys(bridge.pairing)).toEqual(["issue"]);
+		expect(Object.isFrozen(bridge.pairing)).toBe(true);
+		expect(methods.sort()).toEqual([
+			"cancelParse",
+			"create",
+			"parse",
 			"setCompleted",
 			"today",
 		]);
@@ -80,7 +114,7 @@ describe("createBridge", () => {
 			const bridge = createBridge(async (channel, ...rest) => {
 				seen.push([channel, ...rest]);
 				return sentinel;
-			});
+			}, noListen);
 
 			await expect(call(bridge.connect)).resolves.toBe(sentinel);
 			expect(seen).toEqual([[CONNECT_CHANNELS[method], ...args]]);
@@ -89,32 +123,152 @@ describe("createBridge", () => {
 
 	it("REQ-007 AC-28: a rejected invoke rejects the call", async () => {
 		const failure = new Error("refused");
-		const bridge = createBridge(() => Promise.reject(failure));
+		const bridge = createBridge(() => Promise.reject(failure), noListen);
 
 		await expect(bridge.connect.load()).rejects.toBe(failure);
 	});
 
 	it.each(TASK_CALLS)(
-		"REQ-004 each task call invokes its own channel with its arguments and returns the main process answer ($method)",
-		async ({ method, args, call }) => {
-			const sentinel = { answerOf: TASKS_CHANNELS[method] };
+		"REQ-004 REQ-005 each task call invokes its own channel with its arguments and returns the main process answer ($method)",
+		async ({ channel, args, call }) => {
+			const sentinel = { answerOf: channel };
 			const seen: unknown[][] = [];
-			const bridge = createBridge(async (channel, ...rest) => {
-				seen.push([channel, ...rest]);
+			const bridge = createBridge(async (name, ...rest) => {
+				seen.push([name, ...rest]);
 				return sentinel;
-			});
+			}, noListen);
 
-			await expect(call(tasksOf(bridge))).resolves.toBe(sentinel);
-			expect(seen).toEqual([[TASKS_CHANNELS[method], ...args]]);
+			await expect(call(bridge.tasks)).resolves.toBe(sentinel);
+			expect(seen).toEqual([[channel, ...args]]);
 		},
 	);
 
-	it("REQ-004 a rejected invoke rejects a task call", async () => {
+	it("REQ-004 REQ-005 a rejected invoke rejects a task call", async () => {
 		const failure = new Error("refused");
-		const tasks = tasksOf(createBridge(() => Promise.reject(failure)));
+		const { tasks } = createBridge(() => Promise.reject(failure), noListen);
 
 		for (const { call } of TASK_CALLS) {
 			await expect(call(tasks)).rejects.toBe(failure);
+		}
+	});
+});
+
+describe("pairing", () => {
+	it("REQ-007 pairing.issue invokes waw:pairing:issue with no argument and returns the main process answer", async () => {
+		const sentinel = { answerOf: "waw:pairing:issue" };
+		const seen: unknown[][] = [];
+		const bridge = createBridge(async (channel, ...rest) => {
+			seen.push([channel, ...rest]);
+			return sentinel;
+		}, noListen);
+
+		await expect(bridge.pairing.issue()).resolves.toBe(sentinel);
+		expect(seen).toEqual([["waw:pairing:issue"]]);
+	});
+
+	it("REQ-007 a rejected invoke rejects pairing.issue", async () => {
+		const failure = new Error("refused");
+		const bridge = createBridge(() => Promise.reject(failure), noListen);
+
+		await expect(bridge.pairing.issue()).rejects.toBe(failure);
+	});
+});
+
+/** A listen fake that records each subscription and a stop spy per subscription. */
+function recordingListen(log: string[]) {
+	const subscriptions: {
+		channel: string;
+		handler: (...args: unknown[]) => void;
+		stops: number;
+	}[] = [];
+	const listen: Listen = (channel, handler) => {
+		log.push(`listen:${channel}`);
+		const subscription = { channel, handler, stops: 0 };
+		subscriptions.push(subscription);
+		return () => {
+			subscription.stops += 1;
+		};
+	};
+	return { listen, subscriptions };
+}
+
+describe("onQuickAddRequest", () => {
+	it("REQ-005 AC-25 subscribing listens on waw:quick-add:open, then invokes waw:quick-add:ready", () => {
+		const log: string[] = [];
+		const invokeArgs: unknown[][] = [];
+		const { listen } = recordingListen(log);
+		const bridge = createBridge(async (channel, ...rest) => {
+			log.push(`invoke:${channel}`);
+			invokeArgs.push(rest);
+		}, listen);
+
+		bridge.onQuickAddRequest(() => {});
+
+		expect(log).toEqual([
+			`listen:${QUICK_ADD_CHANNELS.open}`,
+			`invoke:${QUICK_ADD_CHANNELS.ready}`,
+		]);
+		expect(QUICK_ADD_CHANNELS.open).toBe("waw:quick-add:open");
+		expect(QUICK_ADD_CHANNELS.ready).toBe("waw:quick-add:ready");
+		expect(invokeArgs).toEqual([[]]);
+	});
+
+	it("REQ-005 the listener gets no event object", () => {
+		const { listen, subscriptions } = recordingListen([]);
+		const bridge = createBridge(async () => undefined, listen);
+		const received: unknown[][] = [];
+
+		bridge.onQuickAddRequest((...args: unknown[]) => {
+			received.push(args);
+		});
+		subscriptions[0]?.handler({ sender: {} }, "x");
+
+		expect(received).toEqual([[]]);
+	});
+
+	it("REQ-005 one listener at a time: a second subscription stops the first", () => {
+		const { listen, subscriptions } = recordingListen([]);
+		const bridge = createBridge(async () => undefined, listen);
+
+		bridge.onQuickAddRequest(() => {});
+		expect(subscriptions[0]?.stops).toBe(0);
+		bridge.onQuickAddRequest(() => {});
+
+		expect(subscriptions.map((s) => s.stops)).toEqual([1, 0]);
+	});
+
+	it("REQ-005 unsubscribe stops only its own subscription", () => {
+		const { listen, subscriptions } = recordingListen([]);
+		const bridge = createBridge(async () => undefined, listen);
+
+		const first = bridge.onQuickAddRequest(() => {});
+		const second = bridge.onQuickAddRequest(() => {});
+		first();
+		expect(subscriptions[1]?.stops).toBe(0);
+
+		second();
+		expect(subscriptions[1]?.stops).toBe(1);
+	});
+
+	it("REQ-005 a refused ready does not reject or throw", async () => {
+		const { listen } = recordingListen([]);
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const bridge = createBridge(
+				() => Promise.reject(new Error("refused")),
+				listen,
+			);
+
+			expect(typeof bridge.onQuickAddRequest(() => {})).toBe("function");
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
 		}
 	});
 });

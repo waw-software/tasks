@@ -2,6 +2,9 @@
 // own store, transport, abort controller and clock.
 import {
 	type ConnectionView,
+	type PairingBridge,
+	type PairingResult,
+	type QuickAddTasks,
 	type ConnectResult,
 	capabilityKey,
 	connect,
@@ -23,8 +26,11 @@ import type {
 	Transport,
 } from "./connection-types.js";
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
+import { issuePairingLink } from "./pairing-client.js";
 import {
+	createTask,
 	fetchToday,
+	parseQuickAdd,
 	setTaskCompleted,
 	type TasksAuth,
 } from "./today-client.js";
@@ -51,19 +57,34 @@ type Active = {
 
 const signedOut = (): { ok: true; value: null } => ({ ok: true, value: null });
 
+/** True when any string in the decoded value (any depth) contains the token. */
+function carriesToken(value: unknown, token: string): boolean {
+	if (typeof value === "string") return value.includes(token);
+	if (Array.isArray(value)) return value.some((v) => carriesToken(v, token));
+	if (typeof value === "object" && value !== null) {
+		return Object.values(value).some((v) => carriesToken(v, token));
+	}
+	return false;
+}
+
+export type QuickAddConnection = ClientConnection & {
+	tasks: QuickAddTasks;
+	pairing: PairingBridge;
+};
+
 export function createClientConnection<S extends ConnectSignal>(opts: {
 	store: CredentialStore;
 	transport: Transport<S>;
 	/**
-	 * Called at creation for the controller of the quit barrier, and once per
-	 * active credential for its task calls.
+	 * Called at creation for the controller of the quit barrier, once per
+	 * active credential for its task calls, and once per parse.
 	 */
 	makeController: AbortPort<S>;
 	/** A monotonic clock in milliseconds, for the discard budget. */
 	now: () => number;
 	/** Called once when a removal of the record failed; no path, no token. */
 	onStoreProblem?: (what: "clear-failed") => void;
-}): ClientConnection {
+}): QuickAddConnection {
 	const { store, transport, onStoreProblem } = opts;
 	const records = createRecordKeeper(store, onStoreProblem);
 	let active: Active | null = null;
@@ -76,12 +97,17 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	const live = { cancel: quit.signal } as const;
 	/** Cancels the task calls of the active credential; null: none may start. */
 	let session: ReturnType<AbortPort<S>> | null = null;
+	/** The in-flight parse's own controller; a newer parse or a cancel aborts it. */
+	let parsing: ReturnType<AbortPort<S>> | null = null;
 	/** Sign-outs called whose step has not settled: no task call starts. */
 	let signOutsPending = 0;
 
 	function endTaskCalls(): void {
 		session?.abort();
 		session = null;
+		// A parse whose reply is decided has left the session signal already.
+		parsing?.abort();
+		parsing = null;
 	}
 
 	/** A credential became active: the calls of the one it replaces end. */
@@ -102,6 +128,12 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 			serverUrl: string,
 			auth: TasksAuth,
 		) => Promise<ConnectResult<T>>,
+		options?: {
+			/** A controller of this call alone: it also ends with the session. */
+			own?: ReturnType<AbortPort<S>>;
+			/** A reply that carries the credential's token is invalid. */
+			refuseToken?: boolean;
+		},
 	): Promise<ConnectResult<T>> {
 		if (quit.signal.aborted) return { ok: false, error: "unreachable" };
 		const credential = active;
@@ -109,14 +141,33 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 		if (credential === null || current === null || signOutsPending > 0) {
 			return { ok: false, error: "unauthorized" };
 		}
-		return transport.run(
-			(request, signal) =>
-				call(request, signal, credential.serverUrl, {
-					kind: "bearer",
-					token: credential.token,
-				}),
-			{ cancel: current.signal },
-		);
+		const own = options?.own;
+		const onEnd = () => own?.abort();
+		if (own !== undefined) {
+			if (current.signal.aborted) own.abort();
+			current.signal.addEventListener("abort", onEnd, { once: true });
+		}
+		try {
+			const result = await transport.run(
+				(request, signal) =>
+					call(request, signal, credential.serverUrl, {
+						kind: "bearer",
+						token: credential.token,
+					}),
+				{ cancel: own === undefined ? current.signal : own.signal },
+			);
+			// A call whose session ended while it ran gives nothing to the caller.
+			if (quit.signal.aborted || current.signal.aborted) {
+				return { ok: false, error: "unreachable" };
+			}
+			return options?.refuseToken === true &&
+				result.ok &&
+				carriesToken(result.value, credential.token)
+				? { ok: false, error: "invalid-response" }
+				: result;
+		} finally {
+			if (own !== undefined) current.signal.removeEventListener("abort", onEnd);
+		}
 	}
 
 	/** Runs the steps one at a time, so writes and clears happen in call order. */
@@ -233,7 +284,7 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	}
 
 	return {
-		tasks: Object.freeze<ClientConnection["tasks"]>({
+		tasks: Object.freeze<QuickAddTasks>({
 			today: (query) =>
 				bound((request, signal, serverUrl, auth) =>
 					fetchToday(request, signal, serverUrl, auth, query),
@@ -242,6 +293,44 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				bound((request, signal, serverUrl, auth) =>
 					setTaskCompleted(request, signal, serverUrl, auth, id, completed),
 				),
+			parse: async (body) => {
+				parsing?.abort();
+				const own = opts.makeController();
+				parsing = own;
+				try {
+					const result = await bound(
+						(request, signal, serverUrl, auth) =>
+							parseQuickAdd(request, signal, serverUrl, auth, body),
+						{ own, refuseToken: true },
+					);
+					// A cancel that came after the transport decided still wins.
+					return own.signal.aborted
+						? { ok: false, error: "unreachable" }
+						: result;
+				} finally {
+					if (parsing === own) parsing = null;
+				}
+			},
+			cancelParse: async () => {
+				parsing?.abort();
+				parsing = null;
+			},
+			create: (input) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createTask(request, signal, serverUrl, auth, input),
+					{ refuseToken: true },
+				),
+		}),
+
+		pairing: Object.freeze<PairingBridge>({
+			// `limited` of a 429 passes through `bound` unchanged.
+			issue: () =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						issuePairingLink(request, signal, serverUrl, auth),
+					{ refuseToken: true },
+				) as Promise<PairingResult>,
 		}),
 
 		load: () =>

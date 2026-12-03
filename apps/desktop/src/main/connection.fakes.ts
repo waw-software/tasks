@@ -17,9 +17,20 @@ export const MINTED = {
 	token: `waw_dev_${"M".repeat(43)}`,
 };
 export const PAIRING_LINK = `https://tasks.example.test/pair#token=waw_pair_${"P".repeat(43)}`;
+export const QR_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
+export const PAIRING_EXPIRES_AT = "2026-12-02T13:00:00.000Z";
+/** The server's answer to POST /tokens/pairing. */
+export const PAIRING_ISSUED: FakeRoute = {
+	status: 201,
+	body: {
+		pairingLink: PAIRING_LINK,
+		expiresAt: PAIRING_EXPIRES_AT,
+		qrDataUrl: QR_DATA_URL,
+	},
+};
 export const HEALTH_FULL: HealthResponse = {
 	apiVersion: 1,
-	capabilities: ["connect", "today"],
+	capabilities: ["connect", "today", "quick-add"],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };
 

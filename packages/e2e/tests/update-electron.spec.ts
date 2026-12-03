@@ -88,6 +88,9 @@ test("REQ-010 AC-35 desktop: a server without connect shows the update screen, c
 			await expect(
 				first.win.getByText("Today view", { exact: true }),
 			).toBeVisible();
+			await expect(
+				first.win.getByText("Quick add", { exact: true }),
+			).toBeVisible();
 
 			await first.win
 				.getByRole("button", {
@@ -104,7 +107,11 @@ test("REQ-010 AC-35 desktop: a server without connect shows the update screen, c
 			await second.close();
 
 			await oldServer.stop();
-			await serverAt(defer, databaseUrl, port, origin, ["connect", "today"]);
+			await serverAt(defer, databaseUrl, port, origin, [
+				"connect",
+				"today",
+				"quick-add",
+			]);
 
 			const third = await launch();
 			await expect(heading(third.win, SHELL_H1)).toBeVisible();

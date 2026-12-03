@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GroupName, TaskView, TodayData } from "../src/today-client.js";
 import {
 	compareInGroup,
+	dueDayLabel,
 	localToday,
 	msUntilNextLocalMidnight,
 	overdueLabel,
@@ -19,6 +20,8 @@ function task(
 		title: `Task ${id}`,
 		priority,
 		dueDate: "2026-11-22",
+		dueTime: null,
+		recurrence: null,
 		completedAt: null,
 		createdAt,
 		...extra,
@@ -181,6 +184,21 @@ describe("overdueLabel", () => {
 	});
 });
 
+describe("dueDayLabel", () => {
+	it("REQ-005 AC-23 dueDayLabel Today / Tomorrow / Fri 4 Dec / Mon 4 Jan 2027", () => {
+		for (const [dueDate, today, label] of [
+			["2026-11-29", "2026-11-29", "Today"],
+			["2026-11-30", "2026-11-29", "Tomorrow"],
+			["2027-01-01", "2026-12-31", "Tomorrow"],
+			["2026-12-04", "2026-11-29", "Fri 4 Dec"],
+			["2027-01-04", "2026-11-29", "Mon 4 Jan 2027"],
+			["2026-11-20", "2026-11-29", "Fri 20 Nov"],
+		] as const) {
+			expect(dueDayLabel(dueDate, today), `${dueDate} on ${today}`).toBe(label);
+		}
+	});
+});
+
 /** The instant the returned delay reaches. */
 function midnightAfter(from: string, tz: string): number {
 	const now = new Date(from);
@@ -231,15 +249,31 @@ describe("@waw/api-contract/today", () => {
 		vi.doMock("typebox", () => {
 			throw new Error("typebox at runtime");
 		});
+		vi.doMock("typebox/value", () => {
+			throw new Error("typebox at runtime");
+		});
 		try {
 			const entry = await import("../src/today.js");
 			expect(entry.todayModel).toBeTypeOf("function");
 			expect(entry.decodeToday).toBeTypeOf("function");
 			expect(entry.fetchToday).toBeTypeOf("function");
+			expect(entry.decodeParseResult).toBeTypeOf("function");
+			expect(entry.parseQuickAdd).toBeTypeOf("function");
+			expect(entry.createTask).toBeTypeOf("function");
+			expect(entry.createTaskBody).toBeTypeOf("function");
+			expect(entry.highlightSegments).toBeTypeOf("function");
+			expect(entry.quickAddChips).toBeTypeOf("function");
+			expect(entry.shownKinds).toBeTypeOf("function");
+			expect(entry.taskInputOf).toBeTypeOf("function");
+			expect(entry.scheduleTextOf).toBeTypeOf("function");
+			expect(entry.recurrenceText).toBeTypeOf("function");
+			expect(entry.manualDueDate).toBeTypeOf("function");
 			// The negative control: a module that needs TypeBox does not load.
 			await expect(import("../src/tasks.js")).rejects.toThrow();
+			await expect(import("typebox/value")).rejects.toThrow();
 		} finally {
 			vi.doUnmock("typebox");
+			vi.doUnmock("typebox/value");
 			vi.resetModules();
 		}
 	});

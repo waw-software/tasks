@@ -6,8 +6,11 @@ import {
 	failureLine,
 	fixtureTasks,
 	isDisposableDatabaseUrl,
+	isParseRequestLine,
+	lastTaskLine,
 	localDate,
 	parseCommand,
+	parseCountLine,
 	seededLine,
 	storedLine,
 	tasksLine,
@@ -229,6 +232,13 @@ describe("sim-seed", () => {
 		["up", { kind: "up" }],
 		["up-old", { kind: "up-old" }],
 		["up-no-today", { kind: "up-no-today" }],
+		["up-no-quick-add", { kind: "up-no-quick-add" }],
+		["parse-count", { kind: "parse-count" }],
+		["last-task", { kind: "last-task" }],
+		["  up-no-quick-add ", { kind: "up-no-quick-add" }],
+		["  parse-count ", { kind: "parse-count" }],
+		["  last-task ", { kind: "last-task" }],
+		["parse-count x", { kind: "error", line: "error unknown command" }],
 		["devices", { kind: "devices" }],
 		["reset", { kind: "reset" }],
 		["tasks", { kind: "tasks" }],
@@ -251,5 +261,51 @@ describe("sim-seed", () => {
 		["up now", { kind: "error", line: "error unknown command" }],
 	])("parseCommand reads each control command: %j", (text, command) => {
 		expect(parseCommand(text)).toEqual(command);
+	});
+
+	it("REQ-005 lastTaskLine prints every saved field", () => {
+		expect(
+			lastTaskLine({
+				title: "Pay rent #Home @money",
+				dueDate: "2026-12-03",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 2,
+			}),
+		).toBe(
+			'last-task title="Pay rent #Home @money" dueDate=2026-12-03 dueTime=09:00 recurrence=FREQ=MONTHLY;BYMONTHDAY=1 priority=2',
+		);
+		expect(
+			lastTaskLine({
+				title: "Buy milk",
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				priority: 4,
+			}),
+		).toBe(
+			'last-task title="Buy milk" dueDate=null dueTime=null recurrence=null priority=4',
+		);
+		expect(lastTaskLine(null)).toBe("last-task none");
+		expect(
+			lastTaskLine({
+				title: `Pay ${fake("dev", "x")}`,
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				priority: 4,
+			}),
+		).toBe(
+			"last-task title=? dueDate=null dueTime=null recurrence=null priority=4",
+		);
+	});
+
+	it("REQ-005 parse requests are counted from the server lines", () => {
+		expect(isParseRequestLine("server: POST /parse -> 200")).toBe(true);
+		expect(isParseRequestLine("server: POST /parse -> 400")).toBe(true);
+		expect(isParseRequestLine("server: POST /tasks -> 201")).toBe(false);
+		expect(isParseRequestLine("server: GET /parse -> 404")).toBe(false);
+		expect(isParseRequestLine("server: POST /parse2 -> 404")).toBe(false);
+		expect(parseCountLine(3)).toBe("parse-count n=3");
 	});
 });

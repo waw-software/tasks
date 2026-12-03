@@ -10,8 +10,14 @@ import {
 	PAIRING_TOKEN_PATTERN,
 } from "./credential-patterns.js";
 import type { HealthResponse } from "./health.js";
+import type { PairingResult } from "./pairing-client.js";
 import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
-import type { TaskView, TodayData } from "./today-client.js";
+import type {
+	NewTaskInput,
+	ParseView,
+	TaskView,
+	TodayData,
+} from "./today-client.js";
 
 export {
 	decodeDeviceCredential,
@@ -20,6 +26,7 @@ export {
 } from "./client-values.js";
 export * from "./compatibility.js";
 export type { HealthResponse } from "./health.js";
+export type { PairingResult, PairingView } from "./pairing-client.js";
 export type { ConnectByteReader, ConnectReply, ReplyJson } from "./reply.js";
 export { discardReplyBody, MAX_REPLY_BYTES, readReplyJson } from "./reply.js";
 
@@ -94,14 +101,37 @@ export type TasksBridge = {
 	): Promise<ConnectResult<TaskView>>;
 };
 
+/** The task calls plus the quick-add calls: parse a sentence, cancel the parse, create a task. */
+export type QuickAddTasks = TasksBridge & {
+	/** Aborts this bridge's in-flight parse first; that one resolves {ok:false,error:"unreachable"} at once. */
+	parse(body: {
+		text: string;
+		date: string;
+	}): Promise<ConnectResult<ParseView>>;
+	/** Aborts the in-flight parse, if any. */
+	cancelParse(): Promise<void>;
+	create(input: NewTaskInput): Promise<ConnectResult<TaskView>>;
+};
+
+/** The pairing call bound to the active credential: no token crosses this boundary. */
+export type PairingBridge = { issue(): Promise<PairingResult> };
+
 /** What the desktop preload exposes as window.wawDesktop. */
 export type DesktopBridge = {
 	connect: WebConnectAdapter & {
 		/** Health of the server named by a URL or a pairing link; sends no secret. */
 		probe(text: string): Promise<ConnectResult<ServerProbe>>;
 	};
-	/** Absent until the desktop exposes task calls (P10). */
-	tasks?: TasksBridge;
+	/** Absent on a preload without task calls. */
+	tasks?: QuickAddTasks;
+	/** Absent on a preload without pairing. */
+	pairing?: PairingBridge;
+	/**
+	 * The main process asks the page to open quick add (the global shortcut). The
+	 * listener gets no data; one listener at a time, a new one replaces the old.
+	 * Subscribing tells the main process the page is ready for the request.
+	 */
+	onQuickAddRequest?(listener: () => void): () => void;
 };
 
 const LOOPBACK_HOST = /^(?:localhost|\[::1\]|127(?:\.\d{1,3}){3})(?::\d+)?$/i;

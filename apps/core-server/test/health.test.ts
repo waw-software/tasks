@@ -25,7 +25,7 @@ describe("GET /health", () => {
 		expect(res.headers["content-type"]).toMatch(/^application\/json/);
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today"],
+			capabilities: ["connect", "today", "quick-add"],
 		});
 	});
 
@@ -56,9 +56,19 @@ describe("GET /health", () => {
 
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today"],
+			capabilities: ["connect", "today", "quick-add"],
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
+	});
+
+	it("REQ-010 AC-36 lists quick-add", async () => {
+		const res = await getHealth();
+
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toEqual({
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add"],
+		});
 	});
 
 	it("REQ-010 AC-34 serves the capability list it was given: a copy of it", async () => {

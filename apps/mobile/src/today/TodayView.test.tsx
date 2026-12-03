@@ -1,4 +1,3 @@
-import type { TodayData, TodaySnapshot } from "@waw/api-contract/today";
 import {
 	act,
 	fireEvent,
@@ -6,6 +5,7 @@ import {
 	screen,
 	within,
 } from "@testing-library/react-native";
+import type { TodayData, TodaySnapshot } from "@waw/api-contract/today";
 import { AccessibilityInfo, Animated } from "react-native";
 import { TodayView, type TodayViewProps } from "./TodayView";
 import {
@@ -575,6 +575,44 @@ test("REQ-004 unchecking a completed row animates it out of the expanded group",
 	expect(
 		leavingRows(within(screen.getByTestId("group-completed"))),
 	).toHaveLength(1);
+});
+
+test("REQ-005 AC-23 a today row shows its time and recurrence", async () => {
+	await renderView(
+		readySnapshot({
+			...emptyData,
+			overdue: {
+				tasks: [
+					mixedData.overdue.tasks[0] as (typeof mixedData.today.tasks)[0],
+				],
+				count: 1,
+			},
+			today: {
+				tasks: [
+					fixtureTask({
+						id: "00000000-0000-4000-8000-000000000031",
+						title: "Rent day",
+						dueTime: "09:00",
+						recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+					}),
+					fixtureTask({
+						id: "00000000-0000-4000-8000-000000000032",
+						title: "Plain today",
+					}),
+				],
+				count: 2,
+			},
+			progress: { done: 0, total: 3, left: 3 },
+		}),
+	);
+
+	expect(within(rowOf("Rent day")).getByTestId("task-meta")).toHaveTextContent(
+		"09:00 · Every month on the 1st",
+	);
+	expect(
+		within(rowOf("Send the invoice to the client")).getByTestId("task-meta"),
+	).toHaveTextContent("P1 · Fri");
+	expect(within(rowOf("Plain today")).queryByTestId("task-meta")).toBeNull();
 });
 
 test("REQ-004 AC-16 the empty card shows TOMORROW when tomorrow has tasks", async () => {

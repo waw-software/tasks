@@ -134,6 +134,27 @@ test("REQ-004 AC-15 OVERDUE precedes TODAY and the P1 row is first", () => {
 	expect(screen.queryByRole("heading", { name: "TOMORROW" })).toBeNull();
 });
 
+test("REQ-005 AC-23 a today row shows its time and recurrence", () => {
+	const scheduled = fixtureTask({
+		id: "00000000-0000-4000-8000-0000000000b1",
+		title: "Pay the landlord",
+		priority: 1,
+		dueTime: "09:00",
+		recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+	});
+	renderView(
+		readySnapshot({
+			...emptyData,
+			today: { tasks: [scheduled], count: 1 },
+			progress: { done: 0, total: 1, left: 1 },
+		}),
+	);
+
+	expect(
+		rowOf("Pay the landlord").querySelector('[data-part="meta"]')?.textContent,
+	).toBe("P1 · 09:00 · Every month on the 1st");
+});
+
 test("REQ-004 AC-15 progress 2 of 7 done and subtitle 'Sun 22 Nov · 5 tasks left'", () => {
 	const { container } = renderView(readySnapshot(mixedData));
 

@@ -1,7 +1,43 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "./src/test-support/react-native-reads";
+
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { Linking } from "react-native";
+import {
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+} from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
+import {
+	readWithTheFile,
+	recordReads,
+} from "./src/test-support/react-native-reads";
+
+// What the first screen reads from react-native, loaded with the file rather than in the
+// first test (about 1 s cold on a laptop, about 5 s on a loaded CI runner). The first test
+// lists any export missing here.
+void [
+	AccessibilityInfo,
+	AppState,
+	KeyboardAvoidingView,
+	Linking,
+	Modal,
+	Pressable,
+	ScrollView,
+	StatusBar,
+	Text,
+	useColorScheme,
+	View,
+];
 
 const mockUseAppFonts = jest.fn<[boolean, Error | null], []>();
 
@@ -38,6 +74,9 @@ jest.mock("expo/fetch", () => ({
 // The connection of a start of the app: a saved one, unless a case says otherwise.
 const mockLoad = jest.fn<Promise<unknown>, []>();
 const mockSignOut = jest.fn<Promise<unknown>, []>();
+const mockParse = jest.fn<Promise<unknown>, [unknown]>();
+const mockCancelParse = jest.fn<Promise<unknown>, []>();
+const mockCreate = jest.fn<Promise<unknown>, [unknown]>();
 
 jest.mock("./src/connect/startup", () => ({
 	createStartup: () => ({
@@ -48,6 +87,9 @@ jest.mock("./src/connect/startup", () => ({
 			tasks: {
 				today: async () => ({ ok: false, error: "unreachable" }),
 				setCompleted: async () => ({ ok: false, error: "unreachable" }),
+				parse: (body: unknown) => mockParse(body),
+				cancelParse: () => mockCancelParse(),
+				create: (input: unknown) => mockCreate(input),
 			},
 		},
 		storeUnreadable: () => false,
@@ -68,7 +110,10 @@ const restored = {
 	ok: true,
 	value: {
 		serverUrl: "https://tasks.example",
-		health: { apiVersion: 1, capabilities: ["connect", "today"] },
+		health: {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add"],
+		},
 		persisted: true,
 		limitedAccepted: false,
 	},
@@ -94,12 +139,47 @@ describe("App", () => {
 		mockUseAppFonts.mockReturnValue([true, null]);
 		mockLoad.mockReset().mockResolvedValue(restored);
 		mockSignOut.mockReset().mockResolvedValue(signedOut);
+		mockParse
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
+		mockCancelParse.mockReset().mockResolvedValue(undefined);
+		mockCreate.mockReset().mockResolvedValue({
+			ok: true,
+			value: {
+				id: "t1",
+				title: "Buy milk",
+				priority: 2,
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				completedAt: null,
+				createdAt: "2026-11-22T10:00:00.000Z",
+			},
+		});
 	});
 
 	afterEach(() => {
 		jest.restoreAllMocks();
 		// The preset's Linking methods are already mocks, which restoring leaves as they are.
 		jest.mocked(Linking.getInitialURL).mockResolvedValue(null);
+	});
+
+	// This must stay the first test of the file: it records the file's first render of <App />.
+	it("REQ-001 AC-04: the first screen reads no react-native export that the file did not load", async () => {
+		const readInRender = new Set<string>();
+		recordReads(readInRender);
+		try {
+			await render(<App />);
+		} finally {
+			recordReads(null);
+		}
+
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+		// The probe sees the render's reads at all (it would pass vacuously otherwise).
+		expect(readInRender).toContain("View");
+		expect(
+			[...readInRender].filter((name) => !readWithTheFile.has(name)),
+		).toEqual([]);
 	});
 
 	it("REQ-001 AC-04: shows the WAW Tasks header", async () => {
@@ -206,6 +286,25 @@ describe("App", () => {
 
 			expect(mockSignOut).toHaveBeenCalledTimes(1);
 			expect(heading("Connect to your server")).toBeOnTheScreen();
+		});
+
+		it("REQ-005 the quick-add dev links open the sheet and add in the connected app", async () => {
+			const send = await openApp();
+
+			await send("exp://192.168.1.5:8081/--/dev/do/quick-add-open");
+			expect(heading("New task")).toBeNull();
+
+			await send(action("quick-add-open"));
+			expect(heading("New task")).toBeOnTheScreen();
+
+			await fireEvent.changeText(screen.getByLabelText("New task"), "Buy milk");
+			await send(action("quick-add-p2"));
+			await send(action("quick-add-submit"));
+
+			expect(mockCreate).toHaveBeenCalledWith({
+				title: "Buy milk",
+				priority: 2,
+			});
 		});
 
 		it("REQ-007 AC-28: a dev action does nothing while the flow is not shown", async () => {
@@ -732,6 +831,47 @@ describe("App", () => {
 			expect(galleryRoute(url)).toBeNull();
 		}
 	});
+
+	it("REQ-005 the quick-add gallery links are gallery routes", () => {
+		expect(galleryRoute("exp://127.0.0.1:8081/--/gallery/quick-add")).toBe(
+			"quick-add",
+		);
+		expect(
+			galleryRoute("exp://127.0.0.1:8081/--/gallery/quick-add-plain"),
+		).toBe("quick-add-plain");
+		expect(
+			galleryRoute("exp://127.0.0.1:8081/--/gallery/overlays/quick-add"),
+		).toBe("overlays-quick-add");
+		for (const url of [
+			"exp://127.0.0.1:8081/--/gallery/quick-addx",
+			"exp://127.0.0.1:8081/--/gallery/quick-add/more",
+			"exp://127.0.0.1:8081/--/gallery/quick-add-plainx",
+			"exp://127.0.0.1:8081/?next=/--/gallery/quick-add",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["quick-add", 3],
+		["quick-add-plain", 0],
+	])(
+		"REQ-005 a dev build opens the quick-add gallery sections from their links: %s",
+		async (name, segments) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: "New task" }),
+			).toBeOnTheScreen();
+			expect(screen.getByLabelText("New task")).toHaveTextContent(
+				"Pay rent every 1st at 9:00 p1 #Home @money",
+			);
+			expect(screen.queryAllByTestId(/^segment-/)).toHaveLength(segments);
+		},
+	);
 
 	it("REQ-001 AC-04: the shell waits for the fonts and starts when they load or fail", async () => {
 		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});

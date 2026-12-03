@@ -344,6 +344,43 @@ test.each([
 	},
 );
 
+test("REQ-007 AC-28 the shell gallery shows the signed-in top bar with Pair a phone, Add task and Sign out", async () => {
+	const fetch = vi.fn();
+	vi.stubGlobal("fetch", fetch);
+	vi.stubEnv("DEV", false);
+	vi.stubEnv("VITE_WAW_GALLERY", "1");
+	window.location.hash = "#/gallery/shell";
+
+	render(<App />);
+
+	const pair = screen.queryByRole<HTMLButtonElement>("button", {
+		name: "Pair a phone",
+	});
+	const add = screen.queryByRole<HTMLButtonElement>("button", {
+		name: "Add task",
+	});
+	const signOut = screen.queryByRole<HTMLButtonElement>("button", {
+		name: "Sign out",
+	});
+	if (!pair || !add || !signOut) throw new Error("a top bar button is missing");
+	expect(pair.compareDocumentPosition(add)).toBe(
+		Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+	expect(add.compareDocumentPosition(signOut)).toBe(
+		Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+	expect(pair.dataset.variant).toBe("secondary");
+	expect(add.dataset.variant).toBe("primary");
+
+	await act(async () => {
+		fireEvent.click(pair);
+	});
+
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(document.querySelector("dialog[open]")).toBeNull();
+	expect(fetch).not.toHaveBeenCalled();
+});
+
 test.each([
 	["#/gallery/today", "Sun 22 Nov · 5 tasks left"],
 	["#/gallery/today-done", "Nothing left for today"],
@@ -429,7 +466,7 @@ function stubDesktopBridge() {
 		recheck: vi.fn(async () => desktopView([])),
 		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
 		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
-		probe: vi.fn(async () => desktopView(["connect", "today"])),
+		probe: vi.fn(async () => desktopView(["connect", "today", "quick-add"])),
 	} satisfies DesktopBridge["connect"];
 	vi.stubGlobal("wawDesktop", { connect });
 	return connect;

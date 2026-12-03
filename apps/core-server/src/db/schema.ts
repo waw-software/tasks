@@ -6,6 +6,7 @@ import {
 	pgTable,
 	smallint,
 	text,
+	time,
 	timestamp,
 	uuid,
 } from "drizzle-orm/pg-core";
@@ -47,6 +48,8 @@ export const tasks = pgTable(
 		title: text("title").notNull(),
 		priority: smallint("priority").notNull().default(4),
 		dueDate: date("due_date"),
+		dueTime: time("due_time"),
+		recurrence: text("recurrence"),
 		completedAt: timestamp("completed_at", { withTimezone: true }),
 		createdAt: timestamp("created_at", { withTimezone: true })
 			.notNull()
@@ -61,6 +64,14 @@ export const tasks = pgTable(
 			sql`char_length(${table.title}) between 1 and 500`,
 		),
 		check("tasks_priority_range", sql`${table.priority} between 1 and 4`),
+		check(
+			"tasks_recurrence_length",
+			sql`char_length(${table.recurrence}) <= 200`,
+		),
+		check(
+			"tasks_due_time_needs_date",
+			sql`${table.dueTime} is null or ${table.dueDate} is not null`,
+		),
 		index("tasks_open_due")
 			.on(table.dueDate)
 			.where(sql`${table.completedAt} is null`),

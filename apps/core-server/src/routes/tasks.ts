@@ -1,15 +1,18 @@
 import { Type, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
 	CreateTaskBodySchema,
+	checkTaskTitle,
 	SessionForbiddenSchema,
 	TaskIdParamsSchema,
 	TaskNotFoundSchema,
 	TaskSchema,
+	type TitleError,
 	UnauthorizedSchema,
 } from "@waw/api-contract";
 import type {
 	FastifyPluginAsync,
 	onRequestAsyncHookHandler,
+	preHandlerAsyncHookHandler,
 	preValidationAsyncHookHandler,
 } from "fastify";
 import type { AppOptions } from "../app.ts";
@@ -43,43 +46,34 @@ function badRequest(message: string) {
 	};
 }
 
-// C0, DEL and C1 controls, \t and \n among them, since a title is one line. A loop and
-// not a regex because of Biome's noControlCharactersInRegex.
-function hasControlCharacter(text: string): boolean {
-	for (let i = 0; i < text.length; i += 1) {
-		const code = text.charCodeAt(i);
-		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-	}
-	return false;
-}
+const TITLE_MESSAGES: Record<TitleError, string> = {
+	"control-character": "body/title must not contain control characters",
+	malformed: "body/title must be well-formed text",
+	blank: "body/title must not be blank",
+	"too-long": "body/title must NOT have more than 500 characters",
+};
 
-// The lib is ES2023, so no isWellFormed, and the Postgres driver would turn a lone
-// surrogate into U+FFFD.
-function hasLoneSurrogate(text: string): boolean {
-	for (let i = 0; i < text.length; i += 1) {
-		const code = text.charCodeAt(i);
-		if (code >= 0xdc00 && code <= 0xdfff) return true;
-		if (code >= 0xd800 && code <= 0xdbff) {
-			const next = text.charCodeAt(i + 1);
-			// NaN past the end, so the negated range check refuses it too.
-			if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
-			// The pair is complete; its low half is not checked again.
-			i += 1;
-		}
+// Answers what the schema refused, except an empty title: that one goes on, so that it
+// is answered "must not be blank", and only after authentication.
+const bodyErrors: preHandlerAsyncHookHandler = async (request, reply) => {
+	const error = request.validationError;
+	if (!error) return;
+	const [first, ...rest] = error.validation ?? [];
+	const emptyTitle =
+		rest.length === 0 &&
+		first?.keyword === "minLength" &&
+		first.instancePath === "/title" &&
+		(request.body as { title?: unknown }).title === "";
+	if (!emptyTitle) {
+		return reply.code(400).send(badRequest(error.message));
 	}
-	return false;
-}
-
-// The shared schema caps the raw title; the rule is on the trimmed title (T4), so the
-// route checks its length after trimming, and bodyLimit bounds the raw value.
-const CreateBodySchema = Type.Object(
-	{ ...CreateTaskBodySchema.properties, title: Type.String() },
-	{ additionalProperties: false },
-);
+};
 
 const BODY_FIELD_TYPES = [
 	["title", "string"],
 	["dueDate", "string"],
+	["dueTime", "string"],
+	["recurrence", "string"],
 	["priority", "number"],
 ] as const;
 
@@ -134,8 +128,10 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 			...write,
 			bodyLimit: 4096,
 			preValidation: strictTypes,
+			attachValidation: true,
+			preHandler: [bodyErrors, authenticate],
 			schema: {
-				body: CreateBodySchema,
+				body: CreateTaskBodySchema,
 				response: {
 					201: TaskSchema,
 					400: BadRequestSchema,
@@ -145,38 +141,29 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 			},
 		},
 		async (request, reply) => {
-			const { title, dueDate, priority } = request.body;
-			if (hasControlCharacter(title)) {
-				return reply
-					.code(400)
-					.send(badRequest("body/title must not contain control characters"));
-			}
-			if (hasLoneSurrogate(title)) {
-				return reply
-					.code(400)
-					.send(badRequest("body/title must be well-formed text"));
-			}
-			const trimmed = title.trim();
-			if (trimmed.length === 0) {
-				return reply.code(400).send(badRequest("body/title must not be blank"));
-			}
-			// The rule for the stored value, counted in code points like Postgres'
-			// char_length. The raw value is bounded by bodyLimit.
-			if ([...trimmed].length > 500) {
-				return reply
-					.code(400)
-					.send(
-						badRequest("body/title must NOT have more than 500 characters"),
-					);
+			const { title, dueDate, dueTime, recurrence, priority } = request.body;
+			// The raw value is bounded by bodyLimit.
+			const checked = checkTaskTitle(title);
+			if (!checked.ok) {
+				return reply.code(400).send(badRequest(TITLE_MESSAGES[checked.error]));
 			}
 			if (dueDate !== undefined && !isCalendarDate(dueDate)) {
 				return reply
 					.code(400)
 					.send(badRequest("body/dueDate must be a real calendar date"));
 			}
+			if (dueTime !== undefined && dueDate === undefined) {
+				return reply
+					.code(400)
+					.send(
+						badRequest("body/dueTime must not be set without body/dueDate"),
+					);
+			}
 			const task = await createTask(db, {
-				title: trimmed,
+				title: checked.title,
 				dueDate: dueDate ?? null,
+				dueTime: dueTime ?? null,
+				recurrence: recurrence ?? null,
 				priority: toPriority(priority ?? 4),
 			});
 			return reply.code(201).send(task);

@@ -3,7 +3,7 @@
 //   DATABASE_URL=<admin url> node packages/e2e/ios/sim-selftest.ts
 // It is a host run against a disposable Postgres on loopback. It prints one PASS, FAIL
 // or SKIP line per case. Its output carries no credential and no error message.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs/promises";
@@ -21,7 +21,13 @@ const beside = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
 const PID_PATH = beside("sim-server.pid");
 const CONTROL_PATH = beside("sim-server.control");
-const HARNESS_FILES = [PID_PATH, CONTROL_PATH, `${CONTROL_PATH}.taking`];
+const PID_TMP_PATH = `${PID_PATH}.tmp`;
+const HARNESS_FILES = [
+	PID_PATH,
+	CONTROL_PATH,
+	`${CONTROL_PATH}.taking`,
+	PID_TMP_PATH,
+];
 const ROOT = beside("../../..");
 const ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
 const TOKEN = /^EXPO_PUBLIC_WAW_DEV_SERVER_TOKEN=(waw_dev_[A-Za-z0-9_-]{43})$/m;
@@ -280,20 +286,89 @@ async function readToken(run: Run): Promise<string> {
 
 async function ownsPidFile(run: Run): Promise<boolean> {
 	const text = await fs.readFile(PID_PATH, "utf8").catch(() => "");
-	return text.trim() === String(run.child.pid);
+	if (text.trim() === String(run.child.pid)) return true;
+	try {
+		const record = JSON.parse(text) as { pid?: unknown } | null;
+		return typeof record === "object" && record?.pid === run.child.pid;
+	} catch {
+		return false;
+	}
+}
+
+interface RunRecord {
+	pid: number;
+	serverPid: number | null;
+	database: string | null;
+	admin: string | null;
+	port: number;
+}
+
+/** The pid file's run record: a 0600 regular file with one JSON line of these keys. */
+async function readRecord(): Promise<RunRecord> {
+	const noRecord = "the pid file holds no run record";
+	const stats = await fs.lstat(PID_PATH).catch(() => undefined);
+	check(stats?.isFile() === true && (stats.mode & 0o777) === 0o600, noRecord);
+	const text = await fs.readFile(PID_PATH, "utf8");
+	check(text.indexOf("\n") === text.length - 1, noRecord);
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		throw new CaseFailure(noRecord);
+	}
+	check(
+		typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value) &&
+			Object.keys(value).sort().join() === "admin,database,pid,port,serverPid",
+		noRecord,
+	);
+	return value as RunRecord;
+}
+
+/** The pid of the one process that listens on the port. */
+function listenerPid(port: number): number {
+	const reason = "not exactly one process listens on the port";
+	let output: string;
+	try {
+		output = execFileSync(
+			"lsof",
+			["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"],
+			{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+		);
+	} catch {
+		throw new CaseFailure(reason);
+	}
+	check(/^[0-9]+\n?$/.test(output), reason);
+	return Number(output);
+}
+
+/** Waits for the process to be gone. */
+async function gone(pid: number): Promise<void> {
+	const deadline = Date.now() + 5000;
+	for (;;) {
+		try {
+			process.kill(pid, 0);
+		} catch (error) {
+			if (errorCode(error) === "ESRCH") return;
+			throw error;
+		}
+		check(Date.now() < deadline, "the run's server is still alive");
+		await sleep(200);
+	}
 }
 
 /** Runs sim-cleanup.sh for the run's env file; ok when it ended with "clean". */
-async function cleanup(run: Run): Promise<{ ok: boolean; lines: string[] }> {
+async function cleanup(run: Run, url = adminUrl) {
 	const args = [beside("sim-cleanup.sh"), "--env-path", run.envPath];
-	const proc = start("bash", args, adminUrl);
+	const proc = start("bash", args, url);
 	const code = await proc.exited(120_000).catch(() => {
 		proc.child.kill("SIGKILL");
 		return null;
 	});
 	const ok = code === 0 && proc.stdout.at(-1) === "clean";
 	run.cleaned ||= ok;
-	return { ok, lines: proc.stdout };
+	return { ok, code, lines: proc.stdout };
 }
 
 /** Ends the run's child, then cleans up after it when it may have left something. */
@@ -400,11 +475,11 @@ async function sharedCases(): Promise<void> {
 			);
 		},
 		"health-switch": async () => {
-			await checkCapabilities(port, ["connect", "today"]);
+			await checkCapabilities(port, ["connect", "today", "quick-add"]);
 			await send("up-no-today", "state up-no-today");
 			await checkCapabilities(port, ["connect"]);
 			await send("up", "state up");
-			await checkCapabilities(port, ["connect", "today"]);
+			await checkCapabilities(port, ["connect", "today", "quick-add"]);
 		},
 		"seed-mixed": async () => {
 			await send("reset", "reset tasks=0");
@@ -558,10 +633,162 @@ async function cleanupAfterKill(): Promise<void> {
 	);
 	await checkGone(run.envPath, ...HARNESS_FILES);
 	check(!(await databases()).includes(database), "the database is left");
+	await checkPortRefuses(port);
+}
+
+async function checkPortRefuses(port: number): Promise<void> {
 	const deadline = Date.now() + 5000;
 	while ((await probe(port)) !== "ECONNREFUSED") {
 		check(Date.now() < deadline, "the port does not refuse connections");
 		await sleep(200);
+	}
+}
+
+/** A ready harness on its own port, and the database that holds its token. */
+async function startRecorded(name: string) {
+	const port = await freePort();
+	const before = await databases();
+	const run = startHarness(port, name);
+	await waitFor(run, "ready", 120_000);
+	const token = await readToken(run);
+	const database = await harnessDatabase(before, token);
+	return { port, run, token, database };
+}
+
+async function sigkill(run: Run): Promise<void> {
+	run.forced = true;
+	run.child.kill("SIGKILL");
+	await run.exited();
+}
+
+/** A cleanup whose DATABASE_URL is not the record's admin server must act on nothing. */
+async function checkOtherAdminRefused(
+	run: Run,
+	database: string,
+	listener: number,
+): Promise<void> {
+	const other = new URL(adminUrl);
+	other.port = String(await freePort());
+	const { code, lines } = await cleanup(run, other.href);
+	check(
+		code === 1 && lines.at(-1) === "incomplete",
+		"a cleanup with another admin server did not end incomplete",
+	);
+	check(
+		lines.includes(
+			"error DATABASE_URL is not the run's server; databases left",
+		),
+		"a cleanup with another admin server did not report it",
+	);
+	check(
+		lines.includes(
+			"left pid file: kept until the server and database are gone",
+		),
+		"a cleanup with another admin server did not report the kept pid file",
+	);
+	check(
+		(await databases()).includes(database) &&
+			(await exists(PID_PATH)) &&
+			isAlive(listener),
+		"a cleanup with another admin server acted on the run",
+	);
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "ESRCH") return false;
+		throw error;
+	}
+}
+
+async function killedWithoutEnv(): Promise<void> {
+	const { port, run, database } = await startRecorded("killed-no-env");
+	const listener = listenerPid(port);
+	const record = await readRecord();
+	check(record.pid === run.child.pid, "the record's pid is not the harness");
+	check(
+		record.serverPid === listener,
+		"the record's serverPid is not the listener",
+	);
+	check(
+		record.database === database,
+		"the record does not name the run's database",
+	);
+	check(
+		record.admin === `127.0.0.1:${new URL(adminUrl).port || "5432"}`,
+		"the record's admin is not the admin server",
+	);
+	check(record.port === port, "the record's port is not the run's port");
+	await sigkill(run);
+	await fs.rm(run.envPath);
+	await checkOtherAdminRefused(run, database, listener);
+	// As a harness killed between the tmp file's write and its rename leaves it.
+	await fs.writeFile(PID_TMP_PATH, "{}\n", { mode: 0o600, flag: "wx" });
+	const { ok, lines } = await cleanup(run);
+	check(ok, "the cleanup did not exit 0 with the last line clean");
+	check(
+		lines.includes("removed pid temp file"),
+		"the cleanup did not report the removed pid temp file",
+	);
+	check(
+		lines.includes(`dropped database ${database}`),
+		"the cleanup did not report the dropped database",
+	);
+	check(
+		lines.includes(`killed server pid=${listener}`),
+		"the cleanup did not report the killed server",
+	);
+	await checkGone(run.envPath, ...HARNESS_FILES);
+	check(!(await databases()).includes(database), "the database is left");
+	await gone(listener);
+	await checkPortRefuses(port);
+}
+
+/** A second database in the harness's name form holds the run's token, as a restored copy would. */
+async function restoredCopy(): Promise<void> {
+	const { run, token, database } = await startRecorded("restored-copy");
+	const record = await readRecord();
+	check(
+		record.database === database,
+		"the record does not name the run's database",
+	);
+	const copy = `waw_e2e_${randomBytes(6).toString("hex")}`;
+	const asAdmin = (sql: string) =>
+		withClient(adminUrl, (admin) => admin.query(sql));
+	try {
+		// Not from a template: Postgres refuses one with the live server's connections.
+		await asAdmin(`CREATE DATABASE "${copy}"`);
+		const url = new URL(adminUrl);
+		url.pathname = `/${copy}`;
+		await withClient(url.href, async (client) => {
+			await client.query("CREATE TABLE public.device_tokens (token_hash text)");
+			await client.query(
+				"INSERT INTO public.device_tokens (token_hash) VALUES ($1)",
+				[createHash("sha256").update(token).digest("hex")],
+			);
+		});
+		await sigkill(run);
+		// Without the env file's token, only the record can identify the run's database.
+		await fs.rm(run.envPath);
+		const { ok, lines } = await cleanup(run);
+		check(ok, "the cleanup did not exit 0 with the last line clean");
+		check(
+			lines.includes(`left database ${copy}: not identified as this harness's`),
+			"the cleanup did not list the copy as left",
+		);
+		check(
+			lines.includes(`dropped database ${database}`),
+			"the cleanup did not report the dropped database",
+		);
+		const after = await databases();
+		check(after.includes(copy), "the copy is gone");
+		check(!after.includes(database), "the database is left");
+		await checkGone(run.envPath, ...HARNESS_FILES);
+	} finally {
+		await asAdmin(`DROP DATABASE IF EXISTS "${copy}" WITH (FORCE)`);
 	}
 }
 
@@ -613,6 +840,8 @@ async function allCases(): Promise<void> {
 			() => badUrl(name, urlWith),
 		]),
 		["cleanup-after-kill", cleanupAfterKill],
+		["a SIGKILLed run without its env file cleans up", killedWithoutEnv],
+		["a restored database copy is not dropped", restoredCopy],
 	];
 	for (const [name, body] of alone) {
 		await runCase(name, body);

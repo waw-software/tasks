@@ -2,7 +2,9 @@
 //   DATABASE_URL=<admin url> node packages/e2e/ios/sim-server.ts [--port 3100] [--env-path <p>]
 // It runs the built server (build core-server, core-worker, web and api-contract first),
 // writes the mobile env file and takes its commands from sim-server.control beside it.
+// Its pid file holds the run record, which sim-cleanup.sh reads.
 // Its output carries no credential and no error message.
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { constants } from "node:fs";
@@ -24,8 +26,12 @@ import {
 	failureLine,
 	fixtureTasks,
 	isDisposableDatabaseUrl,
+	isParseRequestLine,
+	type LastTask,
+	lastTaskLine,
 	localDate,
 	parseCommand,
+	parseCountLine,
 	seededLine,
 	storedLine,
 	tasksLine,
@@ -34,14 +40,21 @@ import {
 const beside = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
 const PID_PATH = beside("sim-server.pid");
+// The pid file is rewritten here and renamed over, so it is never half-written.
+const PID_TMP_PATH = beside("sim-server.pid.tmp");
 const CONTROL_PATH = beside("sim-server.control");
 // A command file is renamed before it is read, so a new one cannot change it meanwhile.
 const TAKING_PATH = beside("sim-server.control.taking");
 const DEFAULT_ENV_PATH = beside("../../../apps/mobile/.env.development.local");
 // The harness writes and deletes these, so none of them can be the env file.
-const RESERVED_PATHS = [PID_PATH, CONTROL_PATH, TAKING_PATH].map((path) =>
-	resolve(path),
+const RESERVED_PATHS = [PID_PATH, PID_TMP_PATH, CONTROL_PATH, TAKING_PATH].map(
+	(path) => resolve(path),
 );
+// The entries spawnServer runs; sim-cleanup.sh has the same list.
+const SERVER_ENTRIES = [
+	"apps/core-server/dist/index.js",
+	"packages/e2e/tests/support/capability-server.mjs",
+];
 const MAX_CONTROL_BYTES = 4096;
 const DEFAULT_PORT = 3100;
 const POLL_MS = 200;
@@ -97,12 +110,82 @@ function parseArguments(args: readonly string[]): Options | null {
 	return options;
 }
 
+/** What the pid file holds: enough for a cleanup to identify what this run left. */
+interface RunRecord {
+	pid: number;
+	serverPid: number | null;
+	database: string | null;
+	admin: string | null;
+	port: number;
+}
+
+// Set by main before it takes the pid file.
+let record: RunRecord;
+
+const recordText = () => `${JSON.stringify(record)}\n`;
+
+/** The admin server as "127.0.0.1:<port>"; null unless the URL names Postgres on loopback. */
+function adminOf(text: string | undefined): string | null {
+	const url = URL.parse(text ?? "");
+	if (
+		url === null ||
+		!["postgres:", "postgresql:"].includes(url.protocol) ||
+		!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+	) {
+		return null;
+	}
+	// The port pg connects to: without one in the URL it takes PGPORT.
+	const port = url.port || process.env.PGPORT || "5432";
+	return /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65_535
+		? `127.0.0.1:${port}`
+		: null;
+}
+
+/** Replaces the pid file with the current record. */
+async function saveRecord(): Promise<void> {
+	try {
+		await rm(PID_TMP_PATH, { force: true });
+		const handle = await open(PID_TMP_PATH, "wx", 0o600);
+		try {
+			await handle.writeFile(recordText());
+		} finally {
+			await handle.close();
+		}
+		await rename(PID_TMP_PATH, PID_PATH);
+	} catch (error) {
+		await rm(PID_TMP_PATH, { force: true });
+		throw error;
+	}
+}
+
+/** The pid of this process's one child that runs a server entry; else null. */
+function childServerPid(): number | null {
+	const output = (command: string, args: string[]) =>
+		execFileSync(command, args, {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+	try {
+		// pgrep exits 1 when there is no child, which throws like any failure.
+		const servers = output("pgrep", ["-P", String(process.pid)])
+			.split("\n")
+			.filter(Boolean)
+			.filter((pid) => {
+				const command = output("ps", ["-o", "command=", "-p", pid]).trimEnd();
+				return SERVER_ENTRIES.some((entry) => command.endsWith(` ${entry}`));
+			});
+		return servers.length === 1 ? Number(servers[0]) : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Whether this run now owns the pid file, and with it the control files. */
 async function takePidFile(): Promise<boolean> {
 	try {
 		const handle = await open(PID_PATH, "wx", 0o600);
 		try {
-			await handle.writeFile(`${process.pid}\n`);
+			await handle.writeFile(recordText());
 		} catch (error) {
 			await rm(PID_PATH, { force: true });
 			throw error;
@@ -202,6 +285,9 @@ interface RunningServer {
 
 type Capabilities = { capabilities: readonly string[] } | undefined;
 
+// The POST /parse requests logged since the harness started; a restart does not reset it.
+let parseRequests = 0;
+
 async function startServer(
 	databaseUrl: string,
 	port: number,
@@ -230,7 +316,10 @@ async function startServer(
 			// The rest after the last newline waits for the next call.
 			const complete = text.slice(0, text.lastIndexOf("\n") + 1);
 			offset += complete.length;
-			for (const line of log.push(complete)) println(line);
+			for (const line of log.push(complete)) {
+				if (isParseRequestLine(line)) parseRequests += 1;
+				println(line);
+			}
 		},
 	};
 }
@@ -279,7 +368,7 @@ async function stopServer(harness: Harness): Promise<void> {
 
 async function restart(
 	harness: Harness,
-	state: "up" | "up-old" | "up-no-today",
+	state: "up" | "up-old" | "up-no-today" | "up-no-quick-add",
 ): Promise<void> {
 	try {
 		await stopServer(harness);
@@ -291,6 +380,7 @@ async function restart(
 		up: undefined,
 		"up-old": { capabilities: [] },
 		"up-no-today": { capabilities: ["connect"] },
+		"up-no-quick-add": { capabilities: ["connect", "today"] },
 	}[state];
 	try {
 		harness.server = await startServer(
@@ -298,10 +388,17 @@ async function restart(
 			harness.port,
 			capabilities,
 		);
-		println(`state ${state}`);
 	} catch (error) {
 		println(failureLine("the server did not start", error));
+		return;
 	}
+	record.serverPid = childServerPid();
+	try {
+		await saveRecord();
+	} catch {
+		println("error the pid file could not be written");
+	}
+	println(`state ${state}`);
 }
 
 /** The two counts of a query that returns one row with the columns a and b. */
@@ -426,7 +523,12 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		case "up":
 		case "up-old":
 		case "up-no-today":
+		case "up-no-quick-add":
 			await restart(harness, command.kind);
+			return;
+		case "parse-count":
+			harness.server?.pump();
+			println(parseCountLine(parseRequests));
 			return;
 	}
 	// The other commands use the database.
@@ -442,6 +544,11 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 				"select count(*) filter (where completed_at is null)::int as a, count(*) filter (where completed_at is not null)::int as b from tasks",
 			);
 			println(tasksLine(a, b));
+		} else if (command.kind === "last-task") {
+			const { rows } = await harness.database.query<LastTask>(
+				`select title, to_char(due_date, 'YYYY-MM-DD') as "dueDate", to_char(due_time, 'HH24:MI') as "dueTime", recurrence, priority from tasks order by created_at desc, id desc limit 1`,
+			);
+			println(lastTaskLine(rows[0] ?? null));
 		} else {
 			const { a, b } = await counts(
 				harness.database,
@@ -535,6 +642,8 @@ async function serve(
 		}
 		failure = "the server did not start";
 		server = await startServer(databaseUrl, port);
+		record.serverPid = childServerPid();
+		await saveRecord();
 		const origin = await server.process.listening();
 		const token = await claim(origin, server.process);
 		if (token === null) return false;
@@ -624,6 +733,13 @@ async function main(): Promise<void> {
 		fail("error DATABASE_URL is not set");
 		return;
 	}
+	record = {
+		pid: process.pid,
+		serverPid: null,
+		database: null,
+		admin: adminOf(process.env.DATABASE_URL),
+		port: options.port,
+	};
 	if (!(await takePidFile())) return;
 
 	let envFile: EnvFile | null = null;
@@ -638,6 +754,13 @@ async function main(): Promise<void> {
 		const reserved = envFile;
 		await withOwnDatabase(async (databaseUrl) => {
 			created = true;
+			record.database = new URL(databaseUrl).pathname.slice(1);
+			try {
+				await saveRecord();
+			} catch {
+				fail("error the pid file could not be written");
+				return;
+			}
 			ready = await serve(databaseUrl, options.port, reserved);
 		});
 	} catch (error) {
@@ -656,6 +779,10 @@ async function main(): Promise<void> {
 			await envFile?.remove();
 		});
 		await cleanUp("the server did not stop", removeControlFiles);
+		// Before the pid file: until that is gone, no other harness uses the tmp path.
+		await cleanUp("the server did not stop", () =>
+			rm(PID_TMP_PATH, { force: true }),
+		);
 		await cleanUp("the server did not stop", () =>
 			rm(PID_PATH, { force: true }),
 		);

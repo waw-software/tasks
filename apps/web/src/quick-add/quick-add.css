@@ -1,0 +1,81 @@
+.waw-quick-add-field {
+	display: grid;
+	border: var(--qa-border-width) solid var(--qa-border);
+	border-radius: var(--qa-radius);
+	background: var(--qa-bg);
+}
+
+.waw-quick-add-field:focus-within {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-quick-add-mirror,
+.waw-quick-add-input {
+	grid-area: 1 / 1;
+	box-sizing: border-box;
+	margin: 0;
+	border: 0;
+	padding: var(--qa-pad-block) var(--qa-pad-inline);
+	font: inherit;
+	font-size: var(--qa-font-size);
+	line-height: var(--qa-line-height);
+	letter-spacing: normal;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	word-break: normal;
+	tab-size: 4;
+	min-width: 0;
+}
+
+.waw-quick-add-mirror {
+	color: var(--qa-ink);
+	pointer-events: none;
+}
+
+.waw-quick-add-input {
+	z-index: 1;
+	resize: none;
+	overflow: hidden;
+	background: transparent;
+	color: transparent;
+	caret-color: var(--qa-ink);
+	outline: none;
+}
+
+.waw-quick-add-toggle {
+	background-color: var(--waw-bg);
+	color: var(--waw-ink);
+	border: var(--waw-edge-width) solid var(--waw-edge);
+	cursor: pointer;
+}
+
+.waw-quick-add-toggle[aria-expanded="true"] {
+	border-color: var(--waw-edge-open);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.waw-quick-add-toggle:hover {
+		background-color: var(--waw-bg-hover);
+	}
+}
+
+/* After hover, so that pressed wins. */
+.waw-quick-add-toggle:active {
+	background-color: var(--waw-bg-active);
+}
+
+.waw-quick-add-toggle:focus-visible {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-quick-add-time:focus-visible {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-quick-add-input::selection {
+	color: var(--qa-ink);
+	background: var(--qa-selection);
+}

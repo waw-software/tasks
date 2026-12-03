@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { DeviceCredential } from "@waw/api-contract";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { pairingTokens } from "../db/schema.ts";
 import {
 	type AppDb,
@@ -9,6 +9,10 @@ import {
 } from "./device-store.ts";
 
 export const PAIRING_TTL_MS = 60 * 60 * 1000;
+export const PAIRING_OPEN_LIMIT = 10;
+export const PAIRING_PRUNE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** Serializes capped issuing; distinct from MIGRATION_LOCK_KEY (72_026_113) in src/db/database.ts. */
+export const PAIRING_CAP_LOCK_KEY = 72_026_114;
 
 // Drizzle puts the query parameters, the digest among them, into its error message.
 // Only the driver's error code is kept, so nothing sensitive reaches a log or a response.
@@ -29,6 +33,50 @@ export async function issuePairingToken(
 		.values({ tokenHash: hashDeviceToken(token), expiresAt })
 		.catch(hideQuery);
 	return { token, expiresAt };
+}
+
+/**
+ * Issues a pairing token unless PAIRING_OPEN_LIMIT links are already open, and prunes
+ * old rows. The advisory lock, held until commit, keeps concurrent calls from counting
+ * the same open links. Returns null at the limit.
+ * The count must see the previous lock holder's rows, so the isolation is not the default's.
+ */
+export function issueCappedPairingToken(
+	db: AppDb,
+	now?: Date,
+): Promise<{ token: string; expiresAt: Date } | null> {
+	return db.transaction(
+		async (tx) => {
+			await tx
+				.execute(sql`select pg_advisory_xact_lock(${PAIRING_CAP_LOCK_KEY})`)
+				.catch(hideQuery);
+			// Read after the lock: a wait neither shortens the new link nor leaves an old time.
+			const at = now ?? new Date();
+			const cutoff = new Date(at.getTime() - PAIRING_PRUNE_AFTER_MS);
+			await tx
+				.delete(pairingTokens)
+				.where(
+					or(
+						lt(pairingTokens.expiresAt, cutoff),
+						lt(pairingTokens.consumedAt, cutoff),
+					),
+				)
+				.catch(hideQuery);
+			const [row] = await tx
+				.select({ open: count() })
+				.from(pairingTokens)
+				.where(
+					and(
+						isNull(pairingTokens.consumedAt),
+						gt(pairingTokens.expiresAt, at),
+					),
+				)
+				.catch(hideQuery);
+			if ((row?.open ?? 0) >= PAIRING_OPEN_LIMIT) return null;
+			return issuePairingToken(tx, at);
+		},
+		{ isolationLevel: "read committed" },
+	);
 }
 
 /**

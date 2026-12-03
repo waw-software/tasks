@@ -36,14 +36,16 @@ Write a command to the control file, then wait for its line:
 
     echo "seed mixed" > packages/e2e/ios/sim-server.control
 
-| command                                                                           | result line                                                                                                              |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `up`, `up-no-today` (`["connect"]`), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                           |
-| `reset` (`TRUNCATE tasks`)                                                        | `reset tasks=0`                                                                                                          |
-| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)        | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
-| `tasks`                                                                           | `tasks open=<n> completed=<n>`                                                                                           |
-| `devices`                                                                         | `devices active=<n> revoked=<n>`                                                                                         |
-| `exit` (or SIGINT, SIGTERM, SIGHUP)                                               | `state exit`, then `stopped` after the cleanup                                                                           |
+| command                                                                                                                                     | result line                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-old` (`[]`), `down` (keeps the database)                | `state <name>`                                                                                                           |
+| `reset` (`TRUNCATE tasks`)                                                                                                                  | `reset tasks=0`                                                                                                          |
+| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)                                                                  | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
+| `tasks`                                                                                                                                     | `tasks open=<n> completed=<n>`                                                                                           |
+| `devices`                                                                                                                                   | `devices active=<n> revoked=<n>`                                                                                         |
+| `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound) | `parse-count n=<n>`                                                                                                      |
+| `last-task` (the newest task)                                                                                                               | `last-task title="…" dueDate=… dueTime=… recurrence=… priority=<n>` or `last-task none`                                  |
+| `exit` (or SIGINT, SIGTERM, SIGHUP)                                                                                                         | `state exit`, then `stopped` after the cleanup                                                                           |
 
 ## Mobile journey
 
@@ -66,8 +68,11 @@ To terminate the app, run the first line below; to relaunch it, run both:
 
 The actions are defined in [dev-routes.ts](../../../apps/mobile/src/dev/dev-routes.ts).
 `today-complete-first`, `today-show-completed`, `today-reopen-first` and `today-refresh` are
-added by P14. In the steps, `reset`, `seed …`, `tasks`, `up` and `up-no-today` are control
-commands; the other names are actions.
+added by P14. The quick-add actions are `quick-add-open`, `quick-add-type-sample` (types
+"Pay rent every 1st at 9:00 p1 #Home @money", one character per 120 ms), `quick-add-tomorrow`,
+`quick-add-p2` and `quick-add-submit`. In the steps, `reset`, `seed …`, `tasks`, `up`,
+`up-no-today`, `up-no-quick-add`, `parse-count` and `last-task` are control commands; the other
+names are actions.
 
 - J1: `reset`, `seed mixed`; launch the app (`xcrun simctl openurl <udid> exp://127.0.0.1:8081`)
   → Connect; `connect-local` → Today.
@@ -84,6 +89,30 @@ commands; the other names are actions.
 - J6 (AC-16 variants): `reset`, `seed done-before-due` (note the printed `stored completed_at`)
   → `today-refresh` → "Nothing left for today", no tomorrow sentence. `reset`, `seed empty` →
   `today-refresh` → "Nothing planned for today", no progress bar.
+
+## Quick-add journey
+
+Set `U=<udid>`, `C=packages/e2e/ios/sim-server.control` and `OUT=<a directory for the
+screenshots>`. After each command, wait for its line in the harness output. Take a screenshot
+with `xcrun simctl io $U screenshot $OUT/<name>.png`. Run an action with
+`xcrun simctl openurl $U exp://127.0.0.1:8081/--/dev/do/<action>`.
+
+- Q1: `echo reset > $C`; terminate and relaunch the app → Connect (`q1-connect`); `connect-local`
+  → Today with "Add task" (`q1-today`).
+- Q2: `echo parse-count > $C` → `n=0`; `quick-add-open` (`q2-open`); `quick-add-type-sample`; wait
+  at least 8 s; screenshot `q2-highlights`; `parse-count` → `n` of at least 1.
+- Q3: `quick-add-tomorrow`; `quick-add-p2` (`q3-manual`: chips Tomorrow, Every month on the 1st,
+  09:00, Priority 2); `quick-add-submit`; screenshot within 4 s (`q3-added`: "Added “Pay rent
+  #Home @money”."); `last-task` → `title="Pay rent #Home @money"`, `dueDate=<tomorrow>`,
+  `dueTime=09:00`, `recurrence=FREQ=MONTHLY;BYMONTHDAY=1`, `priority=2`; the harness shows
+  `server: POST /tasks -> 201`.
+- Q4: `up-no-quick-add` → `state up-no-quick-add`; terminate and relaunch the app (`check-again`
+  does nothing on a full shell) → the update screen lists "Quick add" (`q4-update`);
+  `continue-limited` (`q4-limited`); `parse-count` → note `N`; `quick-add-open`;
+  `quick-add-type-sample`; wait 8 s (`q4-plain`: no highlights or chips); `quick-add-submit`;
+  `parse-count` → still `N`; `last-task` → `title="Pay rent every 1st at 9:00 p1 #Home @money"`,
+  `dueDate=null`, `dueTime=null`, `recurrence=null`, `priority=4`.
+- Cleanup: as in "End of the journey" below.
 
 ### End of the journey
 
@@ -110,21 +139,51 @@ must name a loopback host and have no query or fragment. The script refuses whil
 or another cleanup runs. It exits 0 after `clean` (or a dry run), 1 after `incomplete` or a
 refusal, and 2 on a usage error.
 
-It removes the stale pid file and the control files. It acts on the rest only through an env
-file in the exact form the harness writes: it kills that run's orphan server, drops the
-database that holds the file's token, and removes the env file last. While the server or the
-database may remain (`DATABASE_URL` not set, for example), it keeps the env file, so you can
-run it again. It also keeps an env file in that form whose token no database holds
-(`DATABASE_URL` names the wrong server, or the database is already gone): once you are sure
-which, remove that file by hand.
+The pid file (mode 0600) holds the run record, one JSON line:
 
-It leaves, with a `left …` line, any other env file (the empty one of a harness killed before
-`ready` included: remove that one by hand), any other database, and a process on the env
-file's port that is not that run's server. A database or server whose env file is gone cannot
-be identified. To drop a listed database by hand, first check that no e2e run is active:
-its databases have the same name form.
+    {"pid":<harness pid>,"serverPid":<pid|null>,"database":"waw_e2e_<12 hex>"|null,"admin":"127.0.0.1:<port>"|null,"port":<server port>}
+
+`admin` is `null` unless `DATABASE_URL` names Postgres on loopback; its port is the port of
+`DATABASE_URL`, else `PGPORT`, else 5432. The harness rewrites the record, through
+`sim-server.pid.tmp` and a rename, after it creates its database and after each server start.
+The cleanup removes the control files, `sim-server.pid.tmp` and the stale pid file.
+
+When the record names a database, the cleanup uses it, with or without the env file. It acts
+only when `DATABASE_URL` is the record's admin server:
+
+- It stops at most one server, and only one it confirms is the run's: orphaned, started from
+  this checkout, with the record's port and database. If the recorded `serverPid` is not such
+  a server and more than one other process is, it stops none.
+- It drops only the record's database, and only when the admin role owns it. It lists every
+  other `waw_e2e_*` database, a restored copy of the run's included, as `left`.
+- It removes an env file in the harness's form with the record's port whose token the
+  record's database holds, once that database is gone.
+
+It keeps the pid file (last line `incomplete`) until that server and database are gone, so
+you can run it again. The harness refuses to start while the pid file exists.
+
+Without such a record (a record without a database, or an old pid file that holds only a
+number, which the cleanup still accepts), it acts only through an env file in the exact form
+the harness writes: it kills that run's orphan server, drops the database that holds the
+file's token, and removes the env file last. While the server or the database may remain
+(`DATABASE_URL` not set, for example), it keeps the env file, so you can run it again. It
+also keeps an env file in that form whose token no database holds (`DATABASE_URL` names the
+wrong server, or the database is already gone): once you are sure which, remove that file by
+hand. A run killed after it created its database but before the first rewrite of the record
+is therefore identified only through its env file.
+
+It leaves, with a `left …` line, any env file it does not remove for the reasons above (the
+empty one of a harness killed before `ready` included: remove that one by hand), any other
+database, and a process on the run's port that is not that run's server. Without a record
+that names them, a database or server whose env file is gone cannot be identified. To drop a
+listed database by hand, first check that no e2e run is active: its databases have the same
+name form.
 
     psql postgres://postgres:postgres@127.0.0.1:<port>/postgres -c 'DROP DATABASE "<name>" WITH (FORCE)'
+
+A cleanup that was interrupted, or raced by another one, can leave
+`sim-server.pid.stale-<pid>` holding the run record; that file is not git-ignored. When no
+harness and no cleanup runs, rename it to `sim-server.pid` and run the cleanup again.
 
 A process of the same user that replaces the env file between the script's last check and
 the removal can lose its file; the harness has the same window.
@@ -132,6 +191,8 @@ the removal can lose its file; the harness has the same window.
 ## Files the harness writes
 
 While it runs: `sim-server.pid` and `sim-server.control` (with `sim-server.control.taking`
-while it reads a command) in this directory, and the env file. Never commit them. The pid and
-control files are listed in the root `.gitignore`; they exist only while a run is active, or
-after a killed one until the cleanup.
+while it reads a command) in this directory, `sim-server.pid.tmp` there while it rewrites the
+pid file, and the env file. Never commit them. The pid and control files are listed in the
+root `.gitignore`; they exist only while a run is active, or after a killed one until the
+cleanup. `sim-server.pid.tmp` is not listed: a run killed during a rewrite can leave it as an
+untracked file, and the cleanup removes it.

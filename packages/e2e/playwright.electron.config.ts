@@ -12,9 +12,13 @@ if (!process.env.DATABASE_URL) {
 // artifact, and the output directory is a temporary one outside the upload path.
 export default defineConfig({
 	testDir: "tests",
+	// journeys that handle live tokens or pairing links
 	testMatch: [
 		"connect-electron.spec.ts",
+		"pair-phone-electron.spec.ts",
+		"pair-phone-web.spec.ts",
 		"pairing-electron.spec.ts",
+		"quick-add-electron.spec.ts",
 		"today-electron.spec.ts",
 		"update-electron.spec.ts",
 	],

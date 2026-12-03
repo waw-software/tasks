@@ -5,13 +5,19 @@ import {
 	capabilitiesFromHealth,
 	type HealthResponse,
 	needsServerUpdate,
+	type PairingBridge,
+	type QuickAddTasks,
 	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createBrowserPairing } from "../pair/browser-pairing.ts";
+import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
+import { pairingClock, usePairing } from "../pair/usePairing.ts";
+import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import { createBrowserTodayPort } from "../today/browser-port.ts";
-import { TodayScreen } from "../today/TodayScreen.tsx";
+import { hasQuickAdd, TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
@@ -70,12 +76,74 @@ const desktopRetryStyle: React.CSSProperties = {
  * Today; `null` never shows it.
  */
 export type ConnectFlowProps =
-	| { origin: string; adapter: WebConnectAdapter; tasks?: TasksBridge | null }
+	| {
+			origin: string;
+			adapter: WebConnectAdapter;
+			tasks?: TasksBridge | QuickAddTasks | null;
+			quickAddRequests?: QuickAddRequests;
+			pairing?: PairingBridge | null;
+	  }
 	| {
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
-			tasks?: TasksBridge | null;
+			tasks?: TasksBridge | QuickAddTasks | null;
+			quickAddRequests?: QuickAddRequests;
+			pairing?: PairingBridge | null;
 	  };
+
+function PairPhoneAction({
+	bridge,
+}: {
+	bridge: PairingBridge;
+}): React.JSX.Element {
+	const pairing = usePairing(bridge, pairingClock);
+	return (
+		<>
+			<Button
+				variant="secondary"
+				label="Pair a phone"
+				onPress={() => void pairing.issue()}
+			/>
+			<PairPhoneDialog pairing={pairing} />
+		</>
+	);
+}
+
+type Emitter = {
+	emit(): void;
+	subscribe(listener: () => void): () => void;
+	/** Drops a latched request. */
+	clear(): void;
+};
+
+/**
+ * Without a listener, one request is kept while `latchable.current` is true and
+ * handed to the next subscriber; otherwise it is dropped.
+ */
+function createEmitter(latchable: { readonly current: boolean }): Emitter {
+	const listeners = new Set<() => void>();
+	let pending = false;
+	return {
+		emit: () => {
+			if (listeners.size > 0) {
+				for (const listener of [...listeners]) listener();
+			} else pending = latchable.current;
+		},
+		subscribe: (listener) => {
+			listeners.add(listener);
+			if (pending) {
+				pending = false;
+				listener();
+			}
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		clear: () => {
+			pending = false;
+		},
+	};
+}
 
 export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	const { adapter } = props;
@@ -88,8 +156,35 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 				)
 			: null,
 	);
-	const tasks = props.tasks === undefined ? defaultTasks : props.tasks;
+	const tasks: TasksBridge | QuickAddTasks | null =
+		props.tasks === undefined ? defaultTasks : props.tasks;
+	const [defaultPairing] = useState<PairingBridge | null>(() =>
+		"origin" in props
+			? createBrowserPairing(props.origin, (url, init) =>
+					window.fetch(url, init),
+				)
+			: null,
+	);
+	const pairingPort =
+		props.pairing === undefined ? defaultPairing : props.pairing;
+	const latchable = useRef(false);
+	const [emitter] = useState(() => createEmitter(latchable));
+	const { quickAddRequests } = props;
+	useEffect(
+		() => quickAddRequests?.subscribe(emitter.emit),
+		[quickAddRequests, emitter],
+	);
 	const [screen, setScreen] = useState<Screen>({ name: "loading" });
+	// A request may be kept while the flow loads and until the shell's dialog host subscribes.
+	const shellQuickAdd =
+		screen.name === "shell" &&
+		tasks !== null &&
+		capabilitiesFromHealth(screen.health).hasCapability("today") &&
+		hasQuickAdd(tasks);
+	latchable.current = screen.name === "loading" || shellQuickAdd;
+	useEffect(() => {
+		if (screen.name !== "loading" && !shellQuickAdd) emitter.clear();
+	}, [screen.name, shellQuickAdd, emitter]);
 	const [pending, setPending] = useState<Action | null>(null);
 	// The newest action. A ref: a second press can come before the next render.
 	const latest = useRef<{ action: Action; done: boolean } | null>(null);
@@ -178,6 +273,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	function signOut(limited: boolean, health: HealthResponse) {
 		if (running() === "signOut") return;
 		setScreen({ name: "shell", limited, health });
+		if (tasks !== null && hasQuickAdd(tasks)) void tasks.cancelParse();
 		void run(
 			"signOut",
 			() => adapter.signOut(),
@@ -247,10 +343,30 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 					onContinue={() => continueLimited(screen.view.health)}
 				/>
 			);
-		case "shell":
+		case "shell": {
+			const { hasCapability } = capabilitiesFromHealth(screen.health);
+			const today = tasks !== null && hasCapability("today");
+			const quickAdd = tasks !== null && today && hasQuickAdd(tasks);
+			const pair = pairingPort !== null && hasCapability("quick-add");
 			return (
 				<Shell
 					limited={screen.limited}
+					{...(pair || quickAdd
+						? {
+								actions: (
+									<>
+										{pair ? <PairPhoneAction bridge={pairingPort} /> : null}
+										{quickAdd ? (
+											<Button
+												variant="primary"
+												label="Add task"
+												onPress={emitter.emit}
+											/>
+										) : null}
+									</>
+								),
+							}
+						: {})}
 					onSignOut={() => signOut(screen.limited, screen.health)}
 					signOutPending={pending === "signOut"}
 					{...(screen.signOutError
@@ -258,11 +374,23 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 						: {})}
 					onCheckAgain={() => void checkAgain()}
 				>
-					{tasks !== null &&
-					capabilitiesFromHealth(screen.health).hasCapability("today") ? (
-						<TodayScreen tasks={tasks} onUnauthorized={checkAgain} />
+					{tasks !== null && today ? (
+						<TodayScreen
+							tasks={tasks}
+							onUnauthorized={checkAgain}
+							{...(quickAdd
+								? {
+										quickAdd: {
+											hasCapability,
+											requests: emitter,
+											...(desktop ? { shortcutHint: true } : {}),
+										},
+									}
+								: {})}
+						/>
 					) : null}
 				</Shell>
 			);
+		}
 	}
 }

@@ -57,6 +57,8 @@ describe("task store", () => {
 		const task = await createTask(db, {
 			title: "Buy milk",
 			dueDate: "2026-11-30",
+			dueTime: null,
+			recurrence: null,
 			priority: 2,
 		});
 
@@ -67,6 +69,8 @@ describe("task store", () => {
 				),
 				title: "Buy milk",
 				dueDate: "2026-11-30",
+				dueTime: null,
+				recurrence: null,
 				priority: 2,
 			},
 		]);
@@ -75,11 +79,65 @@ describe("task store", () => {
 			title: "Buy milk",
 			priority: 2,
 			dueDate: "2026-11-30",
+			dueTime: null,
+			recurrence: null,
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
 		});
 		expect(tasks.priority.default).toBe(4);
 		expect(tasks.priority.notNull).toBe(true);
+	});
+
+	it("REQ-005 createTask stores dueTime and recurrence", async () => {
+		const timed = fakeDb(async () => [
+			{ ...row, dueTime: "09:00:00", recurrence: "FREQ=DAILY" },
+		]);
+
+		const task = await createTask(timed.db, {
+			title: "Buy milk",
+			dueDate: "2026-11-30",
+			dueTime: "09:00",
+			recurrence: "FREQ=DAILY",
+			priority: 2,
+		});
+
+		expect(timed.inserted).toStrictEqual([
+			{
+				id: expect.stringMatching(
+					/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+				),
+				title: "Buy milk",
+				dueDate: "2026-11-30",
+				dueTime: "09:00",
+				recurrence: "FREQ=DAILY",
+				priority: 2,
+			},
+		]);
+		expect(task).toStrictEqual({
+			id: taskId,
+			title: "Buy milk",
+			priority: 2,
+			dueDate: "2026-11-30",
+			dueTime: "09:00",
+			recurrence: "FREQ=DAILY",
+			completedAt: null,
+			createdAt: "2026-11-29T10:00:00.000Z",
+		});
+
+		const untimed = fakeDb(async () => [
+			{ ...row, dueTime: null, recurrence: null },
+		]);
+
+		const plain = await createTask(untimed.db, {
+			title: "Buy milk",
+			dueDate: "2026-11-30",
+			dueTime: null,
+			recurrence: null,
+			priority: 2,
+		});
+
+		expect(plain.dueTime).toBeNull();
+		expect(plain.recurrence).toBeNull();
 	});
 
 	it("REQ-004 setTaskCompleted on an unknown id returns null", async () => {
@@ -136,7 +194,13 @@ describe("task store", () => {
 		});
 
 		await expect(
-			createTask(db, { title: "Secret plan", dueDate: null, priority: 1 }),
+			createTask(db, {
+				title: "Secret plan",
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				priority: 1,
+			}),
 		).rejects.toThrow(/^task query failed \(23514\)$/);
 		await expect(setTaskCompleted(db, taskId, true)).rejects.toThrow(
 			/^task query failed \(23514\)$/,
