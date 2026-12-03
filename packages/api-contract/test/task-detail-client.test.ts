@@ -554,6 +554,44 @@ describe("task detail requests", () => {
 		},
 	);
 
+	it("REQ-003 AC-13 a complete reply over 64 KiB with nextOccurrence decodes", async () => {
+		// Two descriptions of 30,000 bytes each, a 500-"€" title and 20 labels of
+		// 64 characters each carry the reply past 65,536 bytes.
+		const labels = Array.from({ length: 20 }, (_, index) => ({
+			id: subtaskId(1000 + index),
+			name: `${index.toString().padStart(2, "0")}${"x".repeat(62)}`,
+			color: "amber",
+		}));
+		const heavy = {
+			...DONE_TASK,
+			title: "€".repeat(500),
+			description: "€".repeat(10_000),
+			labels,
+		};
+		const next = {
+			...NEXT_TASK,
+			title: heavy.title,
+			description: heavy.description,
+			labels,
+		};
+		const text = JSON.stringify({ ...heavy, nextOccurrence: next });
+		// "€" is 3 bytes in UTF-8: its length counts one, so two more each.
+		const euros = text.split("€").length - 1;
+		expect(text.length + 2 * euros).toBeGreaterThan(65_536);
+
+		await expect(
+			completeTask(
+				answering(textReply(200, text)),
+				null,
+				ORIGIN,
+				BEARER,
+				ID,
+				true,
+				"2026-11-22",
+			),
+		).resolves.toStrictEqual({ ok: true, value: { task: heavy, next } });
+	});
+
 	it("REQ-002 a detail reply over 64 KiB decodes", async () => {
 		const big = {
 			...DETAIL,
