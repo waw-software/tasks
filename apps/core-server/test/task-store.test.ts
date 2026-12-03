@@ -1,11 +1,24 @@
 import { TaskIdParamsSchema } from "@waw/api-contract";
 import type { SQL } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { PgDialect } from "drizzle-orm/pg-core";
 import Fastify from "fastify";
+import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import type { AppDb } from "../src/auth/device-store.js";
+import * as schema from "../src/db/schema.js";
 import { tasks } from "../src/db/schema.js";
-import { createTask, setTaskCompleted } from "../src/tasks/task-store.js";
+import { firstOccurrence } from "../src/quick-add/recurrence.js";
+import {
+	createTask,
+	createTaskFull,
+	deleteTask,
+	getTaskDetail,
+	type NewTaskFull,
+	setTaskCompleted,
+	type TaskChanges,
+	updateTask,
+} from "../src/tasks/task-store.js";
 
 const taskId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
 
@@ -48,6 +61,211 @@ function fakeDb(result: () => Promise<unknown[]>) {
 
 function render(fragment: unknown) {
 	return new PgDialect().sqlToQuery(fragment as SQL);
+}
+
+type Statement = { text: string; params: unknown[] };
+type Rows = Record<string, unknown>[];
+
+/** Records every statement; `respond` gives its rows as objects whose key ORDER is the selection order. */
+function sqlDb(respond: (s: Statement) => Rows = () => []) {
+	const statements: Statement[] = [];
+	const client = {
+		query: async (
+			config: { text: string; rowMode?: string },
+			params: unknown[] = [],
+		) => {
+			const statement = { text: config.text, params };
+			statements.push(statement);
+			const rows = respond(statement);
+			return {
+				rows:
+					config.rowMode === "array" ? rows.map((r) => Object.values(r)) : rows,
+				rowCount: rows.length,
+			};
+		},
+	};
+	const db: AppDb = drizzle({ client: client as unknown as Pool, schema });
+	return { db, statements };
+}
+
+/** A task row in the schema column order, with driver values. */
+function taskRow(overrides: Record<string, unknown> = {}) {
+	return {
+		id: taskId,
+		title: "Buy milk",
+		priority: 4,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		completedAt: null,
+		createdAt: "2026-11-29T10:00:00.000Z",
+		updatedAt: "2026-11-29T10:00:00.000Z",
+		description: null,
+		parentId: null,
+		position: 0,
+		deletedAt: null,
+		nextOccurrenceId: null,
+		recurrenceAnchor: null,
+		...overrides,
+	};
+}
+
+function lockTargets(statements: Statement[]) {
+	return statements
+		.filter((s) => s.text.endsWith(" for update"))
+		.map(
+			(s) =>
+				`${/"parent_id" = \$1/.test(s.text) ? "children" : "row"}:${s.params[0]}`,
+		);
+}
+
+function assignments(clause: string, params: unknown[]) {
+	const result: Record<string, unknown> = {};
+	for (const [, column, value] of clause.matchAll(
+		/"(\w+)" = ([^,]+?)(?:,|$)/g,
+	)) {
+		const text = (value ?? "").trim();
+		const param = /^\$(\d+)$/.exec(text);
+		result[column ?? ""] = param ? params[Number(param[1]) - 1] : text;
+	}
+	return result;
+}
+
+/** The `set` clause of an update as { column: value }. */
+function setOf(statement: Statement) {
+	const clause = /^update "tasks" set (.*?)(?: where .*)?$/s.exec(
+		statement.text,
+	)?.[1];
+	return assignments(clause ?? "", statement.params);
+}
+
+/** The first row of an insert as { column: value }. */
+function insertOf(statement: Statement) {
+	const match = /^insert into "\w+" \((.*?)\) values \((.*?)\)/s.exec(
+		statement.text,
+	);
+	const columns = (match?.[1] ?? "")
+		.split(", ")
+		.map((c) => c.replaceAll('"', ""));
+	const values = (match?.[2] ?? "").split(", ");
+	const result: Record<string, unknown> = {};
+	columns.forEach((column, index) => {
+		const text = (values[index] ?? "").trim();
+		const param = /^\$(\d+)$/.exec(text);
+		result[column] = param ? statement.params[Number(param[1]) - 1] : text;
+	});
+	return result;
+}
+
+const P = "11111111-1111-4111-8111-111111111111";
+const S = "22222222-2222-4222-8222-222222222222";
+const G = "33333333-3333-4333-8333-333333333333";
+const labelOne = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const labelTwo = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+type World = {
+	rows?: Record<string, Record<string, unknown>>;
+	children?: Rows;
+	slots?: { live: number; last: number };
+	inserted?: Record<string, unknown>;
+	labelRows?: Rows;
+	linkRows?: Rows;
+	counts?: Rows;
+	items?: Rows;
+};
+
+/** Answers the store's statements by their text, from the rows of a small world. */
+function world(w: World) {
+	let labelSelects = 0;
+	return (s: Statement): Rows => {
+		const { text, params } = s;
+		if (/pg_advisory_xact_lock/.test(text)) {
+			return [];
+		}
+		if (/^select .*from "labels"/s.test(text)) {
+			if (/count\(/.test(text)) {
+				return [{ count: 0 }];
+			}
+			labelSelects += 1;
+			return labelSelects === 1 ? [] : (w.labelRows ?? []);
+		}
+		if (/^select .*from "task_labels"/s.test(text)) {
+			return w.linkRows ?? [];
+		}
+		if (/^select .*from "tasks"/s.test(text)) {
+			if (/coalesce\(max/.test(text)) {
+				return w.slots ? [w.slots] : [];
+			}
+			if (/group by/.test(text)) {
+				return w.counts ?? [];
+			}
+			if (/order by .*position/.test(text)) {
+				return w.items ?? [];
+			}
+			if (text.endsWith(" for update") && /"parent_id" = \$1/.test(text)) {
+				return w.children ?? [];
+			}
+			const found = w.rows?.[String(params[0])];
+			return found ? [found] : [];
+		}
+		if (/^insert into "tasks"/.test(text)) {
+			return w.inserted ? [w.inserted] : [];
+		}
+		if (/^update "tasks" .* returning /s.test(text)) {
+			const found = w.rows?.[String(params.at(-1))];
+			return found ? [found] : [];
+		}
+		return [];
+	};
+}
+
+function mainUpdate(statements: Statement[]) {
+	return statements.find(
+		(s) => /^update "tasks" set/.test(s.text) && s.text.includes(" returning "),
+	);
+}
+
+/** Statements that write: none may be sent when a call is refused. */
+function writes(statements: Statement[]) {
+	return statements
+		.map((s) => s.text)
+		.filter((text) => /^(insert|update|delete)\b/.test(text));
+}
+
+const DELETED = "2026-11-30T08:00:00.000Z";
+
+/** A database holding one deleted task: a select shows it only when it does not filter on deleted_at. */
+function deletedTask(deleted: Record<string, unknown>) {
+	return (s: Statement): Rows =>
+		/^select .*from "tasks"/s.test(s.text) &&
+		!s.text.includes('"deleted_at" is null')
+			? [deleted]
+			: [];
+}
+
+function tasksInsert(statements: Statement[]) {
+	return statements.find((s) => /^insert into "tasks"/.test(s.text));
+}
+
+const subtaskDefaults: NewTaskFull = {
+	title: "Pack",
+	dueDate: null,
+	dueTime: null,
+	recurrence: null,
+	priority: 4,
+	description: null,
+	labels: [],
+	parentId: null,
+};
+
+async function update(
+	rows: NonNullable<World["rows"]>,
+	id: string,
+	changes: TaskChanges,
+) {
+	const { db, statements } = sqlDb(world({ rows }));
+	const result = await updateTask(db, id, changes, "2026-12-01");
+	return { result, statements };
 }
 
 describe("task store", () => {
@@ -114,6 +332,7 @@ describe("task store", () => {
 				dueDate: "2026-11-30",
 				dueTime: "09:00",
 				recurrence: "FREQ=DAILY",
+				recurrenceAnchor: "2026-11-30",
 				priority: 2,
 			},
 		]);
@@ -232,5 +451,488 @@ describe("task store", () => {
 		} finally {
 			await server.close();
 		}
+	});
+});
+
+describe("task store, task detail", () => {
+	it("REQ-002 createTaskFull writes description, labels and parentId", async () => {
+		const top = sqlDb(
+			world({
+				inserted: taskRow({ description: "Notes" }),
+				labelRows: [
+					{ id: labelOne, name: "Money", color: "green" },
+					{ id: labelTwo, name: "Home", color: "blue" },
+				],
+			}),
+		);
+
+		const created = await createTaskFull(top.db, {
+			...subtaskDefaults,
+			title: "Buy milk",
+			description: "Notes",
+			labels: ["Money", "money", "Home"],
+		});
+
+		const insert = tasksInsert(top.statements);
+		expect(insert && insertOf(insert)).toMatchObject({
+			description: "Notes",
+			parent_id: null,
+		});
+		const newId = insert ? insertOf(insert).id : undefined;
+		const links = top.statements.find((s) =>
+			/^insert into "task_labels"/.test(s.text),
+		);
+		expect(links?.params).toEqual([newId, labelOne, newId, labelTwo]);
+		expect(created).toMatchObject({
+			description: "Notes",
+			labels: [
+				{ id: labelTwo, name: "Home", color: "blue" },
+				{ id: labelOne, name: "Money", color: "green" },
+			],
+		});
+
+		const sub = sqlDb(
+			world({
+				rows: { [P]: taskRow({ id: P }) },
+				slots: { live: 2, last: 5 },
+				inserted: taskRow({ parentId: P, position: 6 }),
+			}),
+		);
+
+		const subtask = await createTaskFull(sub.db, {
+			...subtaskDefaults,
+			parentId: P,
+		});
+
+		const subInsert = tasksInsert(sub.statements);
+		expect(subInsert && insertOf(subInsert)).toMatchObject({
+			parent_id: P,
+			position: 6,
+		});
+		expect(subtask).toMatchObject({ parentId: P });
+	});
+
+	it("REQ-002 AC-09 a subtask of a subtask is refused", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({ id: P, parentId: G }),
+					[G]: taskRow({ id: G }),
+				},
+			}),
+		);
+
+		const result = await createTaskFull(db, {
+			...subtaskDefaults,
+			parentId: P,
+		});
+
+		expect(result).toStrictEqual({ refused: "parent-is-subtask" });
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("a subtask with dueDate is refused", async () => {
+		const { db, statements } = sqlDb(world({}));
+
+		const result = await createTaskFull(db, {
+			...subtaskDefaults,
+			parentId: P,
+			dueDate: "2026-12-01",
+		});
+
+		expect(result).toStrictEqual({
+			refused: "subtask-field",
+			field: "dueDate",
+		});
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("the 101st subtask is refused", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [P]: taskRow({ id: P }) },
+				slots: { live: 100, last: 100 },
+			}),
+		);
+
+		const result = await createTaskFull(db, {
+			...subtaskDefaults,
+			parentId: P,
+		});
+
+		expect(result).toStrictEqual({ refused: "too-many-subtasks" });
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("AC-11 updateTask dueTime null keeps dueDate", async () => {
+		const { statements } = await update(
+			{
+				[taskId]: taskRow({ dueDate: "2026-12-01", dueTime: "09:00:00" }),
+			},
+			taskId,
+			{ dueTime: null },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: "2026-12-01",
+			due_time: null,
+			recurrence: null,
+			updated_at: "now()",
+		});
+	});
+
+	it("dueDate null clears time, recurrence and anchor", async () => {
+		const { statements } = await update(
+			{
+				[taskId]: taskRow({
+					dueDate: "2026-12-01",
+					dueTime: "09:00:00",
+					recurrence: "FREQ=DAILY",
+					recurrenceAnchor: "2026-12-01",
+				}),
+			},
+			taskId,
+			{ dueDate: null },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: null,
+			due_time: null,
+			recurrence: null,
+			recurrence_anchor: null,
+		});
+	});
+
+	it("recurrence without date refused", async () => {
+		const { result, statements } = await update(
+			{ [taskId]: taskRow() },
+			taskId,
+			{ recurrence: "FREQ=DAILY" },
+		);
+
+		expect(result).toStrictEqual({
+			refused: "recurrence-needs-date",
+			field: "recurrence",
+		});
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("a BYDAY rule moves the date forward to the weekday", async () => {
+		const { statements } = await update(
+			{ [taskId]: taskRow({ dueDate: "2026-12-02" }) },
+			taskId,
+			{ recurrence: "FREQ=WEEKLY;BYDAY=FR" },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: "2026-12-04",
+			recurrence_anchor: "2026-12-04",
+		});
+	});
+
+	it("a BYDAY rule with no date on the pattern before 9999-12-31 throws and writes nothing", async () => {
+		expect(firstOccurrence("FREQ=WEEKLY;BYDAY=MO", "9999-12-31")).toBeNull();
+		const { db, statements } = sqlDb(
+			world({ rows: { [taskId]: taskRow({ dueDate: "9999-12-31" }) } }),
+		);
+
+		await expect(
+			updateTask(
+				db,
+				taskId,
+				{ recurrence: "FREQ=WEEKLY;BYDAY=MO" },
+				"2026-12-01",
+			),
+		).rejects.toThrow("recurrence has no date on or after the due date");
+
+		expect(writes(statements)).toEqual([]);
+		expect(statements.map((s) => s.text)).toContain("rollback");
+	});
+
+	it("a subtask accepts only title", async () => {
+		const { result, statements } = await update(
+			{
+				[P]: taskRow({ id: P }),
+				[S]: taskRow({ id: S, parentId: P }),
+			},
+			S,
+			{ priority: 1 },
+		);
+
+		expect(result).toStrictEqual({
+			refused: "subtask-field",
+			field: "priority",
+		});
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("T6 a write to a subtask bumps the parent's updated_at", async () => {
+		const { statements } = await update(
+			{
+				[P]: taskRow({ id: P }),
+				[S]: taskRow({ id: S, parentId: P }),
+			},
+			S,
+			{ title: "x" },
+		);
+
+		const touch = statements.find((s) =>
+			/^update "tasks" set "updated_at" = now\(\) where "tasks"."id" = \$1$/.test(
+				s.text,
+			),
+		);
+		expect(touch?.params).toEqual([P]);
+	});
+
+	it("T11 deleteTask marks the task and its subtasks; a second delete is false", async () => {
+		const first = sqlDb(
+			world({
+				rows: { [taskId]: taskRow() },
+				children: [taskRow({ id: S, parentId: taskId })],
+			}),
+		);
+
+		expect(await deleteTask(first.db, taskId)).toBe(true);
+
+		const marked = first.statements.find((s) =>
+			/^update "tasks" set/.test(s.text),
+		);
+		expect(marked && setOf(marked)).toMatchObject({ deleted_at: "now()" });
+		expect(marked?.params).toEqual([taskId, taskId]);
+		expect(marked?.text).toContain("parent_id");
+		expect(marked?.text).toContain('deleted_at" is null');
+
+		const second = sqlDb(deletedTask(taskRow({ deletedAt: DELETED })));
+
+		expect(await deleteTask(second.db, taskId)).toBe(false);
+		expect(writes(second.statements)).toEqual([]);
+	});
+
+	it("REQ-003 AC-13 createTask and createTaskFull with recurrence set recurrence_anchor = dueDate", async () => {
+		const chain = fakeDb(async () => [
+			{
+				...row,
+				dueDate: "2026-12-01",
+				dueTime: null,
+				recurrence: "FREQ=DAILY",
+				recurrenceAnchor: "2026-12-01",
+			},
+		]);
+
+		await createTask(chain.db, {
+			title: "Buy milk",
+			dueDate: "2026-12-01",
+			dueTime: null,
+			recurrence: "FREQ=DAILY",
+			priority: 2,
+		});
+
+		expect(chain.inserted[0]).toMatchObject({
+			recurrence: "FREQ=DAILY",
+			recurrenceAnchor: "2026-12-01",
+		});
+
+		const full = sqlDb(
+			world({
+				inserted: taskRow({
+					dueDate: "2026-12-01",
+					recurrence: "FREQ=DAILY",
+					recurrenceAnchor: "2026-12-01",
+				}),
+			}),
+		);
+
+		await createTaskFull(full.db, {
+			...subtaskDefaults,
+			dueDate: "2026-12-01",
+			recurrence: "FREQ=DAILY",
+		});
+
+		const insert = tasksInsert(full.statements);
+		expect(insert && insertOf(insert)).toMatchObject({
+			recurrence_anchor: "2026-12-01",
+		});
+	});
+
+	it("a PATCH of dueDate on a recurring task resets the anchor to the new date", async () => {
+		const { statements } = await update(
+			{
+				[taskId]: taskRow({
+					dueDate: "2026-01-31",
+					recurrence: "FREQ=MONTHLY",
+					recurrenceAnchor: "2026-01-31",
+				}),
+			},
+			taskId,
+			{ dueDate: "2026-12-10" },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: "2026-12-10",
+			recurrence_anchor: "2026-12-10",
+		});
+	});
+
+	it("a PATCH of recurrence sets the anchor to the resulting dueDate (after a BYDAY move)", async () => {
+		const { statements } = await update(
+			{ [taskId]: taskRow({ dueDate: "2026-12-02" }) },
+			taskId,
+			{ recurrence: "FREQ=WEEKLY;BYDAY=MO" },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			due_date: "2026-12-07",
+			recurrence_anchor: "2026-12-07",
+		});
+	});
+
+	it("a PATCH of title keeps the anchor", async () => {
+		const { statements } = await update(
+			{
+				[taskId]: taskRow({
+					dueDate: "2026-12-01",
+					recurrence: "FREQ=DAILY",
+					recurrenceAnchor: "2026-12-01",
+				}),
+			},
+			taskId,
+			{ title: "Renamed" },
+		);
+
+		const main = mainUpdate(statements);
+		expect(Object.keys(main ? setOf(main) : {}).sort()).toEqual([
+			"title",
+			"updated_at",
+		]);
+	});
+
+	it("clearing recurrence clears the anchor", async () => {
+		const { statements } = await update(
+			{
+				[taskId]: taskRow({
+					dueDate: "2026-12-01",
+					recurrence: "FREQ=DAILY",
+					recurrenceAnchor: "2026-12-01",
+				}),
+			},
+			taskId,
+			{ recurrence: null },
+		);
+
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			recurrence: null,
+			recurrence_anchor: null,
+			due_date: "2026-12-01",
+		});
+	});
+
+	it("T12 a subtask update locks the parent before the subtask", async () => {
+		const { statements } = await update(
+			{
+				[P]: taskRow({ id: P }),
+				[S]: taskRow({ id: S, parentId: P }),
+			},
+			S,
+			{ title: "x" },
+		);
+
+		expect(lockTargets(statements)).toEqual([`row:${P}`, `row:${S}`]);
+	});
+
+	it("deleting a top-level task locks it before its subtasks", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow() },
+				children: [taskRow({ id: S, parentId: taskId })],
+			}),
+		);
+
+		await deleteTask(db, taskId);
+
+		expect(lockTargets(statements)).toEqual([
+			`row:${taskId}`,
+			`children:${taskId}`,
+		]);
+		const children = statements.find(
+			(s) => s.text.endsWith(" for update") && /"parent_id" = \$1/.test(s.text),
+		);
+		expect(children?.text).toContain('"deleted_at" is null');
+		expect(children?.text).toMatch(/order by "id" for update$/);
+	});
+
+	it("a subtask create locks the parent", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [P]: taskRow({ id: P }) },
+				slots: { live: 0, last: 0 },
+				inserted: taskRow({ parentId: P, position: 1 }),
+			}),
+		);
+
+		await createTaskFull(db, { ...subtaskDefaults, parentId: P });
+
+		expect(lockTargets(statements)).toEqual([`row:${P}`]);
+		const lock = statements.findIndex((s) => s.text.endsWith(" for update"));
+		const insert = statements.findIndex((s) =>
+			/^insert into "tasks"/.test(s.text),
+		);
+		expect(lock).toBeGreaterThanOrEqual(0);
+		expect(lock).toBeLessThan(insert);
+	});
+
+	it("getTaskDetail returns labels, subtask counts and items, and nextDueDate null", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [P]: taskRow({ id: P, title: "Trip" }) },
+				linkRows: [{ taskId: P, id: labelOne, name: "Home", color: "blue" }],
+				counts: [{ parentId: P, done: 1, total: 2 }],
+				items: [
+					taskRow({
+						id: S,
+						title: "Pack",
+						parentId: P,
+						position: 1,
+						completedAt: "2026-11-30T08:00:00.000Z",
+					}),
+					taskRow({ id: G, title: "Book", parentId: P, position: 2 }),
+				],
+			}),
+		);
+
+		const detail = await getTaskDetail(db, P, "2026-12-04");
+
+		expect(detail).toMatchObject({
+			id: P,
+			labels: [{ id: labelOne, name: "Home", color: "blue" }],
+			subtasks: { done: 1, total: 2 },
+			nextDueDate: null,
+		});
+		expect(detail?.subtaskItems.map((item) => item.id)).toEqual([S, G]);
+
+		const live = '"deleted_at" is null';
+		const lookup = statements.find(
+			(s) =>
+				/^select .* from "tasks"/s.test(s.text) &&
+				!/group by|order by/.test(s.text),
+		);
+		const counted = statements.find((s) => /group by/.test(s.text));
+		const listed = statements.find((s) => /order by .*position/.test(s.text));
+		expect(lookup?.text).toContain(live);
+		expect(counted?.text).toContain(live);
+		expect(listed?.text).toContain(live);
+
+		const unknown = sqlDb(() => []);
+
+		expect(await getTaskDetail(unknown.db, P, "2026-12-04")).toBeNull();
+
+		const deleted = sqlDb(deletedTask(taskRow({ id: P, deletedAt: DELETED })));
+
+		expect(await getTaskDetail(deleted.db, P, "2026-12-04")).toBeNull();
 	});
 });
