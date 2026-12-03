@@ -84,7 +84,7 @@ describe("POST /parse", () => {
 	function send(
 		target: FastifyInstance,
 		headers: Record<string, string>,
-		payload: string | object,
+		payload: string | object | Buffer,
 	) {
 		return target.inject({
 			method: "POST",
@@ -141,6 +141,84 @@ describe("POST /parse", () => {
 		});
 		// Fastify parses the body of an unknown route too: the header shows /parse answered.
 		expect(res.headers["cache-control"]).toBe("no-store");
+	});
+
+	/** A /parse body with raw bytes inside `text`: a JS string cannot carry them. */
+	function textWithBytes(bytes: number[]): Buffer {
+		return Buffer.concat([
+			Buffer.from('{"text":"a'),
+			Buffer.from(bytes),
+			Buffer.from('","date":"2026-11-22"}'),
+		]);
+	}
+
+	const invalidJsonBody = {
+		statusCode: 400,
+		code: "FST_ERR_CTP_INVALID_JSON_BODY",
+		error: "Bad Request",
+		message:
+			"Body is not valid JSON but content-type is set to 'application/json'",
+	};
+
+	it.each<[string, number[], string]>([
+		["a lone 0xFF", [0xff], "application/json"],
+		["an overlong C0 80", [0xc0, 0x80], "application/json"],
+		["a CESU-8 surrogate ED A0 80", [0xed, 0xa0, 0x80], "application/json"],
+		["a truncated E2 82", [0xe2, 0x82], "application/json"],
+		["0xE9 declared latin1", [0xe9], "application/json; charset=latin1"],
+	])(
+		"REQ-005 #84 POST /parse 400 FST_ERR_CTP_INVALID_JSON_BODY for invalid UTF-8: %s",
+		async (_name, bytes, contentType) => {
+			const res = await send(
+				await start(fakeDb().db),
+				{ ...bearer, "content-type": contentType },
+				textWithBytes(bytes),
+			);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toStrictEqual(invalidJsonBody);
+			expect(res.headers["cache-control"]).toBe("no-store");
+		},
+	);
+
+	it("REQ-005 #84 POST /parse refuses only invalid UTF-8: valid text and the BOM rules stay", async () => {
+		const target = await start(fakeDb().db);
+		const headers = { ...bearer, ...json };
+		const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+
+		const refused = await send(target, headers, textWithBytes([0xff]));
+
+		expect(refused.statusCode).toBe(400);
+		expect(refused.json()).toStrictEqual(invalidJsonBody);
+
+		for (const text of ["Купити молоко 😀", "a\u{FFFD}b"]) {
+			const res = await send(
+				target,
+				headers,
+				Buffer.from(JSON.stringify({ text, date: "2026-11-22" })),
+			);
+
+			expect(res.statusCode, text).toBe(200);
+			expect(res.json().text, text).toBe(text);
+		}
+
+		const oneBom = await send(
+			target,
+			headers,
+			Buffer.concat([bom, Buffer.from(JSON.stringify(valid))]),
+		);
+
+		expect(oneBom.statusCode).toBe(200);
+
+		// Only one BOM is stripped, as before.
+		const twoBoms = await send(
+			target,
+			headers,
+			Buffer.concat([bom, bom, Buffer.from(JSON.stringify(valid))]),
+		);
+
+		expect(twoBoms.statusCode).toBe(400);
+		expect(twoBoms.json().code).toBe("FST_ERR_CTP_INVALID_JSON_BODY");
 	});
 
 	it("REQ-005 400 FST_ERR_CTP_EMPTY_JSON_BODY for an empty body", async () => {
