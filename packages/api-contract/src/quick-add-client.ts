@@ -1,5 +1,10 @@
 // The pure view logic of quick add for every app: highlights, chips, the task to save and
 // the schedule text of a row. No TypeBox at runtime: the types come from today-client.
+import {
+	checkLabelName,
+	LABELS_PER_TASK_MAX,
+	mergeLabelNames,
+} from "./task-fields.js";
 import { checkTaskTitle, type TitleError } from "./task-title.js";
 import type {
 	NewTaskInput,
@@ -118,6 +123,8 @@ export type ManualFields = {
 	dueDate?: string | "none";
 	dueTime?: string | "none";
 	priority?: 1 | 2 | 3 | 4;
+	labels?: string[];
+	recurrence?: string | "none";
 };
 
 /** Text with each removed span replaced by a space, words joined by one space. */
@@ -199,8 +206,19 @@ export function taskInputOf(
 		!quickAdd || manual.dueTime === "none" || dueDate === null
 			? null
 			: (manual.dueTime ?? parsedTime);
-	const recurrence = !quickAdd || manual.dueDate === "none" ? null : parsedRule;
+	const recurrence =
+		!quickAdd || dueDate === null || manual.recurrence === "none"
+			? null
+			: (manual.recurrence ?? parsedRule);
 	const priority = manual.priority ?? parsedPriority;
+	const labels = shown.has("label")
+		? mergeLabelNames(
+				[
+					...(parsed !== null && has("label") ? parsed.labels : []),
+					...(manual.labels ?? []),
+				].filter((name) => checkLabelName(name).ok),
+			).slice(0, LABELS_PER_TASK_MAX)
+		: [];
 
 	return {
 		title,
@@ -208,7 +226,17 @@ export function taskInputOf(
 		...(dueTime === null ? {} : { dueTime }),
 		...(recurrence === null ? {} : { recurrence }),
 		...(priority === null ? {} : { priority }),
+		...(labels.length === 0 ? {} : { labels }),
 	};
+}
+
+/** The placeholder hint of quick add for the kinds this server and app understand. */
+export function quickAddHint(o: {
+	labels: boolean;
+	projects: boolean;
+	desktop: boolean;
+}): string {
+	return `Type it the way you say it: dates, p1 to p4${o.projects ? ", #project" : ""}${o.labels ? ", @label" : ""}.${o.desktop ? " The shortcut works from any app while WAW Tasks is running." : ""}`;
 }
 
 const PLAIN_RULES = new Map<string, string>([
