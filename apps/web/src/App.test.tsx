@@ -495,6 +495,34 @@ test("REQ-007 AC-28 App: with the desktop bridge the window shows Connect and ca
 	expect(fetch).not.toHaveBeenCalled();
 });
 
+test("REQ-010 AC-34 App: a desktop preload whose tasks lack the quick-add calls gets the shell without Add task", async () => {
+	const fetch = vi.fn();
+	vi.stubGlobal("fetch", fetch);
+	const connect = {
+		load: vi.fn(async () => desktopView(["connect", "today", "quick-add"])),
+		submit: vi.fn(async () => desktopView([])),
+		recheck: vi.fn(async () => desktopView([])),
+		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
+		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
+		probe: vi.fn(async () => desktopView(["connect", "today", "quick-add"])),
+	} satisfies DesktopBridge["connect"];
+	const tasks = {
+		today: vi.fn(),
+		setCompleted: vi.fn(),
+	};
+	vi.stubGlobal("wawDesktop", { connect, tasks });
+
+	await act(async () => {
+		render(<App />);
+	});
+
+	expect(levelOneHeading()).toBe("WAW Tasks");
+	expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeNull();
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	expect(tasks.today).not.toHaveBeenCalled();
+	expect(fetch).not.toHaveBeenCalled();
+});
+
 test("REQ-007 AC-28 desktop flow writes nothing to renderer storage", async () => {
 	stubDesktopBridge();
 	const expectNothingStored = () => {
