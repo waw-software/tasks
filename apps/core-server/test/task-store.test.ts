@@ -83,6 +83,10 @@ describe("task store", () => {
 			recurrence: null,
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
 		});
 		expect(tasks.priority.default).toBe(4);
 		expect(tasks.priority.notNull).toBe(true);
@@ -122,6 +126,10 @@ describe("task store", () => {
 			recurrence: "FREQ=DAILY",
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
 		});
 
 		const untimed = fakeDb(async () => [

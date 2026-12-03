@@ -1,4 +1,4 @@
-import { CreateTaskBodySchema } from "@waw/api-contract";
+import { CreateLabelBodySchema, CreateTaskBodySchema } from "@waw/api-contract";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
@@ -144,6 +144,10 @@ describe("task write routes", () => {
 			recurrence: null,
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(inserted[0]).toEqual({
@@ -720,6 +724,10 @@ describe("task write routes", () => {
 			recurrence: null,
 			completedAt: null,
 			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
 		});
 		expect(inserted[0]).toEqual({
 			id: expect.any(String),
@@ -729,6 +737,74 @@ describe("task write routes", () => {
 			recurrence: null,
 			priority: 4,
 		});
+	});
+
+	it("REQ-005 POST /tasks answers description null, parentId null, labels [] and subtasks {0,0}", async () => {
+		const { db } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Plan",
+			dueDate: "2026-12-01",
+			dueTime: "09:30",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			priority: 2,
+		});
+
+		expect(res.statusCode).toBe(201);
+		expect(res.json()).toStrictEqual({
+			id: expect.stringMatching(uuid),
+			title: "Plan",
+			priority: 2,
+			dueDate: "2026-12-01",
+			dueTime: "09:30",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			completedAt: null,
+			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
+		});
+	});
+
+	it("REQ-005 complete and uncomplete answer the four default keys", async () => {
+		const { db, seed } = fakeDb();
+		seed(taskId);
+		const target = await start(db);
+
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(target, `/tasks/${taskId}/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(200);
+			expect(res.json(), action).toMatchObject({
+				description: null,
+				parentId: null,
+				labels: [],
+				subtasks: { done: 0, total: 0 },
+			});
+		}
+	});
+
+	it("REQ-002 the server's validator applies the label name pattern", async () => {
+		const probe = Fastify();
+		probe.post("/probe", { schema: { body: CreateLabelBodySchema } }, () => ({
+			ok: true,
+		}));
+
+		const valid = await probe.inject({
+			method: "POST",
+			url: "/probe",
+			payload: { name: "Ünïcode_1-x" },
+		});
+		const spaced = await probe.inject({
+			method: "POST",
+			url: "/probe",
+			payload: { name: "has space" },
+		});
+		await probe.close();
+
+		expect(valid.statusCode).toBe(200);
+		expect(spaced.statusCode).toBe(400);
 	});
 
 	it("REQ-002 AC-11 dueTime without dueDate is 400", async () => {
