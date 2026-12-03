@@ -92,17 +92,13 @@ export type WebConnectAdapter = ConnectAdapter & {
 
 export type ServerProbe = { serverUrl: string; health: HealthResponse };
 
-/** Task calls bound to the active credential: no token crosses this boundary. */
+/** Task calls bound to the active credential, the quick-add calls included: no token crosses this boundary. */
 export type TasksBridge = {
 	today(query: { date: string; tz: string }): Promise<ConnectResult<TodayData>>;
 	setCompleted(
 		id: string,
 		completed: boolean,
 	): Promise<ConnectResult<TaskView>>;
-};
-
-/** The task calls plus the quick-add calls: parse a sentence, cancel the parse, create a task. */
-export type QuickAddTasks = TasksBridge & {
 	/** Aborts this bridge's in-flight parse first; that one resolves {ok:false,error:"unreachable"} at once. */
 	parse(body: {
 		text: string;
@@ -123,7 +119,7 @@ export type DesktopBridge = {
 		probe(text: string): Promise<ConnectResult<ServerProbe>>;
 	};
 	/** Absent on a preload without task calls. */
-	tasks?: QuickAddTasks;
+	tasks?: TasksBridge;
 	/** Absent on a preload without pairing. */
 	pairing?: PairingBridge;
 	/**

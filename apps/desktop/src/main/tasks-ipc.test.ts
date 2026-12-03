@@ -1,4 +1,4 @@
-import type { QuickAddTasks } from "@waw/api-contract/connect";
+import type { TasksBridge } from "@waw/api-contract/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TASKS_CHANNELS, type TasksMethod } from "../preload/channels";
 import { createDesktopConnection } from "./connection";
@@ -75,7 +75,7 @@ function loggingTasks() {
 		answers.set(method, value);
 		return Promise.resolve(value as T);
 	}
-	const tasks: QuickAddTasks = {
+	const tasks: TasksBridge = {
 		today: (query) => answer("today", query),
 		setCompleted: (id, completed) => answer("setCompleted", id, completed),
 		parse: (body) => answer("parse", body),

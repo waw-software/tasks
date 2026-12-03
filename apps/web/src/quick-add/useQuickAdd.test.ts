@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ConnectResult, QuickAddTasks } from "@waw/api-contract/connect";
+import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import type {
 	ManualFields,
 	NewTaskInput,
@@ -113,7 +113,7 @@ function fakeTasks() {
 		return call.promise;
 	});
 	const cancelParse = vi.fn(async () => {});
-	const tasks: QuickAddTasks = {
+	const tasks: TasksBridge = {
 		today: vi.fn(() => Promise.reject(new Error("unused"))),
 		setCompleted: vi.fn(() => Promise.reject(new Error("unused"))),
 		parse,

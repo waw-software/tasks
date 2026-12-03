@@ -2,15 +2,15 @@
 // signed out and never reads again: its own store read is observed here, so that
 // the app can say so and retry with a fresh startup.
 import type {
+	ClientConnection,
 	PlatformFetch,
-	QuickAddConnection,
 } from "@waw/api-contract/connection";
 import * as ExpoSecureStore from "expo-secure-store";
 import { createMobileConnection } from "./connection";
 import type { SecureStoreApi } from "./types";
 
 export type Startup = {
-	connection: QuickAddConnection;
+	connection: ClientConnection;
 	/** True when the store read of this adapter's first load failed (get, or the cleanup delete in that read). */
 	storeUnreadable(): boolean;
 	/** Ends the observed phase; call once the first load settled. */

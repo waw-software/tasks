@@ -8,7 +8,7 @@ import {
 	type ConnectResult,
 	capabilitiesFromHealth,
 	evaluateServerCompatibility,
-	type QuickAddTasks,
+	type TasksBridge,
 } from "@waw/api-contract/connect";
 import { localToday } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
@@ -107,7 +107,7 @@ function ShellWithToday({
 	quickAddActions,
 	shell,
 }: {
-	tasks: QuickAddTasks;
+	tasks: TasksBridge;
 	hasCapability(name: string): boolean;
 	onUnauthorized(): Promise<void>;
 	todayActions: RefObject<TodayActions | null>;

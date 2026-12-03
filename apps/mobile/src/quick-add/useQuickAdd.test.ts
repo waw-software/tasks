@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react-native";
-import type { ConnectResult, QuickAddTasks } from "@waw/api-contract/connect";
+import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import type {
 	ManualFields,
 	ParseView,
@@ -104,7 +104,7 @@ function fakeTasks() {
 		parse,
 		cancelParse,
 		create,
-	} as unknown as QuickAddTasks;
+	} as unknown as TasksBridge;
 	return { tasks, parse, create, cancelParse, parses, creates };
 }
 

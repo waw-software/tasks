@@ -5,8 +5,8 @@ import type {
 	DesktopBridge,
 	PairingBridge,
 	PairingResult,
-	QuickAddTasks,
 	ServerProbe,
+	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
@@ -35,7 +35,7 @@ const TASK_CALLS = [
 	"parse",
 	"cancelParse",
 	"create",
-] as const satisfies readonly (keyof QuickAddTasks)[];
+] as const satisfies readonly (keyof TasksBridge)[];
 
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
@@ -53,14 +53,14 @@ export function findDesktopBridge(host: {
 /** The preload's tasks namespace when it has every task call, else null. */
 export function findDesktopTasks(host: {
 	wawDesktop?: unknown;
-}): QuickAddTasks | null {
+}): TasksBridge | null {
 	const root = host.wawDesktop;
 	if (typeof root !== "object" || root === null) return null;
 	const { tasks } = root as { tasks?: unknown };
 	if (typeof tasks !== "object" || tasks === null) return null;
 	const calls = tasks as Record<string, unknown>;
 	return TASK_CALLS.every((name) => typeof calls[name] === "function")
-		? (tasks as QuickAddTasks)
+		? (tasks as TasksBridge)
 		: null;
 }
 
@@ -104,10 +104,8 @@ async function guard<T>(
 	}
 }
 
-export function createDesktopTasksAdapter(
-	bridge: QuickAddTasks,
-): QuickAddTasks {
-	return Object.freeze<QuickAddTasks>({
+export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {
+	return Object.freeze<TasksBridge>({
 		today: (query) => guard(() => bridge.today(query)),
 		setCompleted: (id, completed) =>
 			guard(() => bridge.setCompleted(id, completed)),

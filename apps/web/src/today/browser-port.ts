@@ -1,6 +1,6 @@
 // The web app's task calls, on its own origin. The session cookie of that origin
 // is the credential, and no header names it.
-import type { ConnectReply, QuickAddTasks } from "@waw/api-contract/connect";
+import type { ConnectReply, TasksBridge } from "@waw/api-contract/connect";
 import { createTransport } from "@waw/api-contract/connection";
 import {
 	createTask,
@@ -22,7 +22,7 @@ export function createBrowserTodayPort(
 	origin: string,
 	fetcher: BrowserFetch,
 	options: { timeoutMs?: number } = {},
-): QuickAddTasks {
+): TasksBridge {
 	// The transport omits credentials; this page's own-origin cookie is the credential.
 	const transport = createTransport<AbortSignal>(
 		(url, init) =>

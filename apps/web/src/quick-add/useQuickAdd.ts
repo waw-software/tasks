@@ -1,4 +1,4 @@
-import type { ConnectResult, QuickAddTasks } from "@waw/api-contract/connect";
+import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import {
 	dueDayLabel,
 	type HighlightSegment,
@@ -36,7 +36,7 @@ export const ADDED_MS = 4000;
 export type QuickAddRequests = { subscribe(listener: () => void): () => void };
 
 export type UseQuickAddOptions = {
-	tasks: QuickAddTasks;
+	tasks: TasksBridge;
 	hasCapability(name: string): boolean;
 	today(): string;
 	onAdded(task: TaskView): void;

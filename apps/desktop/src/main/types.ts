@@ -1,9 +1,9 @@
 import type * as fsPromises from "node:fs/promises";
 import type { ConnectReply } from "@waw/api-contract/connect";
 import type {
+	ClientConnection,
 	DeviceRequestInit,
 	PlatformFetch,
-	QuickAddConnection,
 	RequestFn as SharedRequestFn,
 	Transport as SharedTransport,
 } from "@waw/api-contract/connection";
@@ -40,4 +40,4 @@ export type RequestFn = SharedRequestFn<AbortSignal>;
 /** The platform fetch main passes in (Electron net.fetch). */
 export type DesktopFetch = PlatformFetch<AbortSignal>;
 export type Transport = SharedTransport<AbortSignal>;
-export type DesktopConnection = QuickAddConnection;
+export type DesktopConnection = ClientConnection;

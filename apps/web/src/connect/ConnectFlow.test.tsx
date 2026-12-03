@@ -13,7 +13,6 @@ import type {
 	DesktopBridge,
 	PairingBridge,
 	PairingResult,
-	QuickAddTasks,
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
@@ -23,7 +22,7 @@ import { samplePairingLink, samplePairingView } from "../pair/pair-fixtures.ts";
 import { PAIRING_ERROR_TEXT } from "../pair/usePairing.ts";
 import { fixtureTask, mixedData } from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
-import { createDesktopConnectAdapter } from "./desktop.ts";
+import { createDesktopConnectAdapter, findDesktopTasks } from "./desktop.ts";
 
 // jsdom has no AnimationEvent, and without it React DOM listens only for the
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
@@ -138,6 +137,11 @@ function fakeTasks(
 			const result = script.setCompleted?.shift();
 			if (result === undefined) throw new Error("unscripted setCompleted");
 			return result;
+		},
+		parse: () => new Promise(() => {}),
+		cancelParse: async () => {},
+		create: async () => {
+			throw new Error("unscripted create");
 		},
 	};
 	return { tasks, calls };
@@ -869,7 +873,7 @@ function fakeQuickAddTasks(
 ) {
 	const created: NewTaskInput[] = [];
 	const base = fakeTasks({ today: script.today ?? [] });
-	const tasks: QuickAddTasks = {
+	const tasks: TasksBridge = {
 		...base.tasks,
 		today: (query) => {
 			log.push("today");
@@ -914,7 +918,7 @@ function fakeRequests() {
 
 async function openQuick(
 	adapter: WebConnectAdapter,
-	tasks: TasksBridge,
+	tasks: TasksBridge | null,
 	quickAddRequests?: ReturnType<typeof fakeRequests>["requests"],
 ) {
 	await act(async () => {
@@ -990,9 +994,19 @@ test("REQ-005 closing the dialog cancels the parse", async () => {
 });
 
 test("REQ-010 AC-34 no Add task without today or without the quick-add calls", async () => {
-	const cases: [ConnectionView, TasksBridge][] = [
+	// A preload without the quick-add calls is not a tasks bridge at all.
+	const partial = findDesktopTasks({
+		wawDesktop: {
+			tasks: {
+				today: fakeTasks().tasks.today,
+				setCompleted: fakeTasks().tasks.setCompleted,
+			},
+		},
+	});
+	expect(partial).toBeNull();
+	const cases: [ConnectionView, TasksBridge | null][] = [
 		[connection(["connect"], true), fakeQuickAddTasks().tasks],
-		[connection(), fakeTasks().tasks],
+		[connection(), partial],
 	];
 	for (const [view, tasks] of cases) {
 		await openQuick(fakeAdapter({ load: [ok(view)] }).adapter, tasks);

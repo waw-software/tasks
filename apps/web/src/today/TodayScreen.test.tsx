@@ -52,7 +52,15 @@ function fakeTasks() {
 	const setCompleted = vi.fn<TasksBridge["setCompleted"]>(() =>
 		answers.setCompleted(),
 	);
-	const tasks: TasksBridge = { today, setCompleted };
+	const tasks: TasksBridge = {
+		today,
+		setCompleted,
+		parse: () => new Promise(() => {}),
+		cancelParse: async () => {},
+		create: async () => {
+			throw new Error("unscripted create");
+		},
+	};
 	return { tasks, today, setCompleted, answers };
 }
 
