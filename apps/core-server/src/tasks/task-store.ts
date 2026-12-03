@@ -31,6 +31,11 @@ export function toTask(row: typeof tasks.$inferSelect): Task {
 		recurrence: row.recurrence ?? null,
 		completedAt: row.completedAt?.toISOString() ?? null,
 		createdAt: row.createdAt.toISOString(),
+		// P2/P3 fill these from the database.
+		description: null,
+		parentId: null,
+		labels: [],
+		subtasks: { done: 0, total: 0 },
 	};
 }
 
