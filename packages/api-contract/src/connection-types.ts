@@ -22,7 +22,7 @@ export type ConnectSignal = {
 	removeEventListener(type: "abort", listener: () => void): void;
 };
 export type DeviceRequestInit<S> = {
-	method: "GET" | "POST" | "DELETE";
+	method: "GET" | "POST" | "PATCH" | "DELETE";
 	headers: Record<string, string>;
 	body?: string;
 	redirect: "error";

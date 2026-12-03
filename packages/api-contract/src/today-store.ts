@@ -118,9 +118,12 @@ function deferred(): Deferred {
 	return { promise, resolve };
 }
 
+export type TodayStoreOptions = { completionDate?: () => string };
+
 export function createTodayStore(
 	port: TasksBridge,
 	clock: TodayClock,
+	options: TodayStoreOptions = {},
 ): TodayStore {
 	let base: TodayData | null = null; // the last successful read
 	let failure: ConnectError | null = null; // only without a base
@@ -267,8 +270,11 @@ export function createTodayStore(
 
 	async function send(entry: Entry): Promise<void> {
 		const startedIn = epoch;
+		const completionDate = options.completionDate;
 		const result = await settle(() =>
-			port.setCompleted(entry.id, entry.completed),
+			completionDate === undefined
+				? port.setCompleted(entry.id, entry.completed)
+				: port.setCompleted(entry.id, entry.completed, completionDate()),
 		);
 		if (startedIn !== epoch) return;
 		if (result.ok) {
