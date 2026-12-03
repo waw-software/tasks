@@ -14,6 +14,7 @@ import {
 	parseQuickAdd,
 	type QuickAddTokenKind,
 	quickAddChips,
+	quickAddHint,
 	recurrenceText,
 	scheduleTextOf,
 	shownKinds,
@@ -71,6 +72,8 @@ const VALID_KEYS = [
 const m6 = () => shownKinds((name) => name === "quick-add");
 const all = () => shownKinds(() => true);
 const none = () => shownKinds(() => false);
+const taskDetail = () =>
+	shownKinds((name) => name === "quick-add" || name === "task-detail");
 
 /** A parse view with nothing recognized, but for `fields`. */
 function view(fields: Partial<ParseView>): ParseView {
@@ -479,7 +482,16 @@ describe("quick-add requests", () => {
 		expect(init?.body).toBe(
 			'{"title":"Pay rent","dueDate":"2026-12-01","dueTime":"09:00","recurrence":"FREQ=MONTHLY;BYMONTHDAY=1","priority":1}',
 		);
-		expect(result).toStrictEqual({ ok: true, value: CREATED });
+		expect(result).toStrictEqual({
+			ok: true,
+			value: {
+				...CREATED,
+				description: null,
+				parentId: null,
+				labels: [],
+				subtasks: { done: 0, total: 0 },
+			},
+		});
 
 		const cookie = answering(reply(201, CREATED));
 		await createTask(cookie, null, ORIGIN, COOKIE, INPUT);
@@ -554,6 +566,24 @@ describe("createTaskBody", () => {
 			}),
 		).toBe(
 			'{"title":"Pay rent","dueDate":"2026-12-01","dueTime":"09:00","recurrence":"FREQ=MONTHLY;BYMONTHDAY=1","priority":1}',
+		);
+	});
+
+	it("REQ-010 AC-34 createTaskBody without labels is unchanged", () => {
+		expect(createTaskBody({ title: "Buy milk", labels: [] })).toBe(
+			'{"title":"Buy milk"}',
+		);
+		expect(
+			createTaskBody({
+				title: "Pay rent",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 1,
+				labels: ["money"],
+			}),
+		).toBe(
+			'{"title":"Pay rent","dueDate":"2026-12-01","dueTime":"09:00","recurrence":"FREQ=MONTHLY;BYMONTHDAY=1","priority":1,"labels":["money"]}',
 		);
 	});
 
@@ -1053,6 +1083,148 @@ describe("taskInputOf", () => {
 			expect(taskInputOf(parsed, text, manual, m6(), true)).toStrictEqual(
 				expected,
 			);
+		},
+	);
+});
+
+describe("taskInputOf labels and recurrence", () => {
+	const labelsOf = (result: ReturnType<typeof taskInputOf>) =>
+		"error" in result ? undefined : result.labels;
+
+	it("REQ-005 AC-23 taskInputOf saves parsed labels when label is shown, not otherwise", () => {
+		expect(taskInputOf(VALID, SAMPLE, {}, taskDetail(), true)).toStrictEqual({
+			title: "Pay rent #Home",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+			labels: ["money"],
+		});
+		expect(taskInputOf(VALID, SAMPLE, {}, m6(), true)).toStrictEqual({
+			title: "Pay rent #Home @money",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+		});
+	});
+
+	it("manual labels merge case-insensitively, first wins, at most 20", () => {
+		expect(
+			labelsOf(
+				taskInputOf(
+					VALID,
+					SAMPLE,
+					{ labels: ["Money", "home"] },
+					taskDetail(),
+					true,
+				),
+			),
+		).toStrictEqual(["money", "home"]);
+
+		const names = Array.from({ length: 25 }, (_, index) => `label${index}`);
+		expect(
+			labelsOf(
+				taskInputOf(null, "Buy milk", { labels: names }, taskDetail(), true),
+			),
+		).toStrictEqual(names.slice(0, 20));
+
+		expect(
+			labelsOf(
+				taskInputOf(
+					null,
+					"Buy milk",
+					{ labels: ["a b", "home"] },
+					taskDetail(),
+					true,
+				),
+			),
+		).toStrictEqual(["home"]);
+
+		expect(
+			taskInputOf(null, "Buy milk", { labels: ["home"] }, m6(), true),
+		).toStrictEqual({ title: "Buy milk" });
+	});
+
+	it("manual recurrence overrides parsed; No date clears it", () => {
+		expect(
+			taskInputOf(VALID, SAMPLE, { recurrence: "FREQ=WEEKLY" }, m6(), true),
+		).toStrictEqual({
+			title: "Pay rent #Home @money",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=WEEKLY",
+			priority: 1,
+		});
+		expect(
+			taskInputOf(VALID, SAMPLE, { recurrence: "none" }, m6(), true),
+		).toStrictEqual({
+			title: "Pay rent #Home @money",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			priority: 1,
+		});
+		expect(
+			taskInputOf(
+				VALID,
+				SAMPLE,
+				{ recurrence: "FREQ=WEEKLY", dueDate: "none" },
+				m6(),
+				true,
+			),
+		).toStrictEqual({ title: "Pay rent #Home @money", priority: 1 });
+	});
+});
+
+describe("quickAddHint", () => {
+	it.each<[boolean, boolean, boolean, string]>([
+		[false, false, false, "Type it the way you say it: dates, p1 to p4."],
+		[
+			false,
+			false,
+			true,
+			"Type it the way you say it: dates, p1 to p4. The shortcut works from any app while WAW Tasks is running.",
+		],
+		[
+			false,
+			true,
+			false,
+			"Type it the way you say it: dates, p1 to p4, #project.",
+		],
+		[
+			false,
+			true,
+			true,
+			"Type it the way you say it: dates, p1 to p4, #project. The shortcut works from any app while WAW Tasks is running.",
+		],
+		[
+			true,
+			false,
+			false,
+			"Type it the way you say it: dates, p1 to p4, @label.",
+		],
+		[
+			true,
+			false,
+			true,
+			"Type it the way you say it: dates, p1 to p4, @label. The shortcut works from any app while WAW Tasks is running.",
+		],
+		[
+			true,
+			true,
+			false,
+			"Type it the way you say it: dates, p1 to p4, #project, @label.",
+		],
+		[
+			true,
+			true,
+			true,
+			"Type it the way you say it: dates, p1 to p4, #project, @label. The shortcut works from any app while WAW Tasks is running.",
+		],
+	])(
+		"quickAddHint table: labels %s, projects %s, desktop %s",
+		(labels, projects, desktop, expected) => {
+			expect(quickAddHint({ labels, projects, desktop })).toBe(expected);
 		},
 	);
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RequestFn } from "../src/connection-types.js";
+import { DEVICE_TOKEN_ID_PATTERN } from "../src/credential-patterns.js";
 import type { ConnectReply } from "../src/reply.js";
 import { TODAY_GROUP_LIMITS } from "../src/tasks.js";
 import {
@@ -7,6 +8,7 @@ import {
 	decodeToday,
 	fetchToday,
 	setTaskCompleted,
+	TASK_MAX_REPLY_BYTES,
 	type TasksAuth,
 	TODAY_LISTED_LIMITS,
 	TODAY_MAX_REPLY_BYTES,
@@ -37,6 +39,27 @@ const TASK = {
 
 const DONE_TASK = { ...TASK, completedAt: COMPLETED_AT };
 
+/** What decodeTask fills for a task that carries no M7 key. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
+
+/** `task` as decodeTask returns it when the server sent no M7 key. */
+function withM7<T extends object>(task: T) {
+	return { ...task, ...M7_DEFAULTS };
+}
+
+const M7_TASK = {
+	...TASK,
+	description: "Bring the can",
+	parentId: null,
+	labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
+	subtasks: { done: 1, total: 2 },
+};
+
 const TODAY = {
 	date: DATE,
 	overdue: {
@@ -50,6 +73,15 @@ const TODAY = {
 		count: 1,
 	},
 	progress: { done: 1, total: 3, left: 2 },
+};
+
+/** TODAY as decodeToday returns it: every task carries the four M7 defaults. */
+const TODAY_DECODED = {
+	...TODAY,
+	overdue: { tasks: TODAY.overdue.tasks.map(withM7), count: 1 },
+	today: { tasks: TODAY.today.tasks.map(withM7), count: 1 },
+	completed: { tasks: TODAY.completed.tasks.map(withM7), count: 1 },
+	tomorrow: { tasks: TODAY.tomorrow.tasks.map(withM7), count: 1 },
 };
 
 /** A reply without a stream: the limited reader takes text(). */
@@ -148,7 +180,7 @@ describe("today decoders", () => {
 			today: { tasks: [{ ...TASK, notes: "added" }], count: 1, more: false },
 		};
 
-		expect(decodeToday(extended)).toEqual(TODAY);
+		expect(decodeToday(extended)).toEqual(TODAY_DECODED);
 	});
 
 	it.each<[string, unknown]>([
@@ -220,7 +252,7 @@ describe("today decoders", () => {
 			...TODAY,
 			today: { tasks: [TASK], count: 0 },
 		});
-		expect(below?.today).toEqual({ tasks: [TASK], count: 0 });
+		expect(below?.today).toEqual({ tasks: [withM7(TASK)], count: 0 });
 
 		const negativeZero = decodeToday({
 			...TODAY,
@@ -236,7 +268,7 @@ describe("today decoders", () => {
 			tomorrow: { tasks, count: 25 },
 		});
 		expect(decoded?.tomorrow).toEqual({
-			tasks: tasks.slice(0, 20),
+			tasks: tasks.slice(0, 20).map(withM7),
 			count: 25,
 		});
 
@@ -250,7 +282,7 @@ describe("today decoders", () => {
 			},
 		});
 		expect(unread?.tomorrow).toEqual({
-			tasks: tasks.slice(0, 20),
+			tasks: tasks.slice(0, 20).map(withM7),
 			count: 25,
 		});
 	});
@@ -278,6 +310,7 @@ describe("today decoders", () => {
 			recurrence: null,
 			completedAt: null,
 			createdAt: CREATED_AT,
+			...M7_DEFAULTS,
 		});
 	});
 
@@ -297,6 +330,7 @@ describe("today decoders", () => {
 			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
 			completedAt: null,
 			createdAt: CREATED_AT,
+			...M7_DEFAULTS,
 		});
 	});
 
@@ -307,23 +341,195 @@ describe("today decoders", () => {
 			),
 		);
 
-		expect(Object.keys(result ?? {})).toEqual([
-			"id",
-			"title",
-			"priority",
-			"dueDate",
-			"dueTime",
-			"recurrence",
+		expect(Object.keys(result ?? {}).sort()).toEqual([
 			"completedAt",
 			"createdAt",
+			"description",
+			"dueDate",
+			"dueTime",
+			"id",
+			"labels",
+			"parentId",
+			"priority",
+			"recurrence",
+			"subtasks",
+			"title",
 		]);
 		expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
 		expect(result && "x" in result).toBe(false);
 	});
+
+	it("REQ-010 AC-36 an M7 task with an added key decodes", () => {
+		const task = {
+			...TASK,
+			description: "x",
+			parentId: null,
+			labels: [{ id: OTHER_ID, name: "money", color: "blue", extra: 1 }],
+			subtasks: { done: 1, total: 2, extra: 2 },
+			addedLater: true,
+		};
+
+		expect(decodeTask(task)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+			description: "x",
+			parentId: null,
+			labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
+			subtasks: { done: 1, total: 2 },
+		});
+	});
+
+	it("REQ-010 AC-36 an M6 task decodes with description null, labels [], subtasks {0,0}", () => {
+		expect(decodeTask(TASK)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
+		});
+	});
+
+	it("REQ-010 AC-36 a Today row without description decodes as null", () => {
+		const row = {
+			...TASK,
+			labels: [{ id: OTHER_ID, name: "money", color: "amber" }],
+			subtasks: { done: 0, total: 3 },
+		};
+
+		const data = decodeToday(withTodayTask(row));
+
+		expect(data?.today.tasks).toStrictEqual([
+			{
+				...TASK,
+				description: null,
+				parentId: null,
+				labels: [{ id: OTHER_ID, name: "money", color: "amber" }],
+				subtasks: { done: 0, total: 3 },
+			},
+		]);
+	});
+
+	it("REQ-010 AC-36 the M6 decodeTask (literal copy) decodes an M7 task", () => {
+		// A literal copy of decodeTask as it was before M7: an M6 client keeps working.
+		const taskId = new RegExp(DEVICE_TOKEN_ID_PATTERN);
+		const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/;
+		const timeOfDay = /^([01]\d|2[0-3]):[0-5]\d$/;
+		const dateTime =
+			/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+		const isObject = (value: unknown): value is Record<string, unknown> =>
+			typeof value === "object" && value !== null && !Array.isArray(value);
+		const isTaskId = (value: unknown): value is string =>
+			typeof value === "string" && taskId.test(value);
+		const isPriority = (value: unknown): value is 1 | 2 | 3 | 4 =>
+			value === 1 || value === 2 || value === 3 || value === 4;
+		const isCalendarDate = (value: unknown): value is string => {
+			const parts = typeof value === "string" ? calendarDate.exec(value) : null;
+			if (parts === null) return false;
+			const year = Number(parts[1]);
+			const month = Number(parts[2]) - 1;
+			const day = Number(parts[3]);
+			const date = new Date(0);
+			date.setUTCFullYear(year, month, day);
+			return (
+				year > 0 &&
+				date.getUTCFullYear() === year &&
+				date.getUTCMonth() === month &&
+				date.getUTCDate() === day
+			);
+		};
+		const isDateTime = (value: unknown): value is string =>
+			typeof value === "string" &&
+			dateTime.test(value) &&
+			isCalendarDate(value.slice(0, 10)) &&
+			Number.isFinite(Date.parse(value));
+		const isTime = (value: unknown): value is string =>
+			typeof value === "string" && timeOfDay.test(value);
+		function decodeTaskM6(value: unknown) {
+			if (!isObject(value)) return null;
+			const { id, title, priority, dueDate, completedAt, createdAt } = value;
+			const dueTime = value.dueTime ?? null;
+			const recurrence = value.recurrence ?? null;
+			if (
+				!isTaskId(id) ||
+				typeof title !== "string" ||
+				!isPriority(priority) ||
+				!(dueDate === null || isCalendarDate(dueDate)) ||
+				!(dueTime === null || isTime(dueTime)) ||
+				!(recurrence === null || typeof recurrence === "string") ||
+				!(completedAt === null || isDateTime(completedAt)) ||
+				!isDateTime(createdAt)
+			) {
+				return null;
+			}
+			return {
+				id,
+				title,
+				priority,
+				dueDate,
+				dueTime,
+				recurrence,
+				completedAt,
+				createdAt,
+			};
+		}
+
+		expect(decodeTaskM6(M7_TASK)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+		});
+	});
+
+	it("an unknown label colour decodes as green; each of the 4 hues is kept", () => {
+		const colourOf = (color: unknown) =>
+			decodeTask({ ...TASK, labels: [{ id: OTHER_ID, name: "money", color }] })
+				?.labels?.[0]?.color;
+
+		expect(colourOf("teal")).toBe("green");
+		expect(colourOf("green")).toBe("green");
+		expect(colourOf("blue")).toBe("blue");
+		expect(colourOf("amber")).toBe("amber");
+		expect(colourOf("violet")).toBe("violet");
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		["description 1", { description: 1 }],
+		["parentId x", { parentId: "x" }],
+		["labels {}", { labels: {} }],
+		["labels [1]", { labels: [1] }],
+		["a label without id", { labels: [{ name: "money", color: "blue" }] }],
+		[
+			"a label colour 5",
+			{ labels: [{ id: OTHER_ID, name: "money", color: 5 }] },
+		],
+		["subtasks done -1", { subtasks: { done: -1, total: 0 } }],
+		["subtasks x", { subtasks: "x" }],
+	])("an ill-typed M7 key refuses the task: %s", (_name, key) => {
+		expect(decodeTask(M7_TASK)).not.toBeNull();
+		expect(decodeTask({ ...M7_TASK, ...key })).toBeNull();
+	});
 });
 
 describe("today requests", () => {
-	it("fetchToday: the server's 401 → unauthorized; a 3.5 MiB reply → invalid-response; bearer sets Authorization, cookie does not", async () => {
+	it("fetchToday: the server's 401 → unauthorized; a 17 MiB reply → invalid-response, a 4 MiB one decodes; bearer sets Authorization, cookie does not", async () => {
 		await expect(today(reply(401, { error: "unauthorized" }))).resolves.toEqual(
 			{ ok: false, error: "unauthorized" },
 		);
@@ -331,14 +537,14 @@ describe("today requests", () => {
 			INVALID,
 		);
 
-		expect(TODAY_MAX_REPLY_BYTES).toBe(3_145_728);
+		expect(TODAY_MAX_REPLY_BYTES).toBe(16_777_216);
 		await expect(
 			today(
-				textReply(200, JSON.stringify(TODAY), { "content-length": "3670016" }),
+				textReply(200, JSON.stringify(TODAY), { "content-length": "17825792" }),
 			),
 		).resolves.toEqual(INVALID);
 		// Valid Today JSON: only its size can reject it.
-		const large = JSON.stringify({ ...TODAY, pad: "a".repeat(3_670_016) });
+		const large = JSON.stringify({ ...TODAY, pad: "a".repeat(17_825_792) });
 		await expect(
 			today(streamedReply(200, split(ascii(large), 65_536))),
 		).resolves.toEqual(INVALID);
@@ -346,7 +552,11 @@ describe("today requests", () => {
 		const medium = JSON.stringify({ ...TODAY, pad: "a".repeat(100_000) });
 		await expect(
 			today(streamedReply(200, split(ascii(medium), 65_536))),
-		).resolves.toEqual({ ok: true, value: TODAY });
+		).resolves.toEqual({ ok: true, value: TODAY_DECODED });
+		const fourMiB = JSON.stringify({ ...TODAY, pad: "a".repeat(4_194_304) });
+		await expect(
+			today(streamedReply(200, split(ascii(fourMiB), 65_536))),
+		).resolves.toEqual({ ok: true, value: TODAY_DECODED });
 
 		const bearer = answering(reply(200, TODAY));
 		await fetchToday(bearer, null, ORIGIN, BEARER, QUERY);
@@ -377,7 +587,7 @@ describe("today requests", () => {
 		expect(init?.method).toBe("GET");
 		expect(init?.redirect).toBe("error");
 		expect(init).not.toHaveProperty("body");
-		expect(result).toEqual({ ok: true, value: TODAY });
+		expect(result).toEqual({ ok: true, value: TODAY_DECODED });
 	});
 
 	it("fetchToday: another day's reply, malformed JSON or a thrown request", async () => {
@@ -427,8 +637,71 @@ describe("today requests", () => {
 				accept: "application/json",
 				authorization: `Bearer ${TOKEN}`,
 			});
-			expect(result).toEqual({ ok: true, value: task });
+			expect(result).toEqual({ ok: true, value: withM7(task) });
 		}
+	});
+
+	it('setTaskCompleted without date sends no body; with date sends exactly {"date":"2026-11-22"}', async () => {
+		const without = answering(reply(200, DONE_TASK));
+		await setTaskCompleted(without, null, ORIGIN, BEARER, ID, true);
+		const withoutInit = without.mock.calls[0]?.[1];
+		expect(withoutInit).not.toHaveProperty("body");
+		expect(withoutInit?.headers).toStrictEqual({
+			accept: "application/json",
+			authorization: `Bearer ${TOKEN}`,
+		});
+
+		const dated = answering(reply(200, TASK));
+		const result = await setTaskCompleted(
+			dated,
+			null,
+			ORIGIN,
+			BEARER,
+			ID,
+			false,
+			"2026-11-22",
+		);
+		expect(dated.mock.calls[0]?.[0]).toBe(
+			`https://tasks.example.com/tasks/${ID}/uncomplete`,
+		);
+		const init = dated.mock.calls[0]?.[1];
+		expect(init?.method).toBe("POST");
+		expect(init?.body).toBe('{"date":"2026-11-22"}');
+		expect(init?.headers).toStrictEqual({
+			accept: "application/json",
+			authorization: `Bearer ${TOKEN}`,
+			"content-type": "application/json",
+		});
+		expect(result).toEqual({ ok: true, value: withM7(TASK) });
+	});
+
+	it("REQ-003 a complete reply with nextOccurrence and 10,000-character descriptions (over 64 KiB) decodes", async () => {
+		expect(TASK_MAX_REPLY_BYTES).toBe(524_288);
+		const description = "😀".repeat(10_000);
+		// Each emoji is written as the 12 ASCII bytes of its two \u escapes.
+		const escaped = "\\ud83d\\ude00".repeat(10_000);
+		const body = JSON.stringify({
+			...DONE_TASK,
+			description: "PLACEHOLDER",
+			nextOccurrence: { ...TASK, id: OTHER_ID, description: "PLACEHOLDER" },
+		}).replaceAll("PLACEHOLDER", escaped);
+		const bytes = ascii(body);
+		expect(bytes.byteLength).toBeGreaterThan(65_536);
+
+		const result = await setTaskCompleted(
+			answering(streamedReply(200, split(bytes, 65_536))),
+			null,
+			ORIGIN,
+			BEARER,
+			ID,
+			true,
+			DATE,
+		);
+
+		expect(result).toEqual({
+			ok: true,
+			value: { ...withM7(DONE_TASK), description },
+		});
 	});
 
 	it("REQ-004 setTaskCompleted: 404, a mismatched task and a non-uuid id", async () => {
@@ -444,7 +717,7 @@ describe("today requests", () => {
 		);
 		await expect(
 			complete(reply(200, DONE_TASK), true, ID.toUpperCase()),
-		).resolves.toEqual({ ok: true, value: DONE_TASK });
+		).resolves.toEqual({ ok: true, value: withM7(DONE_TASK) });
 
 		const unused = answering(reply(200, DONE_TASK));
 		await expect(
