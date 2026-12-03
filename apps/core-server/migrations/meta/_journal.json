@@ -36,6 +36,13 @@
 			"when": 1795981234170,
 			"tag": "0004_task_time",
 			"breakpoints": true
+		},
+		{
+			"idx": 5,
+			"version": "7",
+			"when": 1796341542167,
+			"tag": "0005_task_detail",
+			"breakpoints": true
 		}
 	]
 }
