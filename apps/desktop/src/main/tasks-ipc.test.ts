@@ -631,6 +631,14 @@ describe("wireConnection: task calls", () => {
 	});
 });
 
+/** The four M7 keys decodeTask fills for a task the server sent without them. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
+
 const TASK_BODY = {
 	id: TASK_ID,
 	title: "Buy milk",
@@ -755,7 +763,10 @@ describe("REQ-005 quick add over the real connection", () => {
 		);
 		expect(sent?.body).toBe('{"title":"Buy milk"}');
 		expect(sent?.headers.authorization).toBe(`Bearer ${MINTED.token}`);
-		expect(result).toStrictEqual({ ok: true, value: TASK_BODY });
+		expect(result).toStrictEqual({
+			ok: true,
+			value: { ...TASK_BODY, ...M7_DEFAULTS },
+		});
 	});
 
 	it("a parse reply without the device token is decoded and returned", async () => {
