@@ -66,6 +66,30 @@ async function queryTasks(
 	}
 }
 
+test("REQ-005 #84 /parse refuses invalid UTF-8", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+
+		const response = await fetch(`${origin}/parse`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+			},
+			body: Buffer.concat([
+				Buffer.from('{"text":"Buy '),
+				Buffer.from([0xff]),
+				Buffer.from(' milk","date":"2026-11-22"}'),
+			]),
+		});
+
+		expect(response.status).toBe(400);
+		expect(((await response.json()) as { code: string }).code).toBe(
+			"FST_ERR_CTP_INVALID_JSON_BODY",
+		);
+	});
+});
+
 test("REQ-005 AC-21 parse then create stores every storable field", async () => {
 	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
 		const token = await claim(origin, setupCode);

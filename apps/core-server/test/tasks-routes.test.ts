@@ -115,7 +115,7 @@ describe("task write routes", () => {
 		target: FastifyInstance,
 		url: string,
 		headers: Record<string, string>,
-		payload?: string | object,
+		payload?: string | object | Buffer,
 	) {
 		return target.inject({
 			method: "POST",
@@ -219,6 +219,87 @@ describe("task write routes", () => {
 			expect(inserted).toHaveLength(0);
 		},
 	);
+
+	/** A JSON body whose title holds these raw bytes: a JS string cannot carry them. */
+	function titleWithBytes(bytes: number[]): Buffer {
+		return Buffer.concat([
+			Buffer.from('{"title":"Buy '),
+			Buffer.from(bytes),
+			Buffer.from(' milk"}'),
+		]);
+	}
+
+	it.each<[string, number[], string]>([
+		["a lone 0xFF", [0xff], "application/json"],
+		["an overlong C0 80", [0xc0, 0x80], "application/json"],
+		["a CESU-8 surrogate ED A0 80", [0xed, 0xa0, 0x80], "application/json"],
+		["0xE9 declared latin1", [0xe9], "application/json; charset=latin1"],
+	])(
+		"REQ-004 #84 POST /tasks 400 FST_ERR_CTP_INVALID_JSON_BODY for invalid UTF-8: %s",
+		async (_name, bytes, contentType) => {
+			const { db, counts, inserted } = fakeDb();
+
+			const res = await post(
+				await start(db),
+				"/tasks",
+				{ ...bearer, "content-type": contentType },
+				titleWithBytes(bytes),
+			);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toStrictEqual({
+				statusCode: 400,
+				code: "FST_ERR_CTP_INVALID_JSON_BODY",
+				error: "Bad Request",
+				message:
+					"Body is not valid JSON but content-type is set to 'application/json'",
+			});
+			expect(inserted).toEqual([]);
+			// The parser answers before the preHandler that authenticates.
+			expect(counts.lookups).toBe(0);
+		},
+	);
+
+	it("REQ-004 #84 POST /tasks refuses only invalid UTF-8: a replaced byte is refused, valid text is stored unchanged", async () => {
+		const { db, inserted } = fakeDb();
+		const target = await start(db);
+		const json = { ...bearer, "content-type": "application/json" };
+
+		const refused = await post(target, "/tasks", json, titleWithBytes([0xff]));
+
+		expect(refused.statusCode).toBe(400);
+		expect(refused.json()).toStrictEqual({
+			statusCode: 400,
+			code: "FST_ERR_CTP_INVALID_JSON_BODY",
+			error: "Bad Request",
+			message:
+				"Body is not valid JSON but content-type is set to 'application/json'",
+		});
+		expect(inserted).toEqual([]);
+
+		for (const [title, headers] of [
+			["Купити молоко 😀", json],
+			["a\u{FFFD}b", json],
+			// The charset is ignored: the body is read as UTF-8.
+			[
+				"Купити",
+				{ ...bearer, "content-type": "application/json; charset=latin1" },
+			],
+		] as const) {
+			const before = inserted.length;
+
+			const res = await post(
+				target,
+				"/tasks",
+				headers,
+				Buffer.from(JSON.stringify({ title })),
+			);
+
+			expect(res.statusCode, title).toBe(201);
+			expect(inserted).toHaveLength(before + 1);
+			expect(inserted.at(-1)?.title, title).toBe(title);
+		}
+	});
 
 	it("REQ-004 POST /tasks does not store completedAt or id sent in the body", async () => {
 		const { db, inserted } = fakeDb();

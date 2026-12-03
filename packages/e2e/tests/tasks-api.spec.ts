@@ -159,6 +159,33 @@ test("REQ-004 a created task is completed and reopened, and both survive a serve
 	});
 });
 
+test("REQ-004 #84 a task title with invalid UTF-8 is refused and not stored", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const token = await claim(origin, setupCode);
+
+		const response = await fetch(`${origin}/tasks`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+			},
+			body: Buffer.concat([
+				Buffer.from('{"title":"Buy '),
+				Buffer.from([0xff]),
+				Buffer.from(' milk"}'),
+			]),
+		});
+
+		expect(response.status).toBe(400);
+		expect(((await response.json()) as { code: string }).code).toBe(
+			"FST_ERR_CTP_INVALID_JSON_BODY",
+		);
+		expect(await queryTasks(databaseUrl, "select title from tasks")).toEqual(
+			[],
+		);
+	});
+});
+
 test("REQ-005 a task with time and recurrence reads back on /today", async () => {
 	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
 		const token = await claim(origin, setupCode);
