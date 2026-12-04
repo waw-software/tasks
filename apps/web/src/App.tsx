@@ -4,7 +4,12 @@ import type {
 	PairingBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import type { ManualFields, TodayData } from "@waw/api-contract/today";
+import {
+	type LabelCountView,
+	type ManualFields,
+	quickAddHint,
+	type TodayData,
+} from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useState } from "react";
 import { defaultBrowserConnectAdapter } from "./connect/browser.ts";
@@ -32,11 +37,10 @@ import { DuePicker } from "./quick-add/DuePicker.tsx";
 import { PriorityPicker } from "./quick-add/PriorityPicker.tsx";
 import {
 	DESKTOP_SHORTCUT_BADGE,
-	DESKTOP_SHORTCUT_HINT,
-	QUICK_ADD_HINT,
 	QuickAddView,
 } from "./quick-add/QuickAddView.tsx";
 import {
+	labelsFixture,
 	m6Fixture,
 	plainFixture,
 	type QuickAddFixture,
@@ -117,7 +121,7 @@ function DesktopApp({ bridge }: { bridge: DesktopBridge["connect"] }) {
 	);
 }
 
-function TodayGallery({ data }: { data: TodayData }) {
+function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 	const [snapshot] = useState(() => readySnapshot(data));
 	const [showCompleted, setShowCompleted] = useState(false);
 	return (
@@ -128,14 +132,31 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
 			/>
 		</Shell>
 	);
 }
 
-function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
+function QuickAddGallery({
+	fixture,
+	labels,
+}: {
+	fixture: QuickAddFixture;
+	labels?: LabelCountView[];
+}) {
 	const [text, setText] = useState(fixture.text);
 	const [manual, setManual] = useState<ManualFields>({});
+	const [month, setMonth] = useState("2026-11");
+	const toggleLabel = (name: string) => {
+		const key = name.toLowerCase();
+		const current = manual.labels ?? [];
+		const next = current.includes(key)
+			? current.filter((x) => x !== key)
+			: [...current, key];
+		const { labels: _dropped, ...rest } = manual;
+		setManual(next.length === 0 ? rest : { ...rest, labels: next });
+	};
 	const phone = useViewportBelow(theme.size.sidebarFrom);
 	const desktop =
 		findDesktopBridge(window as { wawDesktop?: unknown }) !== null;
@@ -154,8 +175,36 @@ function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
 					onManualChange={setManual}
 					showTime={fixture.showTime}
 					today={sampleToday}
-					hintText={desktop ? DESKTOP_SHORTCUT_HINT : QUICK_ADD_HINT}
+					hintText={quickAddHint({
+						labels: labels !== undefined,
+						projects: false,
+						desktop,
+					})}
 					{...(desktop ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {})}
+					{...(labels === undefined
+						? {}
+						: {
+								labels: {
+									known: labels,
+									picker: {
+										labels,
+										selected: manual.labels ?? [],
+										pending: false,
+										onToggle: toggleLabel,
+										onCreate: () => {},
+										onDone: () => {},
+									},
+								},
+								calendar: { month, onMonthChange: setMonth },
+								repeat: {
+									rule:
+										manual.recurrence === undefined
+											? "FREQ=MONTHLY;BYMONTHDAY=1"
+											: manual.recurrence === "none"
+												? null
+												: manual.recurrence,
+								},
+							})}
 					pending={false}
 					onSubmit={() => {}}
 					onCancel={() => {}}
@@ -164,6 +213,22 @@ function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
 		</>
 	);
 }
+
+const detailTodayData: TodayData = {
+	...mixedData,
+	today: {
+		...mixedData.today,
+		tasks: mixedData.today.tasks.map((task) =>
+			task.id === payRentDetail.id
+				? {
+						...task,
+						labels: payRentDetail.labels,
+						subtasks: payRentDetail.subtasks,
+					}
+				: task,
+		),
+	},
+};
 
 function PairPhoneGallery() {
 	return (
@@ -217,7 +282,7 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 	if (overlay) {
 		return (
 			<>
-				<TodayGallery data={mixedData} />
+				<TodayGallery data={detailTodayData} openId={payRentDetail.id} />
 				<DetailOverlay onClose={() => {}}>{view("panel")}</DetailOverlay>
 				{dialog}
 			</>
@@ -227,7 +292,7 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 		<>
 			<div style={{ display: "flex", height: "100vh" }}>
 				<div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-					<TodayGallery data={mixedData} />
+					<TodayGallery data={detailTodayData} openId={payRentDetail.id} />
 				</div>
 				{view("panel")}
 			</div>
@@ -240,7 +305,7 @@ function TaskEditGallery() {
 	return (
 		<div style={{ display: "flex", height: "100vh" }}>
 			<div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-				<TodayGallery data={mixedData} />
+				<TodayGallery data={detailTodayData} />
 			</div>
 			<TaskEditView
 				detail={weeklyReportDetail}
@@ -455,6 +520,15 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/quick-add") {
 		return <QuickAddGallery key={hash} fixture={m6Fixture} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/quick-add-labels") {
+		return (
+			<QuickAddGallery
+				key={hash}
+				fixture={labelsFixture}
+				labels={galleryLabels}
+			/>
+		);
 	}
 	if (galleryEnabled && hash === "#/gallery/quick-add-plain") {
 		return <QuickAddGallery key={hash} fixture={plainFixture} />;
