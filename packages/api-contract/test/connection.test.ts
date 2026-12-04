@@ -653,6 +653,15 @@ const DETAIL_CALLS: {
 		value: { task: { ...DONE_TASK, ...M7_DEFAULTS }, next: null },
 	},
 	{
+		name: "complete false",
+		call: (detail) => detail.complete(ID, false, DETAIL_DATE),
+		line: UNCOMPLETE_LINE,
+		body: '{"date":"2026-11-29"}',
+		status: 200,
+		reply: { ...OPEN_TASK, nextOccurrence: null },
+		value: { task: { ...OPEN_TASK, ...M7_DEFAULTS }, next: null },
+	},
+	{
 		name: "addSubtask",
 		call: (detail) =>
 			detail.addSubtask("0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60", "Fold"),

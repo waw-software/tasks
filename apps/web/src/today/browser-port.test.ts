@@ -262,6 +262,15 @@ const detailRows: {
 		value: { task: { ...done, ...M7_DEFAULTS }, next: null },
 	},
 	{
+		name: "complete false",
+		call: (port) => port.complete(id, false, FIXTURE_DATE),
+		method: "POST",
+		url: `${origin}/tasks/${id}/uncomplete`,
+		body: '{"date":"2026-11-22"}',
+		answer: { status: 200, body: { ...open, nextOccurrence: null } },
+		value: { task: { ...open, ...M7_DEFAULTS }, next: null },
+	},
+	{
 		name: "addSubtask",
 		call: (port) => port.addSubtask(parentId, "Fold"),
 		method: "POST",
