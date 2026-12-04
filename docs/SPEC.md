@@ -205,7 +205,7 @@ Decided (M7). The fields and their behaviour are in [REQ-002](requirements.md) a
 - The detail opens from a task's title in Today and in "N completed today". On a wide window (1100 px and more) it is a panel at the right of Today. From 700 to 1100 px it is the same panel over the list with a scrim, closed by Escape or ✕. Under 700 px, and on iOS, it is a full screen with a back arrow. Pickers are sheets or screens.
 - Each change saves at once: title and description on blur or Enter, a picker on its Done.
 - Delete is in the "…" menu, with a confirm "Delete “<title>”?" that names the number of subtasks. A subtask is deleted without a confirm. Delete is soft and cannot be undone.
-- A task is unchanged since it was created when its `updated_at` equals its `created_at`. Every write to a task, or to one of its subtasks, sets `updated_at`. Uncheck uses this to decide whether its next occurrence may be removed.
+- A next occurrence is unchanged since it was created when it is open, not deleted, and its `updated_at` equals its `created_at`. Every edit, completion or label change of a task, and every change to one of its subtasks, sets the task's `updated_at`. Uncheck removes the next occurrence only when it is unchanged.
 
 ## 6. API sketch (Proposed)
 
