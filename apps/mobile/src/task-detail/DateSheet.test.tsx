@@ -23,6 +23,14 @@ async function renderSheet(over: Partial<DateSheetProps> = {}) {
 
 const button = (name: string) => screen.getByRole("button", { name });
 
+// True when both nodes are in the tree and `a` comes before `b`.
+function order(a: unknown, b: unknown) {
+	const nodes = screen.container.queryAll(() => true);
+	const first = nodes.indexOf(a as never);
+	const second = nodes.indexOf(b as never);
+	return first >= 0 && second >= 0 && first < second;
+}
+
 describe("DateSheet", () => {
 	it("the Set for button reads 'Set for Mon 23 Nov'", async () => {
 		await renderSheet();
@@ -54,6 +62,9 @@ describe("DateSheet", () => {
 	it("No date sets null at once", async () => {
 		const { onSet, onRepeat, onClose } = await renderSheet();
 
+		expect(
+			order(button("No date"), screen.getByRole("radio", { name: "Today" })),
+		).toBe(true);
 		await fireEvent.press(button("No date"));
 
 		expect(onSet).toHaveBeenCalledTimes(1);

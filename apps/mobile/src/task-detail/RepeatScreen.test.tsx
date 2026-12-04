@@ -193,7 +193,19 @@ test("Back calls onCancel and not onDone", async () => {
 });
 
 test("REQ-003 AC-13 the line shows the saved next date while the rule is the saved one", async () => {
-	await renderScreen({ ...savedMonthly, nextDueDate: "2026-12-01" });
+	await renderScreen({
+		dueDate: "2026-11-30",
+		dueTime: "09:00",
+		rule: "FREQ=MONTHLY",
+		today: "2026-11-22",
+		nextDueDate: "2026-12-31",
+	});
+	expect(
+		screen.getByText(
+			"Next one appears after you complete this one: Thu 31 Dec, 09:00.",
+		),
+	).toBeOnTheScreen();
+	await choose("Every day");
 	expect(
 		screen.getByText(
 			"Next one appears after you complete this one: Tue 1 Dec, 09:00.",

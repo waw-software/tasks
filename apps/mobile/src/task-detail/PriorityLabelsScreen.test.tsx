@@ -86,8 +86,15 @@ test("the heading is Priority and labels and Back calls onBack", async () => {
 
 test("P1 is checked and the line reads P1 tasks rise to the top of Today. P4 is the default.", async () => {
 	await renderScreen();
-	expect(screen.getByRole("radio", { name: "P1" })).toBeChecked();
-	expect(screen.getByRole("radio", { name: "P2" })).not.toBeChecked();
+	const radios = screen.getAllByRole("radio");
+	expect(radios).toHaveLength(4);
+	["P1", "P2", "P3", "P4"].forEach((name, i) => {
+		expect(screen.getByRole("radio", { name })).toBe(radios[i]);
+	});
+	expect(radios[0]).toBeChecked();
+	expect(radios[1]).not.toBeChecked();
+	expect(radios[2]).not.toBeChecked();
+	expect(radios[3]).not.toBeChecked();
 	expect(
 		screen.getByText("P1 tasks rise to the top of Today. P4 is the default."),
 	).toBeOnTheScreen();

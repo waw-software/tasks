@@ -50,6 +50,14 @@ function Harness(props: {
 const button = (name: string) => screen.getByRole("button", { name });
 const day = (name: string) => button(name);
 
+// True when both nodes are in the tree and `a` comes before `b`.
+function order(a: unknown, b: unknown) {
+	const nodes = screen.container.queryAll(() => true);
+	const first = nodes.indexOf(a as never);
+	const second = nodes.indexOf(b as never);
+	return first >= 0 && second >= 0 && first < second;
+}
+
 describe("DuePicker", () => {
 	it("the quick-add DuePicker without calendar/repeat renders as in M6", async () => {
 		await render(<Harness initial={{}} />);
@@ -79,8 +87,16 @@ describe("DuePicker", () => {
 			.getAllByRole("radio")
 			.map((r) => r.props.accessibilityLabel);
 		expect(names).toStrictEqual(SHORTCUTS);
+		const noDate = button("No date");
+		expect(
+			order(noDate, screen.getByRole("radiogroup", { name: "Due date" })),
+		).toBe(true);
+		expect(order(noDate, screen.getByRole("radio", { name: "Today" }))).toBe(
+			true,
+		);
+		expect(order(noDate, button("Previous month"))).toBe(true);
 
-		await fireEvent.press(button("No date"));
+		await fireEvent.press(noDate);
 
 		expect(onManualChange).toHaveBeenCalledTimes(1);
 		expect(onManualChange).toHaveBeenCalledWith({
