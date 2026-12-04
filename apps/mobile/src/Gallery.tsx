@@ -20,6 +20,12 @@ import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
 import OverlaysGallery from "./OverlaysGallery";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
+import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
+import { TaskDetailScreen } from "./task-detail/TaskDetailScreen";
+import {
+	DETAIL_TODAY,
+	payRentDetail,
+} from "./task-detail/task-detail-fixtures";
 import { TodayView } from "./today/TodayView";
 import {
 	allDoneData,
@@ -183,7 +189,9 @@ export type GallerySection =
 	| "today-done"
 	| "today-empty"
 	| "quick-add"
-	| "quick-add-plain";
+	| "quick-add-plain"
+	| "task-detail"
+	| "delete-task";
 
 const titles: Record<GallerySection, string> = {
 	components: "Component gallery",
@@ -198,6 +206,8 @@ const titles: Record<GallerySection, string> = {
 	"today-empty": "Today",
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
+	"task-detail": "Task",
+	"delete-task": "Task",
 };
 
 const todayData: Record<"today" | "today-done" | "today-empty", TodayData> = {
@@ -256,6 +266,45 @@ const quickAddFixtures: Record<
 	},
 };
 
+function TaskDetailGallery({
+	confirm,
+	onBack,
+}: {
+	confirm: boolean;
+	onBack: () => void;
+}) {
+	return (
+		<>
+			<TaskDetailScreen
+				detail={payRentDetail}
+				today={DETAIL_TODAY}
+				next={null}
+				onClose={onBack}
+				onTitleSave={() => {}}
+				onDescriptionSave={() => {}}
+				onToggleCompleted={() => {}}
+				onOpenDue={() => {}}
+				onOpenPriority={() => {}}
+				onOpenLabels={() => {}}
+				onAddSubtask={() => {}}
+				onSubtaskToggle={() => {}}
+				onSubtaskRename={() => {}}
+				onSubtaskDelete={() => {}}
+				onDelete={() => {}}
+			/>
+			{confirm ? (
+				<DeleteTaskConfirm
+					open
+					title={payRentDetail.title}
+					subtasks={payRentDetail.subtaskItems.length}
+					onCancel={() => {}}
+					onConfirm={() => {}}
+				/>
+			) : null}
+		</>
+	);
+}
+
 export default function Gallery({
 	section = "components",
 	onBack,
@@ -288,6 +337,12 @@ export default function Gallery({
 			</Text>
 		</>
 	);
+
+	if (section === "task-detail" || section === "delete-task") {
+		return (
+			<TaskDetailGallery confirm={section === "delete-task"} onBack={onBack} />
+		);
+	}
 
 	if (section === "quick-add" || section === "quick-add-plain") {
 		return <QuickAddGallery fixture={quickAddFixtures[section]} />;

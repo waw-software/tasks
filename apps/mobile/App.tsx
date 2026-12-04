@@ -67,6 +67,12 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/quick-add-plain")) {
 		return "quick-add-plain";
 	}
+	if (path.endsWith("/--/gallery/task-detail")) {
+		return "task-detail";
+	}
+	if (path.endsWith("/--/gallery/delete-task")) {
+		return "delete-task";
+	}
 	return path.endsWith("/--/gallery/navigation") ? "navigation" : null;
 }
 
