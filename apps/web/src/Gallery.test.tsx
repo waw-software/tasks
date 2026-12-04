@@ -516,3 +516,90 @@ test("the task-detail and delete-task routes open only in a gallery build", () =
 		cleanup();
 	}
 });
+
+function pressed(name: string) {
+	return screen.getByRole("button", { name }).getAttribute("aria-pressed");
+}
+
+test("REQ-002 gallery task-edit at 1440: Today with the edit panel", () => {
+	openGalleryRoute("#/gallery/task-edit", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Send the weekly report")).toBeDefined();
+	expect(pressed("Mon 23 Nov 2026")).toBe("true");
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", { name: "P2" }).checked,
+	).toBe(true);
+	expect(pressed("@waiting")).toBe("true");
+	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
+	expect(screen.queryByText("REMIND ME")).toBeNull();
+});
+
+test("gallery due-picker at 390 is the date sheet", () => {
+	openGalleryRoute("#/gallery/due-picker", 390);
+
+	expect(screen.getByRole("dialog", { name: "Due date" })).toBeDefined();
+	expect(heading(1, "Due date")).toBeDefined();
+	expect(screen.getByText("November 2026")).toBeDefined();
+	expect(pressed("Mon 23 Nov 2026")).toBe("true");
+	expect(screen.getByLabelText<HTMLInputElement>("Time").value).toBe("10:00");
+	expect(screen.getByRole("button", { name: /^Repeat/ }).textContent).toContain(
+		"Never",
+	);
+
+	press("Next month");
+
+	expect(screen.getByText("December 2026")).toBeDefined();
+});
+
+test("REQ-003 gallery repeat-picker at 390", () => {
+	openGalleryRoute("#/gallery/repeat-picker", 390);
+
+	expect(heading(1, "Repeat")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", {
+			name: "Every month on the 1st",
+		}).checked,
+	).toBe(true);
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+	expect(
+		screen.getByText(
+			"Next one appears after you complete this one: Tue 1 Dec, 09:00.",
+		),
+	).toBeDefined();
+});
+
+test("gallery priority-labels at 390", () => {
+	openGalleryRoute("#/gallery/priority-labels", 390);
+
+	expect(heading(1, "Priority and labels")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", { name: "P1" }).checked,
+	).toBe(true);
+	expect(checkedNames("checkbox")).toEqual(["@money6 tasks"]);
+	expect(
+		screen.getByRole("searchbox", { name: "Find or create a label" }),
+	).toBeDefined();
+	expect(screen.getByRole("button", { name: "New label" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+});
+
+test("the M7 picker routes open only in a gallery build", () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/task-edit", 1440, "Send the weekly report"],
+		["#/gallery/due-picker", 390, "Due date"],
+		["#/gallery/repeat-picker", 390, "Repeat"],
+		["#/gallery/priority-labels", 390, "Priority and labels"],
+	];
+	for (const [hash, width, name] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByRole("heading", { name })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		expect(screen.getByRole("heading", { name })).toBeDefined();
+		cleanup();
+	}
+});
