@@ -502,4 +502,67 @@ describe("Gallery", () => {
 
 		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
 	});
+
+	it("REQ-002 AC-08 REQ-003 AC-13 the task-detail section shows Pay rent as in mobile/Task.png", async () => {
+		await render(<Gallery section="task-detail" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Pay rent" })).toBeOnTheScreen();
+		for (const name of ["Back", "More actions"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			screen.getByRole("checkbox", { name: "Completed" }),
+		).not.toBeChecked();
+		expect(
+			screen.getByText(
+				"Transfer to the landlord's account and keep the confirmation.",
+			),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Due Every month on the 1st, 09:00" }),
+		).toBeOnTheScreen();
+		expect(screen.getByText("Priority 1")).toBeOnTheScreen();
+		expect(screen.getByText("@money")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("header", { name: "SUBTASKS · 1 OF 3" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("checkbox", { name: "Check the amount" }),
+		).toBeChecked();
+		expect(
+			screen.getByRole("button", { name: "Add subtask" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByText("Repeats monthly · next on Tue 1 Dec"),
+		).toBeOnTheScreen();
+		expect(screen.queryByText(/Reminder/)).toBeNull();
+		expect(screen.queryByTestId("sheet-surface")).toBeNull();
+	});
+
+	it("REQ-002 the delete-task section shows the confirm sheet over the detail", async () => {
+		await render(<Gallery section="delete-task" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Delete “Pay rent”?" }),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		expect(
+			sheet.getByText("Its 3 subtasks are deleted with it."),
+		).toBeOnTheScreen();
+		for (const name of ["Cancel", "Delete"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			screen.getByText("Pay rent", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-001 AC-04 the task-detail section's Back calls onBack", async () => {
+		const onBack = jest.fn();
+		await render(<Gallery section="task-detail" onBack={onBack} />);
+
+		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+		expect(onBack).toHaveBeenCalledTimes(1);
+	});
 });

@@ -852,6 +852,82 @@ describe("App", () => {
 		}
 	});
 
+	it("REQ-001 AC-04 gallery routes task-detail and delete-task, and their near-misses are refused", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+		expect(galleryRoute(`${base}/task-detail`)).toBe("task-detail");
+		expect(galleryRoute(`${base}/delete-task`)).toBe("delete-task");
+		expect(galleryRoute(`${base}/task-detail?from=test#top`)).toBe(
+			"task-detail",
+		);
+		for (const url of [
+			`${base}/task-detailx`,
+			`${base}/task-detail/more`,
+			`${base}/delete-taskx`,
+			`${base}/delete-task/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/task-detail",
+			"exp://127.0.0.1:8081/#/--/gallery/delete-task",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["task-detail", "Pay rent"],
+		["delete-task", "Delete “Pay rent”?"],
+	])(
+		"REQ-002 AC-08 the %s gallery link opens in development only",
+		async (name, text) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			const dev = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: text }),
+			).toBeOnTheScreen();
+
+			await dev.unmount();
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
+			const globals = globalThis as unknown as { __DEV__: boolean };
+			const wasDev = globals.__DEV__;
+			globals.__DEV__ = false;
+			try {
+				await render(<App />);
+
+				expect(
+					screen.getByRole("header", { name: "WAW Tasks" }),
+				).toBeOnTheScreen();
+				expect(screen.queryByRole("header", { name: text })).toBeNull();
+			} finally {
+				globals.__DEV__ = wasDev;
+			}
+		},
+	);
+
+	it("REQ-001 AC-04 Back on the task-detail gallery returns to the component gallery", async () => {
+		jest
+			.spyOn(Linking, "getInitialURL")
+			.mockResolvedValue("exp://127.0.0.1:8081/--/gallery/task-detail");
+		await render(<App />);
+
+		expect(
+			await screen.findByRole("header", { name: "Pay rent" }),
+		).toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+		expect(
+			await screen.findByRole("header", { name: "Component gallery" }),
+		).toBeOnTheScreen();
+	});
+
 	it.each([
 		["quick-add", 3],
 		["quick-add-plain", 0],
