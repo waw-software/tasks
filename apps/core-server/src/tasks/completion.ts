@@ -121,15 +121,16 @@ export async function completeTask(
 				return null;
 			}
 			if (top.id !== key) {
-				if (!(await lockSubtask(tx, key, top.id))) {
+				const sub = await lockSubtask(tx, key, top.id);
+				if (!sub) {
 					return null;
+				}
+				if (sub.completedAt !== null) {
+					return replyOf(tx, sub, null);
 				}
 				const [done] = await tx
 					.update(tasks)
-					.set({
-						completedAt: sql`coalesce(${tasks.completedAt}, now())`,
-						updatedAt: sql`now()`,
-					})
+					.set({ completedAt: sql`now()`, updatedAt: sql`now()` })
 					.where(eq(tasks.id, key))
 					.returning();
 				if (!done) {
@@ -139,7 +140,7 @@ export async function completeTask(
 				return replyOf(tx, done, null);
 			}
 			const linked = top.nextOccurrenceId
-				? await liveRow(tx, top.nextOccurrenceId, false)
+				? await liveRow(tx, top.nextOccurrenceId, true)
 				: null;
 			if (top.completedAt !== null) {
 				return replyOf(tx, top, linked);
@@ -171,8 +172,12 @@ export async function uncompleteTask(
 				return null;
 			}
 			if (top.id !== key) {
-				if (!(await lockSubtask(tx, key, top.id))) {
+				const sub = await lockSubtask(tx, key, top.id);
+				if (!sub) {
 					return null;
+				}
+				if (sub.completedAt === null) {
+					return replyOf(tx, sub, null);
 				}
 				const [reopened] = await tx
 					.update(tasks)

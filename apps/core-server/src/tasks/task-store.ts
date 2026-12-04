@@ -249,6 +249,26 @@ async function detailOf(
 			.where(and(eq(tasks.parentId, row.id), isNull(tasks.deletedAt)))
 			.orderBy(tasks.position, tasks.id),
 	]);
+	let nextDueDate: string | null = null;
+	if (row.completedAt === null && row.recurrence && row.dueDate) {
+		// Completing re-links a kept next occurrence (T12), so its date is the next one.
+		const [kept] = row.nextOccurrenceId
+			? await q
+					.select()
+					.from(tasks)
+					.where(
+						and(eq(tasks.id, row.nextOccurrenceId), isNull(tasks.deletedAt)),
+					)
+			: [];
+		nextDueDate =
+			kept?.dueDate ??
+			nextOccurrence(
+				row.recurrence,
+				row.recurrenceAnchor ?? row.dueDate,
+				row.dueDate,
+				today,
+			);
+	}
 	return {
 		...toTask(row, {
 			labels: labelMap.get(row.id) ?? [],
@@ -260,15 +280,7 @@ async function detailOf(
 			completedAt: item.completedAt?.toISOString() ?? null,
 			createdAt: item.createdAt.toISOString(),
 		})),
-		nextDueDate:
-			row.completedAt === null && row.recurrence && row.dueDate
-				? nextOccurrence(
-						row.recurrence,
-						row.recurrenceAnchor ?? row.dueDate,
-						row.dueDate,
-						today,
-					)
-				: null,
+		nextDueDate,
 	};
 }
 
