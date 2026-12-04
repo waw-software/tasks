@@ -930,6 +930,88 @@ describe("App", () => {
 		).toBeOnTheScreen();
 	});
 
+	it("REQ-001 AC-04 gallery routes due-picker, repeat-picker and priority-labels, and their near-misses are refused", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+		expect(galleryRoute(`${base}/due-picker`)).toBe("due-picker");
+		expect(galleryRoute(`${base}/repeat-picker`)).toBe("repeat-picker");
+		expect(galleryRoute(`${base}/priority-labels`)).toBe("priority-labels");
+		expect(galleryRoute(`${base}/pickers`)).toBe("pickers");
+		for (const url of [
+			`${base}/due-pickerx`,
+			`${base}/due-picker/more`,
+			`${base}/repeat-pickerx`,
+			`${base}/repeat-picker/more`,
+			`${base}/priority-labelsx`,
+			`${base}/priority-labels/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/due-picker",
+			"exp://127.0.0.1:8081/#/--/gallery/due-picker",
+			"exp://127.0.0.1:8081/?next=/--/gallery/repeat-picker",
+			"exp://127.0.0.1:8081/#/--/gallery/repeat-picker",
+			"exp://127.0.0.1:8081/?next=/--/gallery/priority-labels",
+			"exp://127.0.0.1:8081/#/--/gallery/priority-labels",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["due-picker", "Due date"],
+		["repeat-picker", "Repeat"],
+		["priority-labels", "Priority and labels"],
+	])(
+		"REQ-001 AC-04 the %s gallery link opens in development only",
+		async (name, text) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			const dev = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: text }),
+			).toBeOnTheScreen();
+
+			await dev.unmount();
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
+			const globals = globalThis as unknown as { __DEV__: boolean };
+			const wasDev = globals.__DEV__;
+			globals.__DEV__ = false;
+			try {
+				await render(<App />);
+
+				expect(
+					screen.getByRole("header", { name: "WAW Tasks" }),
+				).toBeOnTheScreen();
+				expect(screen.queryByRole("header", { name: text })).toBeNull();
+			} finally {
+				globals.__DEV__ = wasDev;
+			}
+		},
+	);
+
+	it("REQ-001 AC-04 Back on the repeat-picker gallery returns to the component gallery", async () => {
+		jest
+			.spyOn(Linking, "getInitialURL")
+			.mockResolvedValue("exp://127.0.0.1:8081/--/gallery/repeat-picker");
+		await render(<App />);
+
+		expect(
+			await screen.findByRole("header", { name: "Repeat" }),
+		).toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+		expect(
+			await screen.findByRole("header", { name: "Component gallery" }),
+		).toBeOnTheScreen();
+	});
+
 	it.each([
 		["quick-add", 3],
 		["quick-add-plain", 0],

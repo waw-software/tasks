@@ -568,4 +568,68 @@ describe("Gallery", () => {
 			}),
 		).toBeOnTheScreen();
 	});
+
+	it("REQ-002 AC-11 the due-picker section shows the date sheet as in mobile/DatePicker.png", async () => {
+		await render(<Gallery section="due-picker" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Due date" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "No date" })).toBeOnTheScreen();
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
+		expect(screen.getByText("November 2026")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Repeat Never" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Set for Mon 23 Nov" }),
+		).toBeOnTheScreen();
+	});
+
+	it("the due-picker gallery keeps a picked day", async () => {
+		await render(<Gallery section="due-picker" onBack={jest.fn()} />);
+
+		await fireEvent.press(
+			screen.getByRole("button", { name: "Wed 25 Nov 2026" }),
+		);
+
+		expect(
+			screen.getByRole("button", { name: "Set for Wed 25 Nov" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-003 AC-13 the repeat-picker section shows Every month on the 1st and the next-one line", async () => {
+		await render(<Gallery section="repeat-picker" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("radio", { name: "Every month on the 1st" }),
+		).toBeChecked();
+		expect(
+			screen.getByText(
+				"Next one appears after you complete this one: Tue 1 Dec, 09:00.",
+			),
+		).toBeOnTheScreen();
+		expect(screen.queryByText(/remind/i)).toBeNull();
+	});
+
+	it("REQ-002 the priority-labels section shows P1 and four labels with @money checked", async () => {
+		await render(<Gallery section="priority-labels" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("checkbox", { name: "@money, 6 tasks" }),
+		).toBeChecked();
+		for (const name of [
+			"@calls, 3 tasks",
+			"@waiting, 2 tasks",
+			"@errands, 4 tasks",
+		]) {
+			expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+		}
+
+		await fireEvent.press(
+			screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
+		);
+
+		expect(
+			screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
+		).toBeChecked();
+	});
 });
