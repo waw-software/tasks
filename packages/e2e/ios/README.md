@@ -110,8 +110,9 @@ with `xcrun simctl io $U screenshot $OUT/<name>.png`. Run an action with
   at least 8 s; screenshot `q2-highlights`; `parse-count` → `n` of at least 1.
 - Q3: `quick-add-tomorrow`; `quick-add-p2` (`q3-manual`: chips Tomorrow, Every month on the 1st,
   09:00, Priority 2); `quick-add-submit`; screenshot within 4 s (`q3-added`: "Added “Pay rent
-  #Home @money”."); `last-task` → `title="Pay rent #Home @money"` (with the capability `task-detail`:
-  `title="Pay rent #Home"`, and the label `money` is saved), `dueDate=<tomorrow>`,
+  #Home @money”.", with the capability `task-detail` "Added “Pay rent #Home”."); `last-task` →
+  `title="Pay rent #Home @money"` (with the capability `task-detail`: `title="Pay rent #Home"`, and
+  the label `money` is saved), `dueDate=<tomorrow>`,
   `dueTime=09:00`, `recurrence=FREQ=MONTHLY;BYMONTHDAY=1`, `priority=2`; the harness shows
   `server: POST /tasks -> 201`.
 - Q4: `up-no-quick-add` → `state up-no-quick-add`; terminate and relaunch the app (`check-again`
