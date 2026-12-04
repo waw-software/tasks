@@ -1021,3 +1021,108 @@ test("REQ-005 AC-24 the 20-label limit counts typed and picked labels", async ()
 	expect(labelChips(s)).not.toContain("@u");
 	expect(s.result.current.view.manual.labels).not.toContain("u");
 });
+
+function chipTexts(s: Setup, kind: string): string[] {
+	return s.result.current.view.chips
+		.filter((chip) => chip.kind === kind)
+		.map((chip) => chip.text);
+}
+
+test("REQ-005 AC-23 the label chips are exactly the labels that are saved", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	pick(s, "zeta");
+	const typed = [
+		"a1",
+		"a2",
+		"a3",
+		"a4",
+		"a5",
+		"a6",
+		"a7",
+		"a8",
+		"a9",
+		"a10",
+		"a11",
+		"a12",
+		"a13",
+		"a14",
+		"a15",
+		"a16",
+		"a17",
+		"a18",
+		"a19",
+		"a20",
+	];
+	const text =
+		"x @a1 @a2 @a3 @a4 @a5 @a6 @a7 @a8 @a9 @a10 @a11 @a12 @a13 @a14 @a15 @a16 @a17 @a18 @a19 @a20";
+	s.type(text);
+	await reply(s, 0, parseReply(text, { title: "x", labels: typed }));
+	expect(chipTexts(s, "label")).toEqual([
+		"@a1",
+		"@a2",
+		"@a3",
+		"@a4",
+		"@a5",
+		"@a6",
+		"@a7",
+		"@a8",
+		"@a9",
+		"@a10",
+		"@a11",
+		"@a12",
+		"@a13",
+		"@a14",
+		"@a15",
+		"@a16",
+		"@a17",
+		"@a18",
+		"@a19",
+		"@a20",
+	]);
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0].labels).toEqual([
+		"a1",
+		"a2",
+		"a3",
+		"a4",
+		"a5",
+		"a6",
+		"a7",
+		"a8",
+		"a9",
+		"a10",
+		"a11",
+		"a12",
+		"a13",
+		"a14",
+		"a15",
+		"a16",
+		"a17",
+		"a18",
+		"a19",
+		"a20",
+	]);
+});
+
+test("REQ-005 AC-24 the recurrence chip follows the Repeat choice", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type("Pay rent every week");
+	await reply(
+		s,
+		0,
+		parseReply("Pay rent every week", {
+			title: "Pay rent",
+			dueDate: TODAY,
+			recurrence: { rule: "FREQ=WEEKLY", text: "Every week" },
+			tokens: [{ kind: "recurrence", start: 9, end: 19 }],
+		}),
+	);
+	expect(chipTexts(s, "recurrence")).toEqual(["Every week"]);
+	s.manual({ recurrence: "FREQ=DAILY" });
+	expect(chipTexts(s, "recurrence")).toEqual(["Every day"]);
+	expect(s.result.current.view.repeat?.rule).toBe("FREQ=DAILY");
+	s.manual({ recurrence: "none" });
+	expect(chipTexts(s, "recurrence")).toEqual([]);
+});
