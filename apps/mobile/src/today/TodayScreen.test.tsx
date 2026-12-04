@@ -1,6 +1,6 @@
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import type { TaskView, TodayData } from "@waw/api-contract/today";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import {
 	AccessibilityInfo,
 	Animated,
@@ -53,7 +53,7 @@ function fakeTasks() {
 	const setCompleted = jest.fn<
 		ReturnType<SetCompletedAnswer>,
 		Parameters<SetCompletedAnswer>
-	>((id, completed) => answers.setCompleted(id, completed));
+	>((id, completed, date) => answers.setCompleted(id, completed, date));
 	const tasks: TasksBridge = {
 		today,
 		setCompleted,
@@ -117,9 +117,15 @@ async function changeAppState(state: AppStateStatus) {
 	});
 }
 
+type DetailProp = {
+	completionDate(): string;
+	onOpen(id: string): void;
+};
+
 async function mount(
 	tasks: TasksBridge,
 	onUnauthorized: () => Promise<void> = async () => {},
+	detail?: DetailProp,
 ) {
 	const actions: { current: TodayActions | null } = { current: null };
 	const view = await render(
@@ -127,6 +133,7 @@ async function mount(
 			tasks={tasks}
 			onUnauthorized={onUnauthorized}
 			actions={actions}
+			{...(detail ? { detail } : {})}
 		/>,
 	);
 	await act(async () => {});
@@ -138,6 +145,12 @@ async function mount(
 			run(handle);
 		});
 	return { unmount: view.unmount, actions, drive };
+}
+
+function detailProp() {
+	const onOpen = jest.fn<void, [string]>();
+	const detail: DetailProp = { completionDate: () => "2026-11-22", onOpen };
+	return { detail, onOpen };
 }
 
 async function press(name: string) {
@@ -439,5 +452,117 @@ describe("TodayScreen", () => {
 		await unmount();
 
 		expect(actions.current).toBeNull();
+	});
+
+	it("REQ-002 with task-detail the row title opens the task", async () => {
+		const { tasks } = fakeTasks();
+		const { detail, onOpen } = detailProp();
+		await mount(tasks, undefined, detail);
+
+		await press("Pay rent");
+
+		expect(onOpen.mock.calls).toEqual([[PAY_RENT_ID]]);
+
+		await press("2 completed today · Show");
+		await press("Water the plants");
+
+		expect(onOpen.mock.calls).toEqual([[PAY_RENT_ID], [WATER_PLANTS_ID]]);
+	});
+
+	it.each([
+		["with task-detail", true],
+		["without task-detail", false],
+	])(
+		"REQ-010 AC-34 %s: the row title is a button only with task-detail",
+		async (_name, withDetail) => {
+			const { tasks } = fakeTasks();
+			await mount(
+				tasks,
+				undefined,
+				withDetail ? detailProp().detail : undefined,
+			);
+
+			expect(
+				screen.queryAllByRole("button", { name: "Pay rent" }),
+			).toHaveLength(withDetail ? 1 : 0);
+			expect(
+				screen.getByRole("checkbox", { name: "Pay rent" }),
+			).toBeOnTheScreen();
+		},
+	);
+
+	it.each([
+		["with task-detail", true, [[PAY_RENT_ID, true, "2026-11-22"]]],
+		["without task-detail", false, [[PAY_RENT_ID, true]]],
+	])(
+		"REQ-010 AC-34 %s: the Today store gets a completionDate only with task-detail",
+		async (_name, withDetail, calls) => {
+			const { tasks, setCompleted, answers } = fakeTasks();
+			answers.setCompleted = stayOpen;
+			await mount(
+				tasks,
+				undefined,
+				withDetail ? detailProp().detail : undefined,
+			);
+
+			await check("Pay rent");
+
+			expect(setCompleted.mock.calls).toEqual(calls);
+		},
+	);
+
+	it("REQ-002 AC-08 rows show '1 of 3 subtasks' and the @money chip", async () => {
+		const { tasks, answers } = fakeTasks();
+		answers.today = ({ date }) => ({
+			ok: true,
+			value: {
+				...mixedData,
+				date,
+				today: {
+					count: 1,
+					tasks: [
+						fixtureTask({
+							id: PAY_RENT_ID,
+							title: "Pay rent",
+							labels: [
+								{
+									id: "00000000-0000-4000-8000-0000000000a1",
+									name: "money",
+									color: "green",
+								},
+							],
+							subtasks: { done: 1, total: 3 },
+						}),
+					],
+				},
+			},
+		});
+		await mount(tasks);
+
+		expect(screen.getByText("1 of 3 subtasks")).toBeOnTheScreen();
+		expect(screen.getByText("@money")).toBeOnTheScreen();
+	});
+
+	it("REQ-002 openFirst opens the first open task, overdue first; false without task-detail", async () => {
+		const { tasks } = fakeTasks();
+		const { detail, onOpen } = detailProp();
+		const withDetail = await mount(tasks, undefined, detail);
+		const results: unknown[] = [];
+
+		await withDetail.drive((actions) => {
+			results.push(actions.openFirst?.());
+		});
+
+		expect(results).toEqual([true]);
+		expect(onOpen.mock.calls).toEqual([[INVOICE_ID]]);
+		await withDetail.unmount();
+
+		const without = await mount(tasks);
+		await without.drive((actions) => {
+			results.push(actions.openFirst?.());
+		});
+
+		expect(results).toEqual([true, false]);
+		expect(onOpen).toHaveBeenCalledTimes(1);
 	});
 });

@@ -11,8 +11,11 @@ import {
 	localDate,
 	parseCommand,
 	parseCountLine,
+	requestLine,
+	requestsDoneLine,
 	seededLine,
 	storedLine,
+	taskLine,
 	tasksLine,
 } from "../ios/sim-seed.ts";
 
@@ -308,4 +311,174 @@ describe("sim-seed", () => {
 		expect(isParseRequestLine("server: POST /parse2 -> 404")).toBe(false);
 		expect(parseCountLine(3)).toBe("parse-count n=3");
 	});
+
+	it("REQ-002 the detail fixture is Pay rent monthly on D's day at 09:00 with @money and three subtasks, plus two P4 tasks", () => {
+		const tasks = fixtureTasks("detail" as never, "2026-12-04");
+
+		expect(tasks).toEqual([
+			{
+				title: "Pay rent",
+				priority: 1,
+				dueDate: "2026-12-04",
+				completed: false,
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=4",
+				description:
+					"Transfer to the landlord's account and keep the confirmation.",
+				labels: ["money"],
+				subtasks: [
+					"Check the amount",
+					"Make the transfer",
+					"Save the confirmation",
+				],
+			},
+			{
+				title: "Buy milk",
+				priority: 4,
+				dueDate: "2026-12-04",
+				completed: false,
+			},
+			{
+				title: "Call the dentist",
+				priority: 4,
+				dueDate: "2026-12-04",
+				completed: false,
+			},
+		]);
+		expect(seededLine("detail" as never, tasks, "2026-12-04")).toBe(
+			"seeded detail overdue=0 today=3 tomorrow=0 done=0",
+		);
+		expect(fixtureTasks("detail" as never, "2026-12-17")[0]?.recurrence).toBe(
+			"FREQ=MONTHLY;BYMONTHDAY=17",
+		);
+	});
+
+	it.each([
+		[
+			{
+				method: "POST",
+				path: "/tasks",
+				bodyKeys: ["title", "dueDate", "dueTime", "recurrence", "priority"],
+				titleHasAt: true,
+			},
+			"request POST /tasks keys=title,dueDate,dueTime,recurrence,priority at=yes",
+		],
+		[
+			{
+				method: "POST",
+				path: "/tasks/complete",
+				bodyKeys: null,
+				titleHasAt: null,
+			},
+			"request POST /tasks/complete keys=none at=-",
+		],
+		[
+			{ method: "PATCH", path: "/tasks", bodyKeys: [], titleHasAt: false },
+			"request PATCH /tasks keys=none at=no",
+		],
+		[
+			{
+				method: "GET",
+				path: `/tasks/${fake("dev", "x")}`,
+				bodyKeys: null,
+				titleHasAt: null,
+			},
+			"request GET ? keys=none at=-",
+		],
+		[
+			{
+				method: "PATCH",
+				path: "/tasks",
+				bodyKeys: ["a b", "title"],
+				titleHasAt: null,
+			},
+			"request PATCH /tasks keys=?,title at=-",
+		],
+		[
+			{ method: "post", path: "/tasks", bodyKeys: null, titleHasAt: null },
+			"request ? /tasks keys=none at=-",
+		],
+	])(
+		"REQ-010 AC-34 requestLine prints method, path, keys and at without values: %j",
+		(recorded, line) => {
+			expect(requestLine(recorded)).toBe(line);
+		},
+	);
+
+	it("REQ-010 AC-34 requestsDoneLine counts the requests", () => {
+		expect(requestsDoneLine(4)).toBe("requests n=4");
+	});
+
+	it("REQ-002 taskLine prints fields, label names and subtasks; waw_ text is hidden", () => {
+		const record = {
+			title: "Pay rent",
+			dueDate: "2026-12-04",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=4",
+			priority: 1,
+			completed: false,
+			description: "Transfer to the landlord's account.",
+			labels: ["money", "bills"],
+			subtasks: [
+				{ title: "Check the amount", done: true },
+				{ title: "Make the transfer", done: false },
+			],
+			rows: 1,
+		};
+
+		expect(taskLine(null)).toBe("task none");
+		expect(taskLine(record)).toBe(
+			'task {"title":"Pay rent","dueDate":"2026-12-04","dueTime":"09:00","recurrence":"FREQ=MONTHLY;BYMONTHDAY=4","priority":1,"completed":false,"description":"Transfer to the landlord\'s account.","labels":["money","bills"],"subtasks":[{"title":"Check the amount","done":true},{"title":"Make the transfer","done":false}],"rows":1}',
+		);
+
+		const hidden = taskLine({
+			...record,
+			title: `Pay ${fake("dev", "x")}`,
+			description: `See ${fake("dev", "y")}`,
+			labels: [`m${fake("dev", "z")}`],
+			subtasks: [{ title: fake("dev", "w"), done: false }],
+		});
+		expect(hidden).not.toMatch(/waw_/);
+		expect(hidden).toContain('"title":"?"');
+		expect(hidden).toContain('"description":"?"');
+		expect(hidden).toContain('"labels":["?"]');
+		expect(hidden).toContain('"subtasks":[{"title":"?","done":false}]');
+		expect(
+			taskLine({
+				...record,
+				dueDate: null,
+				dueTime: null,
+				recurrence: null,
+				description: null,
+				labels: [],
+				subtasks: [],
+				rows: 2,
+			}),
+		).toBe(
+			'task {"title":"Pay rent","dueDate":null,"dueTime":null,"recurrence":null,"priority":1,"completed":false,"description":null,"labels":[],"subtasks":[],"rows":2}',
+		);
+	});
+
+	it.each([
+		["up-no-task-detail", { kind: "up-no-task-detail" }],
+		["  up-no-task-detail ", { kind: "up-no-task-detail" }],
+		["requests", { kind: "requests" }],
+		["requests-clear", { kind: "requests-clear" }],
+		["task Pay rent", { kind: "task", title: "Pay rent" }],
+		["task   Pay rent  ", { kind: "task", title: "Pay rent" }],
+		["task", { kind: "error", line: "error unknown command" }],
+		["task ", { kind: "error", line: "error unknown command" }],
+		[
+			`task ${"a".repeat(501)}`,
+			{ kind: "error", line: "error unknown command" },
+		],
+		["requests x", { kind: "error", line: "error unknown command" }],
+		["requests-clear x", { kind: "error", line: "error unknown command" }],
+		["seed detail", { kind: "seed", fixture: "detail" }],
+	])(
+		"parseCommand reads up-no-task-detail, requests, requests-clear and task <title>: %j",
+		(text, command) => {
+			expect(parseCommand(text)).toEqual(command);
+		},
+	);
 });

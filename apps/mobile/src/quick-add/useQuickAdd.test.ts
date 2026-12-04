@@ -1,6 +1,11 @@
 import { act, renderHook } from "@testing-library/react-native";
-import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import type {
+	ConnectResult,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
+import type {
+	LabelCountView,
 	ManualFields,
 	ParseView,
 	QuickAddTokenKind,
@@ -108,7 +113,32 @@ function fakeTasks() {
 	return { tasks, parse, create, cancelParse, parses, creates };
 }
 
-async function mount(capabilities: ReadonlySet<string> = M6) {
+const M7 = new Set(["connect", "today", "quick-add", "task-detail"]);
+
+const KNOWN_LABELS: LabelCountView[] = [
+	{
+		id: "00000000-0000-4000-8000-000000000101",
+		name: "money",
+		color: "green",
+		openTasks: 2,
+	},
+];
+
+function fakeDetail() {
+	const labels = jest.fn(
+		async (): Promise<ConnectResult<LabelCountView[]>> => ({
+			ok: true,
+			value: KNOWN_LABELS,
+		}),
+	);
+	const detail = { labels } as unknown as TaskDetailBridge;
+	return { detail, labels };
+}
+
+async function mount(
+	capabilities: ReadonlySet<string> = M6,
+	detail?: TaskDetailBridge,
+) {
 	const fake = fakeTasks();
 	const onUnauthorized = jest.fn(async () => undefined);
 	const onAdded = jest.fn();
@@ -119,6 +149,7 @@ async function mount(capabilities: ReadonlySet<string> = M6) {
 			today: () => TODAY,
 			onUnauthorized,
 			onAdded,
+			...(detail === undefined ? {} : { detail }),
 		}),
 	);
 	const current = (): QuickAdd => hook.result.current;
@@ -840,5 +871,127 @@ describe("useQuickAdd", () => {
 		expect(m.current().sheet.chips).toStrictEqual([]);
 		expect(m.current().sheet.error).toBeUndefined();
 		expect(m.current().sheetKey).not.toBe(before);
+	});
+
+	describe("M7 carry-over with task-detail", () => {
+		it.each([
+			["with task-detail", true],
+			["without task-detail", false],
+		] as const)(
+			"REQ-010 AC-34 %s: labels are loaded and sent only with task-detail",
+			async (_name, withDetail) => {
+				const { detail, labels } = fakeDetail();
+				const m = withDetail ? await mount(M7, detail) : await mount(M6);
+				await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+				await submit(m);
+
+				expect(labels).toHaveBeenCalledTimes(withDetail ? 1 : 0);
+				expect(m.create).toHaveBeenCalledTimes(1);
+				if (withDetail) {
+					expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+						title: "Pay rent #Home",
+						dueDate: "2026-12-01",
+						dueTime: "09:00",
+						recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+						priority: 1,
+						labels: ["money"],
+					});
+				} else {
+					expect(Object.keys(m.create.mock.calls[0]?.[0] as object)).toEqual([
+						"title",
+						"dueDate",
+						"dueTime",
+						"recurrence",
+						"priority",
+					]);
+					expect(m.current().sheet.detail).toBeUndefined();
+				}
+			},
+		);
+
+		it("REQ-005 AC-23 the sample saves labels ['money'] and loads the labels once per opening", async () => {
+			const { detail, labels } = fakeDetail();
+			const m = await mount(M7, detail);
+			await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+
+			expect(labels).toHaveBeenCalledTimes(1);
+			expect(m.current().sheet.detail).toStrictEqual({ labels: KNOWN_LABELS });
+
+			await submit(m);
+			expect(m.create.mock.calls[0]?.[0]).toMatchObject({ labels: ["money"] });
+
+			await flush(() => m.current().sheet.onCancel());
+			await open(m);
+			expect(labels).toHaveBeenCalledTimes(2);
+		});
+
+		it("REQ-005 AC-24 a manual label and a manual repeat reach the body and the chips", async () => {
+			const { detail, labels } = fakeDetail();
+			const m = await mount(M7, detail);
+			await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+
+			expect(labels).toHaveBeenCalledTimes(1);
+
+			await flush(() => m.current().actions.addLabel("calls"));
+			await flush(() =>
+				m.current().sheet.onManualChange({
+					...m.current().sheet.manual,
+					recurrence: "FREQ=WEEKLY;BYDAY=MO",
+				}),
+			);
+
+			expect(m.current().sheet.chips).toStrictEqual([
+				{ kind: "recurrence", text: "Every Monday" },
+				{ kind: "time", text: "09:00" },
+				{ kind: "priority", text: "Priority 1", priority: 1 },
+				{ kind: "label", text: "@money" },
+				{ kind: "label", text: "@calls" },
+			]);
+
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+				title: "Pay rent #Home",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=WEEKLY;BYDAY=MO",
+				priority: 1,
+				labels: ["money", "calls"],
+			});
+		});
+
+		it.each([
+			[
+				"with task-detail",
+				true,
+				"Type it the way you say it: dates, p1 to p4, @label.",
+			],
+			[
+				"without task-detail",
+				false,
+				"Type it the way you say it: dates, p1 to p4.",
+			],
+		] as const)(
+			"REQ-005 the hint names @label only with task-detail (%s)",
+			async (_name, withDetail, hint) => {
+				const m = withDetail
+					? await mount(M7, fakeDetail().detail)
+					: await mount(M6);
+
+				expect(m.current().sheet.hintText).toBe(hint);
+			},
+		);
+
+		it("REQ-005 AC-24 openDate opens the date picker without picking a date", async () => {
+			const m = await mount(M7, fakeDetail().detail);
+			await open(m);
+
+			expect(m.current().sheet.picker).toBeNull();
+
+			await flush(() => m.current().actions.openDate());
+
+			expect(m.current().sheet.picker).toBe("date");
+			expect(m.current().sheet.manual).toStrictEqual({});
+		});
 	});
 });

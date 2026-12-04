@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react-native";
 import type {
 	HighlightSegment,
+	LabelCountView,
 	ManualFields,
 	QuickAddChip,
 } from "@waw/api-contract/today";
@@ -25,7 +26,11 @@ import {
 	readWithTheFile,
 	recordReads,
 } from "../test-support/react-native-reads";
-import { QuickAddSheet, type QuickAddSheetProps } from "./QuickAddSheet";
+import {
+	type QuickAddDetailProps,
+	QuickAddSheet,
+	type QuickAddSheetProps,
+} from "./QuickAddSheet";
 
 // What the first render reads from react-native, loaded with the file rather than in the
 // first test (seconds on a cold, loaded runner). The first test lists any export missing
@@ -87,12 +92,29 @@ async function renderSheet(over: Partial<QuickAddSheetProps> = {}) {
 	return callbacks;
 }
 
+const KNOWN_LABELS: LabelCountView[] = [
+	{
+		id: "00000000-0000-4000-8000-000000000101",
+		name: "money",
+		color: "green",
+		openTasks: 2,
+	},
+	{
+		id: "00000000-0000-4000-8000-000000000102",
+		name: "calls",
+		color: "blue",
+		openTasks: 3,
+	},
+];
+
 function Harness({
 	initial,
 	recorded,
+	detail,
 }: {
 	initial: ManualFields;
 	recorded: ManualFields[];
+	detail?: QuickAddDetailProps;
 }) {
 	const [manual, setManual] = useState<ManualFields>(initial);
 	return (
@@ -113,13 +135,23 @@ function Harness({
 			onTextChange={jest.fn()}
 			onSubmit={jest.fn()}
 			onCancel={jest.fn()}
+			{...(detail === undefined ? {} : { detail })}
 		/>
 	);
 }
 
-async function renderHarness(initial: ManualFields = {}) {
+async function renderHarness(
+	initial: ManualFields = {},
+	detail?: QuickAddDetailProps,
+) {
 	const recorded: ManualFields[] = [];
-	await render(<Harness initial={initial} recorded={recorded} />);
+	await render(
+		<Harness
+			initial={initial}
+			recorded={recorded}
+			{...(detail === undefined ? {} : { detail })}
+		/>,
+	);
 	return recorded;
 }
 
@@ -650,6 +682,134 @@ describe("QuickAddSheet", () => {
 		await renderSheet();
 		expect(screen.queryByText("Ctrl or Cmd + Shift + A")).not.toBeOnTheScreen();
 		expect(screen.queryByRole("alert")).not.toBeOnTheScreen();
+	});
+
+	describe("M7 carry-over with task-detail", () => {
+		const LABEL_TEXT = "x @money @zzz";
+		const LABEL_SEGMENTS: HighlightSegment[] = [
+			{ text: "x ", kind: null },
+			{ text: "@money", kind: "label" },
+			{ text: " ", kind: null },
+			{ text: "@zzz", kind: "label" },
+		];
+		const LABEL_CHIPS: QuickAddChip[] = [
+			{ kind: "label", text: "@money" },
+			{ kind: "label", text: "@zzz" },
+		];
+		const GREEN = { backgroundColor: "#EEF6F1", color: "#1B6943" };
+		const BLUE = { backgroundColor: "#EAF1FB", color: "#1F5FBF" };
+
+		it("REQ-005 AC-22 @money paints in its label's colours, an unknown label in the next hue", async () => {
+			await renderSheet({
+				text: LABEL_TEXT,
+				segments: LABEL_SEGMENTS,
+				chips: LABEL_CHIPS,
+				detail: { labels: [KNOWN_LABELS[0] as LabelCountView] },
+			});
+
+			const painted = screen.queryAllByTestId("segment-label");
+			expect(painted).toHaveLength(2);
+			expect(painted[0]).toHaveTextContent("@money");
+			expect(painted[0]).toHaveStyle(GREEN);
+			expect(painted[1]).toHaveTextContent("@zzz");
+			expect(painted[1]).toHaveStyle(BLUE);
+
+			const chips = screen.getAllByTestId("chip-label");
+			expect(chips).toHaveLength(2);
+			expect(chips[0]).toHaveStyle({ backgroundColor: GREEN.backgroundColor });
+			expect(within(chips[0] as never).getByText("@money")).toHaveStyle({
+				color: GREEN.color,
+			});
+			expect(chips[1]).toHaveStyle({ backgroundColor: BLUE.backgroundColor });
+			expect(within(chips[1] as never).getByText("@zzz")).toHaveStyle({
+				color: BLUE.color,
+			});
+		});
+
+		it("REQ-005 AC-24 Set labels adds 'calls' to the manual labels", async () => {
+			const recorded = await renderHarness({}, { labels: KNOWN_LABELS });
+
+			await fireEvent.press(screen.getByRole("button", { name: "Set labels" }));
+			await fireEvent.press(
+				screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
+			);
+			await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+
+			expect(recorded.at(-1)).toEqual({ labels: ["calls"] });
+			expect(
+				screen.queryByRole("header", { name: "Priority and labels" }),
+			).toBeNull();
+		});
+
+		it("REQ-005 AC-24 the date picker has the month calendar and a Repeat row whose choice is kept", async () => {
+			const recorded = await renderHarness({}, { labels: KNOWN_LABELS });
+
+			await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+			await fireEvent.press(
+				screen.getByRole("button", { name: "Mon 23 Nov 2026" }),
+			);
+			await fireEvent.press(screen.getByRole("button", { name: /^Repeat/ }));
+			await fireEvent.press(screen.getByRole("radio", { name: "Every day" }));
+			await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+
+			expect(recorded.at(-1)).toEqual({
+				dueDate: "2026-11-23",
+				recurrence: "FREQ=DAILY",
+			});
+			expect(
+				screen.getByRole("button", { name: "Repeat Every day" }),
+			).toBeOnTheScreen();
+		});
+
+		it("REQ-005 AC-24 No date keeps the manual labels and drops the repeat", async () => {
+			const recorded = await renderHarness(
+				{
+					labels: ["calls"],
+					recurrence: "FREQ=DAILY",
+					dueDate: "2026-11-23",
+				},
+				{ labels: KNOWN_LABELS },
+			);
+
+			await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+			await fireEvent.press(screen.getByRole("button", { name: "No date" }));
+
+			expect(recorded.at(-1)).toEqual({ dueDate: "none", labels: ["calls"] });
+		});
+
+		it.each([
+			["with task-detail", true],
+			["without task-detail", false],
+		] as const)(
+			"REQ-010 AC-34 %s: Set labels, the calendar, the Repeat row and the label paint come only with task-detail",
+			async (_name, withDetail) => {
+				await renderSheet({
+					text: LABEL_TEXT,
+					segments: LABEL_SEGMENTS,
+					...(withDetail ? { detail: { labels: KNOWN_LABELS } } : {}),
+				});
+
+				expect(screen.queryAllByTestId("segment-label")).toHaveLength(
+					withDetail ? 2 : 0,
+				);
+				expect(
+					screen.queryAllByRole("button", { name: "Set labels" }),
+				).toHaveLength(withDetail ? 1 : 0);
+
+				await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+
+				expect(
+					screen.queryAllByRole("button", { name: "Next month" }),
+				).toHaveLength(withDetail ? 1 : 0);
+				expect(
+					screen.queryAllByRole("button", { name: /^Repeat/ }),
+				).toHaveLength(withDetail ? 1 : 0);
+				if (!withDetail) {
+					expectRadios(dueGroup(), DATE_RADIOS);
+					expectButtons(SHEET_BUTTONS);
+				}
+			},
+		);
 	});
 });
 
