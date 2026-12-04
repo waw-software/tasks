@@ -1,20 +1,33 @@
-import type {
-	HighlightSegment,
-	ManualFields,
-	QuickAddChip,
+import {
+	type HighlightSegment,
+	LABEL_HUES,
+	type LabelCountView,
+	labelKey,
+	type ManualFields,
+	type QuickAddChip,
+	recurrenceText,
 } from "@waw/api-contract/today";
-import { theme } from "@waw/design-tokens";
+import { type LabelColor, theme } from "@waw/design-tokens";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
+import { PriorityLabelsScreen } from "../task-detail/PriorityLabelsScreen";
+import { RepeatScreen } from "../task-detail/RepeatScreen";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { TabBarIcon } from "../ui/TabBarIcons";
 import { DuePicker } from "./DuePicker";
-import { HighlightInput, highlightStyle } from "./HighlightInput";
+import { HighlightInput, highlightStyle, labelColors } from "./HighlightInput";
 import { PriorityPicker } from "./PriorityPicker";
 
 export const QUICK_ADD_HINT = "Type it the way you say it: dates, p1 to p4.";
+
+export type QuickAddPicker = "date" | "priority" | "labels" | "repeat";
+
+export type QuickAddDetailProps = {
+	/** The known labels: their colours and the picker rows. */
+	labels: LabelCountView[];
+};
 
 export type QuickAddSheetProps = {
 	open: boolean;
@@ -33,9 +46,12 @@ export type QuickAddSheetProps = {
 	error?: string;
 	onSubmit: () => void;
 	onCancel: () => void;
+	/** Controlled when given; otherwise the sheet keeps the open picker itself. */
+	picker?: QuickAddPicker | null;
+	onPickerChange?: (picker: QuickAddPicker | null) => void;
+	/** Present only with the capability task-detail. */
+	detail?: QuickAddDetailProps;
 };
-
-type Picker = "date" | "priority";
 
 export function QuickAddSheet({
 	open,
@@ -54,11 +70,87 @@ export function QuickAddSheet({
 	error,
 	onSubmit,
 	onCancel,
+	picker: controlledPicker,
+	onPickerChange,
+	detail,
 }: QuickAddSheetProps): React.JSX.Element {
-	const [picker, setPicker] = useState<Picker | null>(null);
-	const toggle = (next: Picker) =>
-		setPicker((current) => (current === next ? null : next));
+	const [ownPicker, setOwnPicker] = useState<QuickAddPicker | null>(null);
+	const picker = controlledPicker === undefined ? ownPicker : controlledPicker;
+	const setPicker = (next: QuickAddPicker | null) => {
+		if (controlledPicker === undefined) setOwnPicker(next);
+		onPickerChange?.(next);
+	};
+	const toggle = (next: QuickAddPicker) =>
+		setPicker(picker === next ? null : next);
+	const [localLabels, setLocalLabels] = useState<LabelCountView[]>([]);
+	const [monthPick, setMonthPick] = useState<string | null>(null);
 	const [timeInvalid, setTimeInvalid] = useState(false);
+	const knownLabels =
+		detail === undefined ? undefined : [...detail.labels, ...localLabels];
+	const manualDate =
+		manual.dueDate === undefined || manual.dueDate === "none"
+			? null
+			: manual.dueDate;
+	const parsedDate = chips.some(
+		(chip) => chip.kind === "date" || chip.kind === "recurrence",
+	);
+	const effectiveDate =
+		manualDate ?? (manual.dueDate === "none" || !parsedDate ? null : today);
+	const month = monthPick ?? (manualDate ?? today).slice(0, 7);
+	const parsedRepeat = chips.find((chip) => chip.kind === "recurrence")?.text;
+	const repeatText =
+		manual.recurrence === "none"
+			? "Never"
+			: manual.recurrence !== undefined
+				? (recurrenceText(manual.recurrence) ?? "Custom")
+				: manual.dueDate === "none"
+					? "Never"
+					: (parsedRepeat ?? "Never");
+	const parsedPriority = chips.find(
+		(chip) => chip.kind === "priority",
+	)?.priority;
+	const changeManual = (next: ManualFields) => {
+		if (detail !== undefined && next.dueDate === "none") {
+			const kept: ManualFields = { dueDate: "none" };
+			if (next.priority !== undefined) kept.priority = next.priority;
+			if (manual.labels !== undefined) kept.labels = manual.labels;
+			onManualChange(kept);
+			return;
+		}
+		onManualChange(next);
+	};
+	const toggleLabel = (name: string) => {
+		const current = manual.labels ?? [];
+		const key = labelKey(name);
+		onManualChange({
+			...manual,
+			labels: current.some((label) => labelKey(label) === key)
+				? current.filter((label) => labelKey(label) !== key)
+				: [...current, name],
+		});
+	};
+	const createLabel = (name: string) => {
+		const current = manual.labels ?? [];
+		if (knownLabels !== undefined) {
+			const key = labelKey(name);
+			if (!knownLabels.some((label) => labelKey(label.name) === key)) {
+				setLocalLabels([
+					...localLabels,
+					{
+						id: `local-${key}`,
+						name,
+						color: LABEL_HUES[
+							knownLabels.length % LABEL_HUES.length
+						] as LabelColor,
+						openTasks: 0,
+					},
+				]);
+			}
+		}
+		if (!current.some((label) => labelKey(label) === labelKey(name))) {
+			onManualChange({ ...manual, labels: [...current, name] });
+		}
+	};
 	const canSubmit = !pending && !timeInvalid && text.trim() !== "";
 	const submit = () => {
 		if (canSubmit) onSubmit();
@@ -80,6 +172,7 @@ export function QuickAddSheet({
 					segments={segments}
 					onTextChange={onTextChange}
 					onSubmit={submit}
+					{...(knownLabels === undefined ? {} : { labels: knownLabels })}
 					{...(error === undefined ? {} : { errorText: error })}
 				/>
 				{error === undefined ? null : (
@@ -96,7 +189,10 @@ export function QuickAddSheet({
 							style={styles.chips}
 						>
 							{chips.map(({ kind, priority, text: chipText }, index) => {
-								const colours = highlightStyle(kind, priority);
+								const colours =
+									kind === "label" && knownLabels !== undefined
+										? labelColors(chipText.replace(/^@/, ""), knownLabels)
+										: highlightStyle(kind, priority);
 								return (
 									<View
 										// biome-ignore lint/suspicious/noArrayIndexKey: chips have no id
@@ -142,6 +238,16 @@ export function QuickAddSheet({
 							<View style={styles.flagCloth} />
 						</View>
 					</Pressable>
+					{detail === undefined ? null : (
+						<Pressable
+							accessibilityRole="button"
+							accessibilityLabel="Set labels"
+							onPress={() => setPicker("labels")}
+							style={styles.action}
+						>
+							<Text style={styles.labelMark}>@</Text>
+						</Pressable>
+					)}
 					<View style={styles.spacer} />
 					<Button
 						variant="primary"
@@ -154,15 +260,22 @@ export function QuickAddSheet({
 					<DuePicker
 						today={today}
 						manual={manual}
-						parsedDate={chips.some(
-							(chip) => chip.kind === "date" || chip.kind === "recurrence",
-						)}
+						parsedDate={parsedDate}
 						parsedTime={
 							chips.find((chip) => chip.kind === "time")?.text ?? null
 						}
 						showTime={showTime}
-						onManualChange={onManualChange}
+						onManualChange={changeManual}
 						onTimeInvalidChange={setTimeInvalid}
+						{...(detail === undefined
+							? {}
+							: {
+									calendar: { month, onMonthChange: setMonthPick },
+									repeat: {
+										text: repeatText,
+										onOpen: () => setPicker("repeat"),
+									},
+								})}
 					/>
 				) : null}
 				{picker === "priority" ? (
@@ -174,6 +287,53 @@ export function QuickAddSheet({
 					/>
 				) : null}
 				<Text style={styles.hint}>{hintText}</Text>
+				{detail === undefined || knownLabels === undefined ? null : (
+					<>
+						<Modal
+							animationType="slide"
+							presentationStyle="fullScreen"
+							visible={picker === "labels"}
+							onRequestClose={() => setPicker(null)}
+						>
+							<PriorityLabelsScreen
+								priority={manual.priority ?? parsedPriority ?? 4}
+								onPriorityChange={(priority) =>
+									onManualChange({ ...manual, priority })
+								}
+								labels={knownLabels}
+								selected={manual.labels ?? []}
+								pending={false}
+								onToggle={toggleLabel}
+								onCreate={createLabel}
+								onDone={() => setPicker(null)}
+								onBack={() => setPicker(null)}
+							/>
+						</Modal>
+						<Modal
+							animationType="slide"
+							presentationStyle="fullScreen"
+							visible={picker === "repeat"}
+							onRequestClose={() => setPicker("date")}
+						>
+							<RepeatScreen
+								dueDate={effectiveDate}
+								dueTime={null}
+								rule={
+									manual.recurrence === undefined ||
+									manual.recurrence === "none"
+										? null
+										: manual.recurrence
+								}
+								today={today}
+								onDone={(rule) => {
+									onManualChange({ ...manual, recurrence: rule ?? "none" });
+									setPicker("date");
+								}}
+								onCancel={() => setPicker("date")}
+							/>
+						</Modal>
+					</>
+				)}
 			</View>
 		</Sheet>
 	);
@@ -238,6 +398,11 @@ const styles = StyleSheet.create({
 	},
 	spacer: {
 		flex: 1,
+	},
+	labelMark: {
+		fontFamily: fontFamilies.bodySemibold,
+		fontSize: theme.type.bodyMax,
+		color: theme.color.ink,
 	},
 	flag: {
 		width: theme.size.pickerMark,
