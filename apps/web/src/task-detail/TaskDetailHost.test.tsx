@@ -190,6 +190,36 @@ test("REQ-002 AC-10 the edit panel's Done sends one PATCH of the changed keys", 
 	expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 });
 
+test("REQ-002 AC-11 at 390 Repeat on an undated task saves the picked date with the rule", async () => {
+	const undated: TaskDetailView = {
+		...payRentDetail,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+	};
+	const bridge = fakeBridge(async () => ({ ok: true, value: undated }));
+	renderHost(390, { bridge });
+	await panel();
+
+	fireEvent.click(screen.getByRole("button", { name: /^Due/ }));
+	const sheet = () => within(screen.getByRole("dialog", { name: "Due date" }));
+	fireEvent.click(sheet().getByRole("button", { name: "Mon 23 Nov 2026" }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Repeat/ }));
+	fireEvent.click(screen.getByRole("radio", { name: "Every day" }));
+	fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+	await waitFor(() => expect(bridge.update).toHaveBeenCalledTimes(1));
+	expect(bridge.update).toHaveBeenCalledWith(
+		payRentDetail.id,
+		{ dueDate: "2026-11-23", recurrence: "FREQ=DAILY" },
+		DETAIL_TODAY,
+	);
+	expect(screen.getByRole("dialog", { name: "Due date" })).toBeDefined();
+
+	fireEvent.click(sheet().getByRole("button", { name: "Set for Mon 23 Nov" }));
+	expect(bridge.update).toHaveBeenCalledTimes(1);
+});
+
 test("REQ-002 a gone task closes the detail", async () => {
 	const bridge = fakeBridge(async () => ({ ok: false, error: "not-found" }));
 	const { onClose, onChanged } = renderHost(1440, { bridge });
