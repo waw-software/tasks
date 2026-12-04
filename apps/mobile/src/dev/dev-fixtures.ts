@@ -23,6 +23,11 @@ export function localServer(): {
 		: null;
 }
 
+// What the task-detail dev actions type, as in the mockups.
+export const DEV_SUBTASK_TITLE = "Call the landlord";
+export const DEV_NEW_LABEL = "bills";
+export const DEV_QUICK_ADD_LABEL = "errands";
+
 // What the screen captures show, as in the mockups.
 export const FIXTURE_SERVER_URL = "https://tasks.example.com";
 
