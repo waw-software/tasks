@@ -866,6 +866,8 @@ describe("App", () => {
 			`${base}/delete-task/more`,
 			"exp://127.0.0.1:8081/?next=/--/gallery/task-detail",
 			"exp://127.0.0.1:8081/#/--/gallery/delete-task",
+			"exp://127.0.0.1:8081/?next=/--/gallery/delete-task",
+			"exp://127.0.0.1:8081/#/--/gallery/task-detail",
 		]) {
 			expect(galleryRoute(url)).toBeNull();
 		}

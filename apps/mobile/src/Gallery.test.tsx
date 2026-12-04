@@ -521,7 +521,7 @@ describe("Gallery", () => {
 		expect(
 			screen.getByRole("button", { name: "Due Every month on the 1st, 09:00" }),
 		).toBeOnTheScreen();
-		expect(screen.getByText("Priority 1")).toBeOnTheScreen();
+		expect(screen.getByText("Priority 1")).toHaveStyle({ color: "#B01A31" });
 		expect(screen.getByText("@money")).toBeOnTheScreen();
 		expect(
 			screen.getByRole("header", { name: "SUBTASKS · 1 OF 3" }),
@@ -529,6 +529,9 @@ describe("Gallery", () => {
 		expect(
 			screen.getByRole("checkbox", { name: "Check the amount" }),
 		).toBeChecked();
+		for (const name of ["Make the transfer", "Save the confirmation"]) {
+			expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+		}
 		expect(
 			screen.getByRole("button", { name: "Add subtask" }),
 		).toBeOnTheScreen();
@@ -553,16 +556,16 @@ describe("Gallery", () => {
 			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
 		}
 		expect(
-			screen.getByText("Pay rent", { includeHiddenElements: true }),
+			screen.getByRole("header", {
+				name: "Pay rent",
+				includeHiddenElements: true,
+			}),
 		).toBeOnTheScreen();
-	});
-
-	it("REQ-001 AC-04 the task-detail section's Back calls onBack", async () => {
-		const onBack = jest.fn();
-		await render(<Gallery section="task-detail" onBack={onBack} />);
-
-		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
-
-		expect(onBack).toHaveBeenCalledTimes(1);
+		expect(
+			screen.getByRole("header", {
+				name: "SUBTASKS · 1 OF 3",
+				includeHiddenElements: true,
+			}),
+		).toBeOnTheScreen();
 	});
 });

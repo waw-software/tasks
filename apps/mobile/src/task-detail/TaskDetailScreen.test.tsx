@@ -111,6 +111,10 @@ describe("TaskDetailScreen", () => {
 
 		await fireEvent.press(button("Pay rent"));
 		expect(screen.getByLabelText("Title")).toHaveDisplayValue("Pay rent");
+		expect(screen.getByLabelText("Title")).toHaveProp(
+			"submitBehavior",
+			"submit",
+		);
 		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay the rent");
 		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
 		expect(onTitleSave).toHaveBeenCalledTimes(1);
@@ -171,6 +175,18 @@ describe("TaskDetailScreen", () => {
 		expect(screen.getByRole("header", { name: "Pay rent" })).toBeOnTheScreen();
 	});
 
+	it("a title of exactly 500 characters saves", async () => {
+		const { onTitleSave } = await renderScreen();
+
+		await fireEvent.press(button("Pay rent"));
+		await fireEvent.changeText(screen.getByLabelText("Title"), "a".repeat(500));
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+
+		expect(onTitleSave).toHaveBeenCalledTimes(1);
+		expect(onTitleSave).toHaveBeenLastCalledWith("a".repeat(500));
+		expect(screen.queryByLabelText("Title")).toBeNull();
+	});
+
 	it("description shows Add a description when null; Return is a newline; blur saves", async () => {
 		const { onDescriptionSave } = await renderScreen({
 			detail: detailWith({ description: null }),
@@ -219,6 +235,42 @@ describe("TaskDetailScreen", () => {
 			screen.getByText(
 				"The description is too long. Use at most 10,000 characters.",
 			),
+		).toBeOnTheScreen();
+		expect(onDescriptionSave).not.toHaveBeenCalled();
+		expect(screen.getByLabelText("Description")).toBeOnTheScreen();
+	});
+
+	it("a description of exactly 10,000 characters saves", async () => {
+		const { onDescriptionSave } = await renderScreen();
+
+		await fireEvent.press(
+			button("Transfer to the landlord's account and keep the confirmation."),
+		);
+		await fireEvent.changeText(
+			screen.getByLabelText("Description"),
+			"d".repeat(10000),
+		);
+		await fireEvent(screen.getByLabelText("Description"), "blur");
+
+		expect(onDescriptionSave).toHaveBeenCalledTimes(1);
+		expect(onDescriptionSave).toHaveBeenLastCalledWith("d".repeat(10000));
+		expect(screen.queryByLabelText("Description")).toBeNull();
+	});
+
+	it("a description with a control character shows its error and stays open", async () => {
+		const { onDescriptionSave } = await renderScreen();
+
+		await fireEvent.press(
+			button("Transfer to the landlord's account and keep the confirmation."),
+		);
+		await fireEvent.changeText(
+			screen.getByLabelText("Description"),
+			"Line one\u0007",
+		);
+		await fireEvent(screen.getByLabelText("Description"), "blur");
+
+		expect(
+			screen.getByText("The description has characters that cannot be saved."),
 		).toBeOnTheScreen();
 		expect(onDescriptionSave).not.toHaveBeenCalled();
 		expect(screen.getByLabelText("Description")).toBeOnTheScreen();
@@ -319,9 +371,13 @@ describe("TaskDetailScreen", () => {
 	});
 
 	it("Add subtask: Return adds and keeps the field; accessibility escape closes", async () => {
-		const { onAddSubtask } = await renderScreen();
+		const { onAddSubtask, onClose } = await renderScreen();
 
 		await fireEvent.press(button("Add subtask"));
+		expect(screen.getByLabelText("New subtask")).toHaveProp(
+			"submitBehavior",
+			"submit",
+		);
 		await fireEvent.changeText(
 			screen.getByLabelText("New subtask"),
 			"Call the bank",
@@ -347,14 +403,19 @@ describe("TaskDetailScreen", () => {
 			screen.getByLabelText("New subtask"),
 			"accessibilityEscape",
 		);
+		expect(onClose).not.toHaveBeenCalled();
 		expect(screen.queryByLabelText("New subtask")).toBeNull();
 		expect(button("Add subtask")).toBeOnTheScreen();
 	});
 
 	it("rename: Return saves a changed title; accessibility escape and empty revert", async () => {
-		const { onSubtaskRename } = await renderScreen();
+		const { onSubtaskRename, onClose } = await renderScreen();
 
 		await fireEvent.press(button("Make the transfer"));
+		expect(screen.getByLabelText("Subtask title")).toHaveProp(
+			"submitBehavior",
+			"submit",
+		);
 		expect(screen.getByLabelText("Subtask title")).toHaveDisplayValue(
 			"Make the transfer",
 		);
@@ -387,6 +448,7 @@ describe("TaskDetailScreen", () => {
 			"accessibilityEscape",
 		);
 		expect(onSubtaskRename).toHaveBeenCalledTimes(1);
+		expect(onClose).not.toHaveBeenCalled();
 
 		await fireEvent.press(button("Make the transfer"));
 		await fireEvent(screen.getByLabelText("Subtask title"), "submitEditing");
@@ -497,7 +559,7 @@ describe("TaskDetailScreen", () => {
 		).toBe(true);
 	});
 
-	it("accessibility escape in an editor closes only that editor", async () => {
+	it("accessibility escape in the description closes only the editor, not the screen", async () => {
 		const { onClose } = await renderScreen();
 
 		await fireEvent.press(
@@ -509,20 +571,6 @@ describe("TaskDetailScreen", () => {
 		);
 		expect(screen.queryByLabelText("Description")).toBeNull();
 
-		await fireEvent.press(button("Add subtask"));
-		await fireEvent(
-			screen.getByLabelText("New subtask"),
-			"accessibilityEscape",
-		);
-		expect(screen.queryByLabelText("New subtask")).toBeNull();
-
-		await fireEvent.press(button("Make the transfer"));
-		await fireEvent(
-			screen.getByLabelText("Subtask title"),
-			"accessibilityEscape",
-		);
-		expect(screen.queryByLabelText("Subtask title")).toBeNull();
-
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
@@ -533,6 +581,12 @@ describe("TaskDetailScreen", () => {
 		expect(button("Pay rent")).toBeEnabled();
 		expect(button("More actions")).toBeEnabled();
 		expect(screen.getByRole("checkbox", { name: "Completed" })).toBeEnabled();
+		expect(button("Due Every month on the 1st, 09:00")).toBeEnabled();
+		expect(button("Add subtask")).toBeEnabled();
+		expect(
+			screen.getByRole("checkbox", { name: "Make the transfer" }),
+		).toBeEnabled();
+		expect(button("Delete subtask “Make the transfer”")).toBeEnabled();
 	});
 
 	it("error shows as an alert at the top", async () => {
