@@ -40,6 +40,16 @@ export function DateSheet({
 	);
 	const [month, setMonth] = useState(() => (dueDate ?? today).slice(0, 7));
 	const [timeInvalid, setTimeInvalid] = useState(false);
+	const [wasOpen, setWasOpen] = useState(open);
+	// Each opening starts from the given date, not from an edit that was cancelled.
+	if (open !== wasOpen) {
+		setWasOpen(open);
+		if (open) {
+			setManual(initialManual(dueDate, dueTime));
+			setMonth((dueDate ?? today).slice(0, 7));
+			setTimeInvalid(false);
+		}
+	}
 
 	const draftDate =
 		manual.dueDate === undefined || manual.dueDate === "none"

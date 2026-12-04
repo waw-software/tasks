@@ -21,6 +21,22 @@ async function renderSheet(over: Partial<DateSheetProps> = {}) {
 	return callbacks;
 }
 
+function sheet(over: Partial<DateSheetProps> = {}) {
+	return (
+		<DateSheet
+			open
+			today="2026-11-22"
+			dueDate="2026-11-23"
+			dueTime="10:00"
+			ruleText="Never"
+			onRepeat={jest.fn()}
+			onSet={jest.fn()}
+			onClose={jest.fn()}
+			{...over}
+		/>
+	);
+}
+
 const button = (name: string) => screen.getByRole("button", { name });
 
 // True when both nodes are in the tree and `a` comes before `b`.
@@ -136,6 +152,27 @@ describe("DateSheet", () => {
 
 		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(onSet).not.toHaveBeenCalled();
+	});
+
+	it("reopening the sheet starts from the given date, not the cancelled draft", async () => {
+		const { rerender } = await render(sheet({ open: true }));
+		await fireEvent.press(button("Wed 25 Nov 2026"));
+		expect(button("Set for Wed 25 Nov")).toBeTruthy();
+
+		await rerender(sheet({ open: false }));
+		await rerender(sheet({ open: true }));
+
+		expect(button("Set for Mon 23 Nov")).toBeTruthy();
+	});
+
+	it("reopening with a new due date shows it", async () => {
+		const { rerender } = await render(sheet({ open: true }));
+
+		await rerender(sheet({ open: false }));
+		await rerender(sheet({ open: true, dueDate: "2027-01-05" }));
+
+		expect(button("Set for Tue 5 Jan 2027")).toBeTruthy();
+		expect(screen.getByText("January 2027")).toBeTruthy();
 	});
 
 	it("no reminders", async () => {

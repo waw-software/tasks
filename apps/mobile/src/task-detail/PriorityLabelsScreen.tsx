@@ -49,6 +49,7 @@ export function PriorityLabelsScreen({
 	const [query, setQuery] = useState("");
 	const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
 	const { rows, create, full } = labelPickerRows(labels, selected, query);
+	const checkedNames = rows.filter((r) => r.checked).map((r) => r.label.name);
 	const trimmed = query.trim();
 	const cleaned = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
 	const invalid = cleaned !== "" && !checkLabelName(cleaned).ok;
@@ -66,25 +67,26 @@ export function PriorityLabelsScreen({
 
 	return (
 		<View style={styles.screen}>
-			<View style={styles.header}>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Back"
-					onPress={onBack}
-					style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-				>
-					<View accessible={false} style={styles.chevron} />
-					<Text style={styles.backLabel}>Back</Text>
-				</Pressable>
-				<Text accessibilityRole="header" style={styles.title}>
-					Priority and labels
-				</Text>
-			</View>
 			<ScrollView
+				contentInsetAdjustmentBehavior="automatic"
 				keyboardShouldPersistTaps="handled"
 				style={styles.body}
 				contentContainerStyle={styles.content}
 			>
+				<View style={styles.header}>
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel="Back"
+						onPress={onBack}
+						style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+					>
+						<View style={[styles.stroke, styles.strokeDown]} />
+						<View style={[styles.stroke, styles.strokeUp]} />
+					</Pressable>
+					<Text accessibilityRole="header" style={styles.title}>
+						Priority and labels
+					</Text>
+				</View>
 				<PriorityPicker
 					priority={priority}
 					onPriorityChange={onPriorityChange}
@@ -119,10 +121,10 @@ export function PriorityLabelsScreen({
 							label.openTasks === 1 ? "1 task" : `${label.openTasks} tasks`,
 						disabled: full && !checked,
 					}))}
-					value={selected}
+					value={checkedNames}
 					onValueChange={(next) => {
-						const added = next.find((name) => !selected.includes(name));
-						const removed = selected.find((name) => !next.includes(name));
+						const added = next.find((name) => !checkedNames.includes(name));
+						const removed = checkedNames.find((name) => !next.includes(name));
 						const name = added ?? removed;
 						if (name !== undefined) onToggle(name);
 					}}
@@ -164,32 +166,29 @@ const styles = StyleSheet.create({
 		flexDirection: "row",
 		alignItems: "center",
 		gap: theme.space.overlayGap,
-		paddingHorizontal: theme.space.sheetPadding,
-		paddingVertical: theme.space.fieldGap,
 	},
 	back: {
-		flexDirection: "row",
+		width: theme.size.touchTarget,
+		height: theme.size.touchTarget,
 		alignItems: "center",
-		minHeight: theme.size.touchTarget,
-		minWidth: theme.size.touchTarget,
-		gap: theme.space.fieldGap,
+		justifyContent: "center",
 		borderRadius: theme.radius.nav,
 	},
 	pressed: {
 		backgroundColor: theme.color.divider,
 	},
-	chevron: {
+	// A chevron drawn with two strokes, as Sheet draws its close mark.
+	stroke: {
+		position: "absolute",
 		width: theme.size.navIcon / 2,
-		height: theme.size.navIcon / 2,
-		borderLeftWidth: theme.size.focusRing,
-		borderBottomWidth: theme.size.focusRing,
-		borderColor: theme.color["accent-text"],
-		transform: [{ rotate: "45deg" }],
+		height: theme.size.focusRing,
+		backgroundColor: theme.color.ink,
 	},
-	backLabel: {
-		fontFamily: fontFamilies.bodyMedium,
-		fontSize: theme.type.bodyMin,
-		color: theme.color["accent-text"],
+	strokeDown: {
+		transform: [{ translateY: -4 }, { rotate: "-45deg" }],
+	},
+	strokeUp: {
+		transform: [{ translateY: 4 }, { rotate: "45deg" }],
 	},
 	title: {
 		flex: 1,
@@ -202,8 +201,7 @@ const styles = StyleSheet.create({
 	},
 	content: {
 		gap: theme.space.overlayGap,
-		paddingHorizontal: theme.space.sheetPadding,
-		paddingBottom: theme.space.sheetPadding,
+		padding: theme.space.sheetPadding,
 	},
 	search: {
 		flexDirection: "row",

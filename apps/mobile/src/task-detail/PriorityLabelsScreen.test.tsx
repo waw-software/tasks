@@ -117,6 +117,15 @@ test("each row names the label and its open tasks", async () => {
 	).not.toBeChecked();
 });
 
+test("a selection in another case shows the row checked and toggles by the label's name", async () => {
+	const { onToggle } = await renderScreen({ selected: ["Money"] });
+	const row = screen.getByRole("checkbox", { name: "@money, 6 tasks" });
+	expect(row).toBeChecked();
+	await fireEvent.press(row);
+	expect(onToggle).toHaveBeenCalledTimes(1);
+	expect(onToggle).toHaveBeenCalledWith("money");
+});
+
 test("a label with one open task says 1 task", async () => {
 	await renderScreen({ labels: manyLabels(1), selected: [] });
 	expect(

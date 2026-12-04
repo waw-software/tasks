@@ -140,6 +140,7 @@ export function RepeatScreen(props: RepeatScreenProps): React.JSX.Element {
 	return (
 		<View style={styles.screen}>
 			<ScrollView
+				contentInsetAdjustmentBehavior="automatic"
 				keyboardShouldPersistTaps="handled"
 				contentContainerStyle={styles.content}
 				style={styles.scroll}
