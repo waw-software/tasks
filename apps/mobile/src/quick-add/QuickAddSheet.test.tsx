@@ -777,6 +777,39 @@ describe("QuickAddSheet", () => {
 			).toBeOnTheScreen();
 		});
 
+		it("REQ-005 AC-24 the Repeat screen starts from the parsed date and rule", async () => {
+			await renderSheet({
+				today: "2026-11-22",
+				chips: [
+					{ kind: "date", text: "Fri 1 Jan" },
+					{ kind: "recurrence", text: "Every month on the 1st" },
+				],
+				detail: { labels: KNOWN_LABELS },
+				parsed: {
+					dueDate: "2027-01-01",
+					dueTime: "09:00",
+					recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				},
+			});
+
+			await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
+
+			expect(
+				screen.getByRole("button", { name: "Fri 1 Jan 2027" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.queryByRole("button", { name: "Mon 23 Nov 2026" }),
+			).toBeNull();
+
+			await fireEvent.press(
+				screen.getByRole("button", { name: "Repeat Every month on the 1st" }),
+			);
+
+			expect(
+				screen.getByRole("radio", { name: "Every month on the 1st" }),
+			).toBeChecked();
+		});
+
 		it("REQ-005 AC-24 No date keeps the manual labels and drops the repeat", async () => {
 			const recorded = await renderHarness(
 				{
