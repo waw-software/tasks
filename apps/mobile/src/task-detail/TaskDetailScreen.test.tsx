@@ -630,14 +630,19 @@ describe("TaskDetailScreen", () => {
 		expect(onTitleSave).toHaveBeenCalledTimes(1);
 		expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
 
+		await fireEvent.press(button("Pay the rent"));
+		await fireEvent(screen.getByLabelText("Title"), "blur");
+		expect(onTitleSave).toHaveBeenCalledTimes(2);
+		expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
+
 		await rerender({ unsaved: { title: false, description: false } });
 		await fireEvent.press(button("Pay the rent"));
 		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
-		expect(onTitleSave).toHaveBeenCalledTimes(1);
+		expect(onTitleSave).toHaveBeenCalledTimes(2);
 
 		await fireEvent.press(button("Pay the rent"));
 		await fireEvent(screen.getByLabelText("Title"), "blur");
-		expect(onTitleSave).toHaveBeenCalledTimes(1);
+		expect(onTitleSave).toHaveBeenCalledTimes(2);
 	});
 
 	it("REQ-002 after a failed save, blur on the same description sends it again; once saved it sends nothing", async () => {

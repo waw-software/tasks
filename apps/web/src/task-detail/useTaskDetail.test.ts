@@ -533,6 +533,32 @@ test("REQ-002 an older failure under a queued edit of the same field leaves it u
 	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
 });
 
+test("REQ-002 a queued later edit that fails is marked unsaved", async () => {
+	const fake = fakeBridge();
+	const first = deferred<TaskDetailView>();
+	const second = deferred<TaskDetailView>();
+	fake.update.queue.push(first, second);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("A");
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		first.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+	expect(hook.result.current.detail?.title).toBe("B");
+
+	await act(async () => {
+		second.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+	expect(hook.result.current.detail?.title).toBe("B");
+});
+
 test("REQ-002 a write that replaces the title clears unsaved; a failed priority save marks nothing", async () => {
 	const fake = fakeBridge();
 	const hook = mount(fake.bridge);
@@ -702,5 +728,32 @@ test("REQ-002 a failed save of a closed task does not mark the next one", async 
 	});
 	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
 	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved).toEqual(NONE);
+});
+
+test("REQ-002 opening another task clears the unsaved marks", async () => {
+	const OTHER = "00000000-0000-4000-8000-0000000000c1";
+	const fake = fakeBridge();
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	const hook = renderHook(
+		(props: { id: string | null }) =>
+			useTaskDetail({
+				bridge: fake.bridge,
+				id: props.id,
+				today: () => DETAIL_TODAY,
+				onChanged: vi.fn<() => void>(),
+				onUnauthorized: async () => {},
+			}),
+		{ initialProps: { id: PARENT as string | null } },
+	);
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	act(() => {
+		hook.result.current.saveTitle("X");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+
+	hook.rerender({ id: OTHER });
+	await waitFor(() => expect(fake.get.fn).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
 	expect(hook.result.current.unsaved).toEqual(NONE);
 });

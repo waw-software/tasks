@@ -456,13 +456,18 @@ test("REQ-002 after a failed save, Enter on the same title sends onTitleSave aga
 	expect(onTitleSave).toHaveBeenCalledTimes(1);
 	expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
 
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.blur(textbox("Title"));
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
+	expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
+
 	rerender({ unsaved: { title: false, description: false } });
 	fireEvent.click(button("Pay the rent"));
 	fireEvent.keyDown(textbox("Title"), { key: "Enter" });
-	expect(onTitleSave).toHaveBeenCalledTimes(1);
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
 	fireEvent.click(button("Pay the rent"));
 	fireEvent.blur(textbox("Title"));
-	expect(onTitleSave).toHaveBeenCalledTimes(1);
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
 });
 
 test("REQ-002 after a failed save, the same description is sent again; once saved it sends nothing", () => {
@@ -476,10 +481,15 @@ test("REQ-002 after a failed save, the same description is sent again; once save
 	expect(onDescriptionSave).toHaveBeenCalledTimes(1);
 	expect(onDescriptionSave).toHaveBeenLastCalledWith(text);
 
+	fireEvent.click(button(text));
+	fireEvent.blur(textbox("Description"));
+	expect(onDescriptionSave).toHaveBeenCalledTimes(2);
+	expect(onDescriptionSave).toHaveBeenLastCalledWith(text);
+
 	rerender({ unsaved: { title: false, description: false } });
 	fireEvent.click(button(text));
 	fireEvent.keyDown(textbox("Description"), { key: "Enter" });
-	expect(onDescriptionSave).toHaveBeenCalledTimes(1);
+	expect(onDescriptionSave).toHaveBeenCalledTimes(2);
 
 	rerender({
 		detail: detailWith({ description: null }),
@@ -487,6 +497,6 @@ test("REQ-002 after a failed save, the same description is sent again; once save
 	});
 	fireEvent.click(button("Add a description"));
 	fireEvent.blur(textbox("Description"));
-	expect(onDescriptionSave).toHaveBeenCalledTimes(2);
+	expect(onDescriptionSave).toHaveBeenCalledTimes(3);
 	expect(onDescriptionSave).toHaveBeenLastCalledWith(null);
 });
