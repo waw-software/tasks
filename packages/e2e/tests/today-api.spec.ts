@@ -340,6 +340,11 @@ test("REQ-004 Today hides subtasks and deleted tasks", async () => {
 		);
 		await runSql(
 			databaseUrl,
+			"insert into tasks (id, title, priority, due_date, parent_id, completed_at, deleted_at) values (gen_random_uuid(), 'Sub deleted', 4, $1::date, $2, now(), now())",
+			[D, parent.id],
+		);
+		await runSql(
+			databaseUrl,
 			"insert into tasks (id, title, priority, due_date, deleted_at, completed_at) values (gen_random_uuid(), 'Deleted today', 4, $1::date, now(), null), (gen_random_uuid(), 'Deleted overdue', 4, $2::date, now(), null), (gen_random_uuid(), 'Deleted completed', 4, $1::date, now(), now())",
 			[D, addDays(D, -3)],
 		);

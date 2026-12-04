@@ -375,10 +375,44 @@ test("REQ-003 AC-13 two concurrent completes create one next row", async () => {
 			recurrence: "FREQ=DAILY",
 		});
 
-		const [one, two] = await Promise.all([
-			completeOn(origin, auth, created.id, "2026-12-01"),
-			completeOn(origin, auth, created.id, "2026-12-01"),
-		]);
+		// A row lock held here makes both completes wait on the database, so they contend for real.
+		const barrier = new Client({ connectionString: databaseUrl });
+		const watcher = new Client({ connectionString: databaseUrl });
+		await barrier.connect();
+		await watcher.connect();
+		let one: Response;
+		let two: Response;
+		try {
+			await barrier.query("begin");
+			await barrier.query("select id from tasks where id = $1 for update", [
+				created.id,
+			]);
+			const pending: [Promise<Response>, Promise<Response>] = [
+				completeOn(origin, auth, created.id, "2026-12-01"),
+				completeOn(origin, auth, created.id, "2026-12-01"),
+			];
+			const deadline = Date.now() + 10_000;
+			for (;;) {
+				const { rows } = await watcher.query(
+					"select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+				);
+				if ((rows[0] as { n: number }).n >= 2) {
+					break;
+				}
+				if (Date.now() > deadline) {
+					await barrier.query("rollback");
+					throw new Error(
+						"the two complete requests did not both wait on the row lock within 10 s",
+					);
+				}
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			await barrier.query("rollback");
+			[one, two] = await Promise.all(pending);
+		} finally {
+			await barrier.end();
+			await watcher.end();
+		}
 
 		const first = await expectCompleted(one);
 		const second = await expectCompleted(two);
