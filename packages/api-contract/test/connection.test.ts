@@ -445,6 +445,26 @@ describe("task calls with the active credential", () => {
 		});
 	});
 
+	it("REQ-003 AC-13 setCompleted with a date sends {date}", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+
+		await connection.tasks.setCompleted(ID, true, "2026-11-29");
+
+		expect(server.requests.at(-1)?.line).toBe(COMPLETE_LINE);
+		expect(server.calls.at(-1)?.body).toBe('{"date":"2026-11-29"}');
+
+		await connection.tasks.setCompleted(ID, true);
+
+		expect(server.requests.at(-1)?.line).toBe(COMPLETE_LINE);
+		expect(server.calls.at(-1)?.body).toBeUndefined();
+
+		await connection.tasks.setCompleted(ID, false);
+
+		expect(server.requests.at(-1)?.line).toBe(UNCOMPLETE_LINE);
+		expect(server.calls.at(-1)?.body).toBeUndefined();
+	});
+
 	it("a delayed today in flight when signOut is called is aborted and resolves unreachable, and the sign-out completes", async () => {
 		const { connection, server } = setup(SAVED);
 		await connection.load();
@@ -560,6 +580,198 @@ describe("task calls with the active credential", () => {
 		await expect(today).resolves.toEqual(UNREACHABLE);
 		await expect(submit).resolves.toEqual({ ok: true, value: VIEW });
 		expect(server.lines()).toContain(TODAY_LINE);
+	});
+});
+
+const DETAIL_DATE = "2026-11-29";
+const DETAIL = {
+	...OPEN_TASK,
+	...M7_DEFAULTS,
+	subtaskItems: [],
+	nextDueDate: null,
+};
+const DETAIL_LINE = `GET /tasks/${ID}?date=${DETAIL_DATE}`;
+const PATCH_LINE = `PATCH /tasks/${ID}?date=${DETAIL_DATE}`;
+const DELETE_LINE = `DELETE /tasks/${ID}`;
+const LABELS_LINE = "GET /labels";
+const CREATE_LABEL_LINE = "POST /labels";
+const LABEL = { id: ID, name: "money", color: "green" };
+const LABEL_COUNT = { ...LABEL, openTasks: 3 };
+const COMPLETION = { ...DONE_TASK, nextOccurrence: null };
+const SUBTASK_CREATED = {
+	...OPEN_TASK,
+	...M7_DEFAULTS,
+	parentId: "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60",
+};
+
+type DetailConnection = ReturnType<typeof setup>["connection"]["taskDetail"];
+
+/** One row per detail call: how to call it, what it sends and what its reply decodes to. */
+const DETAIL_CALLS: {
+	name: string;
+	call: (detail: DetailConnection) => Promise<unknown>;
+	line: string;
+	body: string | undefined;
+	status: number;
+	reply?: unknown;
+	value: unknown;
+}[] = [
+	{
+		name: "get",
+		call: (detail) => detail.get(ID, DETAIL_DATE),
+		line: DETAIL_LINE,
+		body: undefined,
+		status: 200,
+		reply: DETAIL,
+		value: DETAIL,
+	},
+	{
+		name: "update",
+		call: (detail) =>
+			detail.update(ID, { title: "Water", priority: 1 }, DETAIL_DATE),
+		line: PATCH_LINE,
+		body: '{"title":"Water","priority":1}',
+		status: 200,
+		reply: DETAIL,
+		value: DETAIL,
+	},
+	{
+		name: "remove",
+		call: (detail) => detail.remove(ID),
+		line: DELETE_LINE,
+		body: undefined,
+		status: 204,
+		value: null,
+	},
+	{
+		name: "complete",
+		call: (detail) => detail.complete(ID, true, DETAIL_DATE),
+		line: COMPLETE_LINE,
+		body: '{"date":"2026-11-29"}',
+		status: 200,
+		reply: COMPLETION,
+		value: { task: { ...DONE_TASK, ...M7_DEFAULTS }, next: null },
+	},
+	{
+		name: "complete false",
+		call: (detail) => detail.complete(ID, false, DETAIL_DATE),
+		line: UNCOMPLETE_LINE,
+		body: '{"date":"2026-11-29"}',
+		status: 200,
+		reply: { ...OPEN_TASK, nextOccurrence: null },
+		value: { task: { ...OPEN_TASK, ...M7_DEFAULTS }, next: null },
+	},
+	{
+		name: "addSubtask",
+		call: (detail) =>
+			detail.addSubtask("0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60", "Fold"),
+		line: "POST /tasks",
+		body: '{"title":"Fold","parentId":"0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60"}',
+		status: 201,
+		reply: SUBTASK_CREATED,
+		value: SUBTASK_CREATED,
+	},
+	{
+		name: "labels",
+		call: (detail) => detail.labels(),
+		line: LABELS_LINE,
+		body: undefined,
+		status: 200,
+		reply: { labels: [LABEL_COUNT] },
+		value: [LABEL_COUNT],
+	},
+	{
+		name: "createLabel",
+		call: (detail) => detail.createLabel("money"),
+		line: CREATE_LABEL_LINE,
+		body: '{"name":"money"}',
+		status: 201,
+		reply: LABEL,
+		value: LABEL,
+	},
+];
+
+describe("task detail calls with the active credential", () => {
+	function scripted(server: ReturnType<typeof setup>["server"]) {
+		for (const row of DETAIL_CALLS) {
+			server.replies.set(row.line, () => reply(row.status, row.reply));
+		}
+	}
+
+	it.each(DETAIL_CALLS.map((row) => [row.name, row] as const))(
+		"REQ-007 after sign-out a detail call sends nothing: %s",
+		async (_name, row) => {
+			const { connection, server } = setup(SAVED);
+			scripted(server);
+			await connection.load();
+			await connection.signOut();
+			const before = server.lines();
+
+			await expect(row.call(connection.taskDetail)).resolves.toEqual(
+				UNAUTHORIZED,
+			);
+
+			expect(server.lines()).toEqual(before);
+		},
+	);
+
+	it("REQ-002 unauthorized from a detail call runs the session recheck like tasks", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set(DETAIL_LINE, () =>
+			reply(401, { error: "unauthorized" }),
+		);
+		server.replies.set("GET /tokens/current", () =>
+			reply(401, { error: "unauthorized" }),
+		);
+
+		await expect(connection.taskDetail.get(ID, DETAIL_DATE)).resolves.toEqual(
+			UNAUTHORIZED,
+		);
+		await expect(connection.recheck()).resolves.toEqual(UNAUTHORIZED);
+		const before = server.lines();
+
+		await expect(connection.taskDetail.get(ID, DETAIL_DATE)).resolves.toEqual(
+			UNAUTHORIZED,
+		);
+
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("REQ-002 each detail call sends its request with the Bearer", async () => {
+		for (const row of DETAIL_CALLS) {
+			const { connection, server } = setup(SAVED);
+			scripted(server);
+			await connection.load();
+
+			const result = await row.call(connection.taskDetail);
+
+			expect(server.requests.at(-1), row.name).toEqual({
+				line: row.line,
+				authorization: `Bearer ${DEVICE_TOKEN}`,
+			});
+			expect(server.calls.at(-1)?.body, row.name).toBe(row.body);
+			expect(result, row.name).toEqual({ ok: true, value: row.value });
+		}
+	});
+
+	it("REQ-002 a detail reply that carries the device token is invalid-response", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set(DETAIL_LINE, () => reply(200, DETAIL));
+		// Control: the reply decodes on its own, so only the token check can refuse it.
+		await expect(connection.taskDetail.get(ID, DETAIL_DATE)).resolves.toEqual({
+			ok: true,
+			value: DETAIL,
+		});
+		server.replies.set(DETAIL_LINE, () =>
+			reply(200, { ...DETAIL, title: `Water ${DEVICE_TOKEN}` }),
+		);
+
+		const result = await connection.taskDetail.get(ID, DETAIL_DATE);
+
+		expect(result).toEqual({ ok: false, error: "invalid-response" });
+		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
 	});
 });
 

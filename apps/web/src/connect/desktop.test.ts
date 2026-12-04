@@ -1,12 +1,18 @@
-import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import type {
+	DesktopBridge,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
 	createDesktopPairingAdapter,
+	createDesktopTaskDetailAdapter,
 	createDesktopTasksAdapter,
 	findDesktopBridge,
 	findDesktopPairing,
 	findDesktopQuickAddRequests,
+	findDesktopTaskDetail,
 	findDesktopTasks,
 } from "./desktop.ts";
 
@@ -209,6 +215,23 @@ describe("desktop tasks adapter", () => {
 		},
 	);
 
+	it("REQ-003 AC-13 the tasks adapter forwards setCompleted's date", async () => {
+		const bridge = fakeTasks(async () => ({ ok: true, value: null }) as never);
+		const adapter = createDesktopTasksAdapter(bridge);
+
+		await adapter.setCompleted(taskId, true, "2026-11-22");
+		await adapter.setCompleted(taskId, true);
+		await adapter.setCompleted(taskId, false);
+
+		expect(bridge.setCompleted.mock.calls).toStrictEqual([
+			[taskId, true, "2026-11-22"],
+			[taskId, true],
+			[taskId, false],
+		]);
+		expect(bridge.setCompleted.mock.calls[1]).toHaveLength(2);
+		expect(bridge.setCompleted.mock.calls[2]).toHaveLength(2);
+	});
+
 	it("REQ-005 a refused cancelParse resolves undefined", async () => {
 		const adapter = createDesktopTasksAdapter(
 			fakeTasks(async () => {
@@ -219,6 +242,97 @@ describe("desktop tasks adapter", () => {
 		);
 
 		expect(await adapter.cancelParse()).toBeUndefined();
+	});
+});
+
+const detailMethods = [
+	"get",
+	"update",
+	"remove",
+	"complete",
+	"addSubtask",
+	"labels",
+	"createLabel",
+] as const;
+
+/** Every task detail call is a spy that answers with the same value. */
+function fakeTaskDetail(answer: () => Promise<never>) {
+	return {
+		get: vi.fn(answer),
+		update: vi.fn(answer),
+		remove: vi.fn(answer),
+		complete: vi.fn(answer),
+		addSubtask: vi.fn(answer),
+		labels: vi.fn(answer),
+		createLabel: vi.fn(answer),
+	} satisfies TaskDetailBridge;
+}
+
+const detailCalls: [keyof TaskDetailBridge, unknown[]][] = [
+	["get", [taskId, "2026-11-22"]],
+	["update", [taskId, { dueDate: null }, "2026-11-22"]],
+	["remove", [taskId]],
+	["complete", [taskId, true, "2026-11-22"]],
+	["addSubtask", [taskId, "Fold"]],
+	["labels", []],
+	["createLabel", ["money"]],
+];
+
+describe("desktop task detail adapter", () => {
+	it("REQ-002 an incomplete taskDetail namespace gives null", () => {
+		const detail = fakeTaskDetail(() => new Promise<never>(() => {}));
+		const hosts: { wawDesktop?: unknown }[] = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: {} },
+			{ wawDesktop: { taskDetail: null } },
+			{ wawDesktop: { taskDetail: { ...detail, labels: "x" } } },
+			...detailMethods.map((missing) => {
+				const { [missing]: _removed, ...rest } = detail;
+				return { wawDesktop: { taskDetail: rest } };
+			}),
+		];
+
+		for (const host of hosts) expect(findDesktopTaskDetail(host)).toBeNull();
+		expect(findDesktopTaskDetail({ wawDesktop: { taskDetail: detail } })).toBe(
+			detail,
+		);
+	});
+
+	it.each(detailCalls)(
+		"REQ-002 detail replies pass through unchanged: %s",
+		async (name, args) => {
+			const sentinel = { ok: true, value: null } as never;
+			const bridge = fakeTaskDetail(async () => sentinel);
+			const adapter = createDesktopTaskDetailAdapter(bridge);
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			expect(await call(...args)).toBe(sentinel);
+			expect(bridge[name].mock.calls).toStrictEqual([args]);
+		},
+	);
+
+	it("REQ-002 a refused detail call resolves to invalid-response without the error text", async () => {
+		const adapter = createDesktopTaskDetailAdapter(
+			fakeTaskDetail(async () => {
+				throw new Error(
+					"Error invoking remote method 'waw:task-detail:get': Error: refused",
+				);
+			}),
+		);
+
+		for (const [name, args] of detailCalls) {
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			const result = await call(...args);
+
+			expect(result, name).toStrictEqual({
+				ok: false,
+				error: "invalid-response",
+			});
+			expect(JSON.stringify(result), name).not.toContain("refused");
+			expect(JSON.stringify(result), name).not.toContain("Error");
+		}
 	});
 });
 
