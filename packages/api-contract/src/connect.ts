@@ -13,6 +13,13 @@ import type { HealthResponse } from "./health.js";
 import type { PairingResult } from "./pairing-client.js";
 import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
 import type {
+	CompletionView,
+	LabelCountView,
+	TaskDetailView,
+	TaskPatch,
+} from "./task-detail-client.js";
+import type {
+	LabelView,
 	NewTaskInput,
 	ParseView,
 	TaskView,
@@ -113,6 +120,25 @@ export type TasksBridge = {
 	create(input: NewTaskInput): Promise<ConnectResult<TaskView>>;
 };
 
+/** Task detail calls bound to the active credential: no token crosses this boundary. */
+export type TaskDetailBridge = {
+	get(id: string, date: string): Promise<ConnectResult<TaskDetailView>>;
+	update(
+		id: string,
+		patch: TaskPatch,
+		date: string,
+	): Promise<ConnectResult<TaskDetailView>>;
+	remove(id: string): Promise<ConnectResult<null>>;
+	complete(
+		id: string,
+		completed: boolean,
+		date: string,
+	): Promise<ConnectResult<CompletionView>>;
+	addSubtask(parentId: string, title: string): Promise<ConnectResult<TaskView>>;
+	labels(): Promise<ConnectResult<LabelCountView[]>>;
+	createLabel(name: string): Promise<ConnectResult<LabelView>>;
+};
+
 /** The pairing call bound to the active credential: no token crosses this boundary. */
 export type PairingBridge = { issue(): Promise<PairingResult> };
 
@@ -124,6 +150,8 @@ export type DesktopBridge = {
 	};
 	/** Absent on a preload without task calls. */
 	tasks?: TasksBridge;
+	/** Absent on a preload without task detail. */
+	taskDetail?: TaskDetailBridge;
 	/** Absent on a preload without pairing. */
 	pairing?: PairingBridge;
 	/**

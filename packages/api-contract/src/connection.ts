@@ -2,18 +2,19 @@
 // own store, transport, abort controller and clock.
 import {
 	type ConnectionView,
-	type PairingBridge,
-	type PairingResult,
-	type TasksBridge,
 	type ConnectResult,
 	capabilityKey,
 	connect,
 	type HealthResponse,
 	type LimitedAck,
 	normalizeServerOrigin,
+	type PairingBridge,
+	type PairingResult,
 	parsePairingLink,
 	probeHealth,
 	reconcileLimitedAck,
+	type TaskDetailBridge,
+	type TasksBridge,
 } from "./connect.js";
 import { createRecordKeeper } from "./connection-records.js";
 import type {
@@ -27,6 +28,14 @@ import type {
 } from "./connection-types.js";
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
 import { issuePairingLink } from "./pairing-client.js";
+import {
+	completeTask,
+	createLabel,
+	deleteTask,
+	getTask,
+	listLabels,
+	updateTask,
+} from "./task-detail-client.js";
 import {
 	createTask,
 	fetchToday,
@@ -284,9 +293,17 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				bound((request, signal, serverUrl, auth) =>
 					fetchToday(request, signal, serverUrl, auth, query),
 				),
-			setCompleted: (id, completed) =>
+			setCompleted: (id, completed, date) =>
 				bound((request, signal, serverUrl, auth) =>
-					setTaskCompleted(request, signal, serverUrl, auth, id, completed),
+					setTaskCompleted(
+						request,
+						signal,
+						serverUrl,
+						auth,
+						id,
+						completed,
+						date,
+					),
 				),
 			parse: async (body) => {
 				parsing?.abort();
@@ -314,6 +331,51 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				bound(
 					(request, signal, serverUrl, auth) =>
 						createTask(request, signal, serverUrl, auth, input),
+					{ refuseToken: true },
+				),
+		}),
+
+		taskDetail: Object.freeze<TaskDetailBridge>({
+			get: (id, date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						getTask(request, signal, serverUrl, auth, id, date),
+					{ refuseToken: true },
+				),
+			update: (id, patch, date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						updateTask(request, signal, serverUrl, auth, id, patch, date),
+					{ refuseToken: true },
+				),
+			remove: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						deleteTask(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+			complete: (id, completed, date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						completeTask(request, signal, serverUrl, auth, id, completed, date),
+					{ refuseToken: true },
+				),
+			addSubtask: (parentId, title) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createTask(request, signal, serverUrl, auth, { title, parentId }),
+					{ refuseToken: true },
+				),
+			labels: () =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						listLabels(request, signal, serverUrl, auth),
+					{ refuseToken: true },
+				),
+			createLabel: (name) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createLabel(request, signal, serverUrl, auth, name),
 					{ refuseToken: true },
 				),
 		}),
