@@ -3,6 +3,9 @@
 import type { FlowControl, ScreenName } from "../connect/ConnectFlow";
 import type { QuickAddActions } from "../quick-add/useQuickAdd";
 import {
+	DEV_NEW_LABEL,
+	DEV_QUICK_ADD_LABEL,
+	DEV_SUBTASK_TITLE,
 	localServer,
 	NOT_PAIRING_QR,
 	UNREACHABLE_PAIRING_QR,
@@ -38,7 +41,18 @@ export type DevAction =
 	| "quick-add-type-sample"
 	| "quick-add-tomorrow"
 	| "quick-add-p2"
-	| "quick-add-submit";
+	| "quick-add-submit"
+	| "quick-add-set-label"
+	| "quick-add-open-date"
+	| "detail-open-first"
+	| "detail-back"
+	| "detail-subtask-add"
+	| "detail-subtask-check-first"
+	| "detail-set-p2"
+	| "detail-label-new"
+	| "detail-repeat-monthly"
+	| "detail-complete"
+	| "detail-delete-confirm";
 
 export const QUICK_ADD_SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
 export const TYPE_STEP_MS = 120;
@@ -68,76 +82,167 @@ const SCREENS: readonly DevScreenName[] = [
 	"update-server",
 ];
 
-/** The screens each action fits, and what it does there. */
+/** `done`; `no-target`: the screen fits and there is nothing to act on; `not-here`: the screen does not fit. */
+export type DevActionResult = "done" | "no-target" | "not-here";
+
+/** Runs `call` on the target when there is one; false when there is none. */
+function on<T>(target: T | undefined, call: (target: T) => void): boolean {
+	if (target === undefined) return false;
+	call(target);
+	return true;
+}
+
+/** The screens each action fits, and what it does there: false is no target. */
 const ACTIONS: Record<
 	DevAction,
-	{ on: readonly ScreenName[]; act(control: FlowControl): void }
+	{ on: readonly ScreenName[]; act(control: FlowControl): boolean }
 > = {
 	"connect-local": {
 		on: ["connect"],
 		act: (control) => {
 			const server = localServer();
-			if (server) control.submit({ kind: "manual", ...server });
+			if (!server) return false;
+			control.submit({ kind: "manual", ...server });
+			return true;
 		},
 	},
-	"open-scan": { on: ["connect"], act: (control) => control.openScan() },
-	"sign-out": { on: ["shell"], act: (control) => control.signOut() },
+	"open-scan": {
+		on: ["connect"],
+		act: (control) => {
+			control.openScan();
+			return true;
+		},
+	},
+	"sign-out": {
+		on: ["shell"],
+		act: (control) => {
+			control.signOut();
+			return true;
+		},
+	},
 	"continue-limited": {
 		on: ["update"],
-		act: (control) => control.continueLimited(),
+		act: (control) => {
+			control.continueLimited();
+			return true;
+		},
 	},
 	"check-again": {
 		on: ["update", "shell"],
-		act: (control) => control.checkAgain(),
+		act: (control) => {
+			control.checkAgain();
+			return true;
+		},
 	},
 	"try-again": {
 		on: ["keychain", "retry"],
-		act: (control) => control.tryAgain(),
+		act: (control) => {
+			control.tryAgain();
+			return true;
+		},
 	},
-	back: { on: ["scan"], act: (control) => control.back() },
+	back: {
+		on: ["scan"],
+		act: (control) => {
+			control.back();
+			return true;
+		},
+	},
 	"scan-not-pairing": {
 		on: ["scan"],
-		act: (control) => control.scan(NOT_PAIRING_QR),
+		act: (control) => {
+			control.scan(NOT_PAIRING_QR);
+			return true;
+		},
 	},
 	"scan-pairing-unreachable": {
 		on: ["scan"],
-		act: (control) => control.scan(UNREACHABLE_PAIRING_QR),
+		act: (control) => {
+			control.scan(UNREACHABLE_PAIRING_QR);
+			return true;
+		},
 	},
 	"today-complete-first": {
 		on: ["shell"],
-		act: (control) => control.today?.completeFirst(),
+		act: (control) => on(control.today, (t) => t.completeFirst()),
 	},
 	"today-show-completed": {
 		on: ["shell"],
-		act: (control) => control.today?.showCompleted(),
+		act: (control) => on(control.today, (t) => t.showCompleted()),
 	},
 	"today-reopen-first": {
 		on: ["shell"],
-		act: (control) => control.today?.reopenFirstCompleted(),
+		act: (control) => on(control.today, (t) => t.reopenFirstCompleted()),
 	},
 	"today-refresh": {
 		on: ["shell"],
-		act: (control) => control.today?.refresh(),
+		act: (control) => on(control.today, (t) => t.refresh()),
 	},
 	"quick-add-open": {
 		on: ["shell"],
-		act: (control) => control.quickAdd?.open(),
+		act: (control) => on(control.quickAdd, (q) => q.open()),
 	},
 	"quick-add-type-sample": {
 		on: ["shell"],
-		act: (control) => typeSample(control.quickAdd),
+		act: (control) => on(control.quickAdd, (q) => typeSample(q)),
 	},
 	"quick-add-tomorrow": {
 		on: ["shell"],
-		act: (control) => control.quickAdd?.chooseDate("tomorrow"),
+		act: (control) => on(control.quickAdd, (q) => q.chooseDate("tomorrow")),
 	},
 	"quick-add-p2": {
 		on: ["shell"],
-		act: (control) => control.quickAdd?.choosePriority(2),
+		act: (control) => on(control.quickAdd, (q) => q.choosePriority(2)),
 	},
 	"quick-add-submit": {
 		on: ["shell"],
-		act: (control) => control.quickAdd?.submit(),
+		act: (control) => on(control.quickAdd, (q) => q.submit()),
+	},
+	"quick-add-set-label": {
+		on: ["shell"],
+		act: (control) =>
+			on(control.quickAdd, (q) => q.addLabel(DEV_QUICK_ADD_LABEL)),
+	},
+	"quick-add-open-date": {
+		on: ["shell"],
+		act: (control) => on(control.quickAdd, (q) => q.openDate()),
+	},
+	"detail-open-first": {
+		on: ["shell"],
+		act: (control) => control.today?.openFirst() ?? false,
+	},
+	"detail-back": {
+		on: ["shell"],
+		act: (control) => on(control.detail, (d) => d.back()),
+	},
+	"detail-subtask-add": {
+		on: ["shell"],
+		act: (control) =>
+			on(control.detail, (d) => d.addSubtask(DEV_SUBTASK_TITLE)),
+	},
+	"detail-subtask-check-first": {
+		on: ["shell"],
+		act: (control) => control.detail?.checkFirstSubtask() ?? false,
+	},
+	"detail-set-p2": {
+		on: ["shell"],
+		act: (control) => on(control.detail, (d) => d.setPriority(2)),
+	},
+	"detail-label-new": {
+		on: ["shell"],
+		act: (control) => on(control.detail, (d) => d.addNewLabel(DEV_NEW_LABEL)),
+	},
+	"detail-repeat-monthly": {
+		on: ["shell"],
+		act: (control) => control.detail?.repeatMonthly() ?? false,
+	},
+	"detail-complete": {
+		on: ["shell"],
+		act: (control) => on(control.detail, (d) => d.complete()),
+	},
+	"detail-delete-confirm": {
+		on: ["shell"],
+		act: (control) => on(control.detail, (d) => d.deleteConfirmed()),
 	},
 };
 
@@ -186,12 +291,18 @@ export function actionsEnabled(): boolean {
 	return process.env.EXPO_PUBLIC_WAW_DEV_ACTIONS === "1";
 }
 
-/** Does nothing without a flow, or on a screen the action does not fit. */
+/**
+ * Does nothing without a flow, or on a screen the action does not fit. Logs
+ * one line with the result for the host harness.
+ */
 export function runDevAction(
 	action: DevAction,
 	control: FlowControl | null,
-): void {
+): DevActionResult {
+	let result: DevActionResult = "not-here";
 	if (control && ACTIONS[action].on.includes(control.screen)) {
-		ACTIONS[action].act(control);
+		result = ACTIONS[action].act(control) ? "done" : "no-target";
 	}
+	console.info(`waw-dev ${action} ${result}`);
+	return result;
 }

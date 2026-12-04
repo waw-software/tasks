@@ -17,10 +17,12 @@ import {
 } from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
+import { payRentDetail } from "./src/task-detail/task-detail-fixtures";
 import {
 	readWithTheFile,
 	recordReads,
 } from "./src/test-support/react-native-reads";
+import { mixedData } from "./src/today/today-fixtures";
 
 // What the first screen reads from react-native, loaded with the file rather than in the
 // first test (about 1 s cold on a laptop, about 5 s on a loaded CI runner). The first test
@@ -77,6 +79,8 @@ const mockSignOut = jest.fn<Promise<unknown>, []>();
 const mockParse = jest.fn<Promise<unknown>, [unknown]>();
 const mockCancelParse = jest.fn<Promise<unknown>, []>();
 const mockCreate = jest.fn<Promise<unknown>, [unknown]>();
+const mockToday = jest.fn<Promise<unknown>, [unknown]>();
+const mockDetailGet = jest.fn<Promise<unknown>, [string, string]>();
 
 jest.mock("./src/connect/startup", () => ({
 	createStartup: () => ({
@@ -85,11 +89,20 @@ jest.mock("./src/connect/startup", () => ({
 			signOut: () => mockSignOut(),
 			probe: async () => ({ ok: false, error: "unreachable" }),
 			tasks: {
-				today: async () => ({ ok: false, error: "unreachable" }),
+				today: (query: unknown) => mockToday(query),
 				setCompleted: async () => ({ ok: false, error: "unreachable" }),
 				parse: (body: unknown) => mockParse(body),
 				cancelParse: () => mockCancelParse(),
 				create: (input: unknown) => mockCreate(input),
+			},
+			taskDetail: {
+				get: (id: string, date: string) => mockDetailGet(id, date),
+				update: async () => ({ ok: false, error: "unreachable" }),
+				remove: async () => ({ ok: false, error: "unreachable" }),
+				complete: async () => ({ ok: false, error: "unreachable" }),
+				addSubtask: async () => ({ ok: false, error: "unreachable" }),
+				labels: async () => ({ ok: false, error: "unreachable" }),
+				createLabel: async () => ({ ok: false, error: "unreachable" }),
 			},
 		},
 		storeUnreadable: () => false,
@@ -143,6 +156,12 @@ describe("App", () => {
 			.mockReset()
 			.mockResolvedValue({ ok: false, error: "unreachable" });
 		mockCancelParse.mockReset().mockResolvedValue(undefined);
+		mockToday
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
+		mockDetailGet
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
 		mockCreate.mockReset().mockResolvedValue({
 			ok: true,
 			value: {
@@ -306,6 +325,70 @@ describe("App", () => {
 				priority: 2,
 			});
 		});
+
+		const todayWithRent = async (query: unknown) => {
+			const { date } = query as { date: string };
+			return {
+				ok: true,
+				value: {
+					...mixedData,
+					date,
+					overdue: { tasks: [], count: 0 },
+					today: {
+						tasks: mixedData.today.tasks.filter((t) => t.title === "Pay rent"),
+						count: 1,
+					},
+				},
+			};
+		};
+
+		it("REQ-002 the detail dev links open and close the detail in the connected app", async () => {
+			mockToday.mockImplementation(todayWithRent);
+			mockDetailGet.mockResolvedValue({ ok: true, value: payRentDetail });
+			const send = await openApp();
+			const back = () => screen.queryByRole("button", { name: "Back" });
+
+			await send("exp://192.168.1.5:8081/--/dev/do/detail-open-first");
+			expect(mockDetailGet).not.toHaveBeenCalled();
+			expect(back()).toBeNull();
+
+			await send(action("detail-open-first"));
+			expect(mockDetailGet.mock.calls.map(([id]) => id)).toEqual([
+				"00000000-0000-4000-8000-000000000002",
+			]);
+			expect(back()).toBeOnTheScreen();
+
+			await send(action("detail-back"));
+			expect(back()).toBeNull();
+			expect(heading("Today")).toBeOnTheScreen();
+		});
+
+		it.each([
+			["with task-detail", ["connect", "today", "quick-add", "task-detail"], 1],
+			["without task-detail", ["connect", "today", "quick-add"], 0],
+		])(
+			"REQ-010 AC-34 %s: detail-open-first opens the detail only with task-detail",
+			async (_name, capabilities, opened) => {
+				mockLoad.mockResolvedValue({
+					ok: true,
+					value: {
+						...restored.value,
+						health: { apiVersion: 1, capabilities },
+						limitedAccepted: true,
+					},
+				});
+				mockToday.mockImplementation(todayWithRent);
+				mockDetailGet.mockResolvedValue({ ok: true, value: payRentDetail });
+				const send = await openApp();
+
+				await send(action("detail-open-first"));
+
+				expect(mockDetailGet).toHaveBeenCalledTimes(opened);
+				expect(screen.queryAllByRole("button", { name: "Back" })).toHaveLength(
+					opened,
+				);
+			},
+		);
 
 		it("REQ-007 AC-28: a dev action does nothing while the flow is not shown", async () => {
 			const send = await openApp();

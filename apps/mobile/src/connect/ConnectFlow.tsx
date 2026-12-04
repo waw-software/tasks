@@ -8,6 +8,7 @@ import {
 	type ConnectResult,
 	capabilitiesFromHealth,
 	evaluateServerCompatibility,
+	type TaskDetailBridge,
 	type TasksBridge,
 } from "@waw/api-contract/connect";
 import { localToday } from "@waw/api-contract/today";
@@ -24,6 +25,10 @@ import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
+import {
+	type TaskDetailActions,
+	TaskDetailHost,
+} from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
@@ -65,6 +70,8 @@ export type FlowControl = {
 	today?: TodayActions;
 	/** Present only while the shell shows Today; for the dev actions. */
 	quickAdd?: QuickAddActions;
+	/** Present only while a task detail is open; for the dev actions. */
+	detail?: TaskDetailActions;
 };
 
 type Screen =
@@ -101,17 +108,26 @@ const localTodayNow = (): string =>
 
 function ShellWithToday({
 	tasks,
+	detail,
 	hasCapability,
 	onUnauthorized,
 	todayActions,
 	quickAddActions,
+	detailActions,
+	openTaskId,
+	onOpenTask,
 	shell,
 }: {
 	tasks: TasksBridge;
+	/** Present only with the capability task-detail. */
+	detail: TaskDetailBridge | null;
 	hasCapability(name: string): boolean;
 	onUnauthorized(): Promise<void>;
 	todayActions: RefObject<TodayActions | null>;
 	quickAddActions: MutableRefObject<QuickAddActions | null>;
+	detailActions: MutableRefObject<TaskDetailActions | null>;
+	openTaskId: string | null;
+	onOpenTask(id: string | null): void;
 	shell: Omit<ConnectedShellProps, "children" | "onAddTask" | "notice">;
 }): React.JSX.Element {
 	const qa = useQuickAdd({
@@ -120,6 +136,7 @@ function ShellWithToday({
 		today: localTodayNow,
 		onUnauthorized,
 		onAdded: () => todayActions.current?.refresh(),
+		...(detail ? { detail } : {}),
 	});
 	useEffect(() => {
 		quickAddActions.current = qa.actions;
@@ -128,18 +145,42 @@ function ShellWithToday({
 		};
 	}, [qa.actions, quickAddActions]);
 	return (
-		<ConnectedShell
-			{...shell}
-			onAddTask={qa.actions.open}
-			{...(qa.notice === null ? {} : { notice: qa.notice })}
-		>
-			<TodayScreen
-				tasks={tasks}
-				onUnauthorized={onUnauthorized}
-				actions={todayActions}
-			/>
-			<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
-		</ConnectedShell>
+		<View style={styles.fill}>
+			{/* Today stays mounted under the detail: a write refreshes its live store. */}
+			<View style={openTaskId === null ? styles.fill : styles.hidden}>
+				<ConnectedShell
+					{...shell}
+					onAddTask={qa.actions.open}
+					{...(qa.notice === null ? {} : { notice: qa.notice })}
+				>
+					<TodayScreen
+						tasks={tasks}
+						onUnauthorized={onUnauthorized}
+						actions={todayActions}
+						{...(detail
+							? {
+									detail: {
+										completionDate: localTodayNow,
+										onOpen: onOpenTask,
+									},
+								}
+							: {})}
+					/>
+					<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
+				</ConnectedShell>
+			</View>
+			{detail && openTaskId !== null ? (
+				<TaskDetailHost
+					bridge={detail}
+					id={openTaskId}
+					today={localTodayNow}
+					onChanged={() => todayActions.current?.refresh()}
+					onUnauthorized={onUnauthorized}
+					onClose={() => onOpenTask(null)}
+					actions={detailActions}
+				/>
+			) : null}
+		</View>
 	);
 }
 
@@ -162,6 +203,9 @@ export function ConnectFlow({
 	const startup = useRef<Startup | null>(null);
 	const todayActions = useRef<TodayActions | null>(null);
 	const quickAddActions = useRef<QuickAddActions | null>(null);
+	const detailActions = useRef<TaskDetailActions | null>(null);
+	// Held here, not in the shell: the control the dev actions read follows it.
+	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	// A ref: a second code or press can come before the next render.
 	const submitting = useRef(false);
 	const checking = useRef(false);
@@ -398,6 +442,7 @@ export function ConnectFlow({
 							reopenFirstCompleted: () =>
 								todayActions.current?.reopenFirstCompleted(),
 							refresh: () => todayActions.current?.refresh(),
+							openFirst: () => todayActions.current?.openFirst() ?? false,
 						},
 						quickAdd: {
 							open: () => quickAddActions.current?.open(),
@@ -405,11 +450,36 @@ export function ConnectFlow({
 							chooseDate: (c) => quickAddActions.current?.chooseDate(c),
 							choosePriority: (p) => quickAddActions.current?.choosePriority(p),
 							submit: () => quickAddActions.current?.submit(),
+							openDate: () => quickAddActions.current?.openDate(),
+							addLabel: (name) => quickAddActions.current?.addLabel(name),
 						},
+						...(openTaskId === null
+							? {}
+							: {
+									detail: {
+										back: () => detailActions.current?.back(),
+										addSubtask: (t) => detailActions.current?.addSubtask(t),
+										checkFirstSubtask: () =>
+											detailActions.current?.checkFirstSubtask() ?? false,
+										setPriority: (p) => detailActions.current?.setPriority(p),
+										addNewLabel: (n) => detailActions.current?.addNewLabel(n),
+										repeatMonthly: () =>
+											detailActions.current?.repeatMonthly() ?? false,
+										complete: () => detailActions.current?.complete(),
+										deleteConfirmed: () =>
+											detailActions.current?.deleteConfirmed(),
+									},
+								}),
 					}
 				: {}),
 		});
 	});
+
+	// A detail never outlives the shell that shows Today (sign-out, a refused token).
+	const shellShowsToday = showsToday(screen);
+	useEffect(() => {
+		if (!shellShowsToday) setOpenTaskId(null);
+	}, [shellShowsToday]);
 
 	switch (screen.name) {
 		case "loading":
@@ -495,15 +565,22 @@ export function ConnectFlow({
 				...(onOpenGallery === undefined ? {} : { onOpenGallery }),
 			};
 			if (showsToday(screen) && startup.current) {
+				const { hasCapability } = capabilitiesFromHealth(screen.view.health);
 				return (
 					<ShellWithToday
 						tasks={startup.current.connection.tasks}
-						hasCapability={
-							capabilitiesFromHealth(screen.view.health).hasCapability
+						detail={
+							hasCapability("task-detail")
+								? startup.current.connection.taskDetail
+								: null
 						}
+						hasCapability={hasCapability}
 						onUnauthorized={recheckToday}
 						todayActions={todayActions}
 						quickAddActions={quickAddActions}
+						detailActions={detailActions}
+						openTaskId={openTaskId}
+						onOpenTask={setOpenTaskId}
 						shell={shellProps}
 					/>
 				);
@@ -514,6 +591,8 @@ export function ConnectFlow({
 }
 
 const styles = StyleSheet.create({
+	fill: { flex: 1 },
+	hidden: { display: "none" },
 	page: {
 		flex: 1,
 		gap: theme.space.dialogPadding,

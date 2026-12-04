@@ -67,6 +67,20 @@ const TODAY_ACTIONS: DevAction[] = [
 	"today-refresh",
 ];
 
+const DETAIL_ACTIONS = [
+	"detail-open-first",
+	"detail-back",
+	"detail-subtask-add",
+	"detail-subtask-check-first",
+	"detail-set-p2",
+	"detail-label-new",
+	"detail-repeat-monthly",
+	"detail-complete",
+	"detail-delete-confirm",
+	"quick-add-set-label",
+	"quick-add-open-date",
+] as unknown as DevAction[];
+
 const QUICK_ADD_ACTIONS = [
 	"quick-add-open",
 	"quick-add-type-sample",
@@ -204,6 +218,29 @@ describe("devRoute", () => {
 		}
 	});
 
+	it("REQ-010 AC-34 each detail dev action acts only on shell and only from 127.0.0.1:8081 with the flag", () => {
+		for (const action of DETAIL_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`exp://localhost:8081/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`${url}?x=1`)).toBeNull();
+			expect(devRoute(`https://127.0.0.1:8081/--/dev/do/${action}`)).toBeNull();
+
+			for (const name of SCREENS.filter((other) => other !== "shell")) {
+				const other = fakeControl(name);
+				runDevAction(action, other.control);
+				expect(other.calls).toEqual([]);
+			}
+		}
+	});
+
 	it("REQ-007 AC-28 enables actions for the flag 1", () => {
 		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
 
@@ -212,14 +249,66 @@ describe("devRoute", () => {
 });
 
 /** A flow on one screen that records what is called on it. */
-function fakeControl(name: ScreenName) {
+function fakeControl(
+	name: ScreenName,
+	found: {
+		openFirst?: boolean;
+		checkFirstSubtask?: boolean;
+		repeatMonthly?: boolean;
+	} = {},
+) {
 	const calls: unknown[][] = [];
 	const record =
 		(handler: string) =>
 		(...args: unknown[]) => {
 			calls.push([handler, ...args]);
 		};
-	const control: FlowControl = {
+	const recordFound =
+		(handler: string, result: boolean | undefined) =>
+		(...args: unknown[]) => {
+			calls.push([handler, ...args]);
+			return result ?? true;
+		};
+	const control = {
+		today: {
+			completeFirst: record("today.completeFirst"),
+			showCompleted: record("today.showCompleted"),
+			reopenFirstCompleted: record("today.reopenFirstCompleted"),
+			refresh: record("today.refresh"),
+			openFirst: recordFound("today.openFirst", found.openFirst),
+		},
+		quickAdd: {
+			open: record("quickAdd.open"),
+			setText: record("quickAdd.setText"),
+			chooseDate: record("quickAdd.chooseDate"),
+			choosePriority: record("quickAdd.choosePriority"),
+			submit: record("quickAdd.submit"),
+			openDate: record("quickAdd.openDate"),
+			addLabel: record("quickAdd.addLabel"),
+		},
+		detail: {
+			back: record("detail.back"),
+			addSubtask: record("detail.addSubtask"),
+			checkFirstSubtask: recordFound(
+				"detail.checkFirstSubtask",
+				found.checkFirstSubtask,
+			),
+			setPriority: record("detail.setPriority"),
+			addNewLabel: record("detail.addNewLabel"),
+			repeatMonthly: recordFound("detail.repeatMonthly", found.repeatMonthly),
+			complete: record("detail.complete"),
+			deleteConfirmed: record("detail.deleteConfirmed"),
+		},
+		...baseControl(name, record),
+	} as unknown as FlowControl;
+	return { control, calls };
+}
+
+function baseControl(
+	name: ScreenName,
+	record: (handler: string) => (...args: unknown[]) => void,
+) {
+	return {
 		screen: name,
 		submit: record("submit"),
 		scan: record("scan"),
@@ -229,21 +318,7 @@ function fakeControl(name: ScreenName) {
 		continueLimited: record("continueLimited"),
 		checkAgain: record("checkAgain"),
 		tryAgain: record("tryAgain"),
-		today: {
-			completeFirst: record("today.completeFirst"),
-			showCompleted: record("today.showCompleted"),
-			reopenFirstCompleted: record("today.reopenFirstCompleted"),
-			refresh: record("today.refresh"),
-		},
-		quickAdd: {
-			open: record("quickAdd.open"),
-			setText: record("quickAdd.setText"),
-			chooseDate: record("quickAdd.chooseDate"),
-			choosePriority: record("quickAdd.choosePriority"),
-			submit: record("quickAdd.submit"),
-		},
 	};
-	return { control, calls };
 }
 
 const SCREENS: ScreenName[] = [
@@ -283,6 +358,21 @@ describe("runDevAction", () => {
 		["quick-add-tomorrow", ["shell"], ["quickAdd.chooseDate", "tomorrow"]],
 		["quick-add-p2", ["shell"], ["quickAdd.choosePriority", 2]],
 		["quick-add-submit", ["shell"], ["quickAdd.submit"]],
+		["detail-open-first", ["shell"], ["today.openFirst"]],
+		["detail-back", ["shell"], ["detail.back"]],
+		[
+			"detail-subtask-add",
+			["shell"],
+			["detail.addSubtask", "Call the landlord"],
+		],
+		["detail-subtask-check-first", ["shell"], ["detail.checkFirstSubtask"]],
+		["detail-set-p2", ["shell"], ["detail.setPriority", 2]],
+		["detail-label-new", ["shell"], ["detail.addNewLabel", "bills"]],
+		["detail-repeat-monthly", ["shell"], ["detail.repeatMonthly"]],
+		["detail-complete", ["shell"], ["detail.complete"]],
+		["detail-delete-confirm", ["shell"], ["detail.deleteConfirmed"]],
+		["quick-add-set-label", ["shell"], ["quickAdd.addLabel", "errands"]],
+		["quick-add-open-date", ["shell"], ["quickAdd.openDate"]],
 	] as [DevAction, ScreenName[], unknown[]][])(
 		"REQ-007 AC-28 %s acts only on a fitting screen",
 		(action, fitting, expected) => {
@@ -313,6 +403,93 @@ describe("runDevAction", () => {
 	it("REQ-007 AC-28 does nothing without a flow", () => {
 		for (const action of ACTIONS) {
 			expect(() => runDevAction(action, null)).not.toThrow();
+		}
+	});
+});
+
+describe("runDevAction result", () => {
+	const missing = (control: FlowControl, key: string) =>
+		Reflect.deleteProperty(control, key);
+	const logged = (info: jest.SpyInstance) =>
+		info.mock.calls.map((args) => args.join(" "));
+
+	it("REQ-010 AC-34 runDevAction reports not-here, no-target and done", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const result = (action: string, control: FlowControl | null) =>
+				(
+					runDevAction as unknown as (
+						action: string,
+						control: FlowControl | null,
+					) => unknown
+				)(action, control);
+
+			// no flow, and a screen that does not fit
+			expect(result("detail-back", null)).toBe("not-here");
+			expect(result("detail-back", fakeControl("connect").control)).toBe(
+				"not-here",
+			);
+			expect(result("quick-add-open-date", fakeControl("update").control)).toBe(
+				"not-here",
+			);
+
+			// a fitting screen with nothing to act on
+			const noDetail = fakeControl("shell");
+			missing(noDetail.control, "detail");
+			expect(result("detail-back", noDetail.control)).toBe("no-target");
+			expect(result("detail-complete", noDetail.control)).toBe("no-target");
+			expect(noDetail.calls).toEqual([]);
+
+			const noQuickAdd = fakeControl("shell");
+			missing(noQuickAdd.control, "quickAdd");
+			expect(result("quick-add-open-date", noQuickAdd.control)).toBe(
+				"no-target",
+			);
+			expect(result("quick-add-set-label", noQuickAdd.control)).toBe(
+				"no-target",
+			);
+
+			const noRow = fakeControl("shell", { openFirst: false });
+			expect(result("detail-open-first", noRow.control)).toBe("no-target");
+			expect(noRow.calls).toEqual([["today.openFirst"]]);
+
+			const noSubtask = fakeControl("shell", { checkFirstSubtask: false });
+			expect(result("detail-subtask-check-first", noSubtask.control)).toBe(
+				"no-target",
+			);
+
+			const noRepeat = fakeControl("shell", { repeatMonthly: false });
+			expect(result("detail-repeat-monthly", noRepeat.control)).toBe(
+				"no-target",
+			);
+
+			// the screen fits and there is a target
+			const target = fakeControl("shell");
+			expect(result("detail-open-first", target.control)).toBe("done");
+			expect(result("detail-subtask-check-first", target.control)).toBe("done");
+			expect(result("detail-repeat-monthly", target.control)).toBe("done");
+			expect(result("detail-complete", target.control)).toBe("done");
+			expect(result("quick-add-open-date", target.control)).toBe("done");
+
+			expect(logged(info)).toEqual([
+				"waw-dev detail-back not-here",
+				"waw-dev detail-back not-here",
+				"waw-dev quick-add-open-date not-here",
+				"waw-dev detail-back no-target",
+				"waw-dev detail-complete no-target",
+				"waw-dev quick-add-open-date no-target",
+				"waw-dev quick-add-set-label no-target",
+				"waw-dev detail-open-first no-target",
+				"waw-dev detail-subtask-check-first no-target",
+				"waw-dev detail-repeat-monthly no-target",
+				"waw-dev detail-open-first done",
+				"waw-dev detail-subtask-check-first done",
+				"waw-dev detail-repeat-monthly done",
+				"waw-dev detail-complete done",
+				"waw-dev quick-add-open-date done",
+			]);
+		} finally {
+			info.mockRestore();
 		}
 	});
 });

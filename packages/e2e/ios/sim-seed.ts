@@ -1,13 +1,23 @@
 // The pure logic of the iOS simulator harness (sim-server.ts): the fixtures, the control
 // commands and every line the harness derives from outside data.
 
-export type FixtureName = "mixed" | "all-done" | "done-before-due" | "empty";
+export type FixtureName =
+	| "mixed"
+	| "all-done"
+	| "done-before-due"
+	| "empty"
+	| "detail";
 
 export interface SeedTask {
 	title: string;
 	priority: 1 | 2 | 3 | 4;
 	dueDate: string;
 	completed: boolean;
+	dueTime?: string;
+	recurrence?: string;
+	description?: string;
+	labels?: string[];
+	subtasks?: string[];
 }
 
 function wallClock(
@@ -101,6 +111,7 @@ type FixtureRow = [
 	priority: SeedTask["priority"],
 	dueInDays: number,
 	completed: boolean,
+	extras?: (dueDate: string) => Partial<SeedTask>,
 ];
 
 const FIXTURES: Record<FixtureName, readonly FixtureRow[]> = {
@@ -125,16 +136,44 @@ const FIXTURES: Record<FixtureName, readonly FixtureRow[]> = {
 	],
 	"done-before-due": [["Pay rent", 1, 0, true]],
 	empty: [],
+	detail: [
+		[
+			"Pay rent",
+			1,
+			0,
+			false,
+			(dueDate) => ({
+				dueTime: "09:00",
+				recurrence: `FREQ=MONTHLY;BYMONTHDAY=${Number(dueDate.slice(8, 10))}`,
+				description:
+					"Transfer to the landlord's account and keep the confirmation.",
+				labels: ["money"],
+				subtasks: [
+					"Check the amount",
+					"Make the transfer",
+					"Save the confirmation",
+				],
+			}),
+		],
+		["Buy milk", 4, 0, false],
+		["Call the dentist", 4, 0, false],
+	],
 };
 
 /** The tasks of a fixture for the local date `today`, in creation order. */
 export function fixtureTasks(name: FixtureName, today: string): SeedTask[] {
-	return FIXTURES[name].map(([title, priority, dueInDays, completed]) => ({
-		title,
-		priority,
-		dueDate: addDays(today, dueInDays),
-		completed,
-	}));
+	return FIXTURES[name].map(
+		([title, priority, dueInDays, completed, extras]) => {
+			const dueDate = addDays(today, dueInDays);
+			return {
+				title,
+				priority,
+				dueDate,
+				completed,
+				...extras?.(dueDate),
+			};
+		},
+	);
 }
 
 export function seededLine(
@@ -189,6 +228,76 @@ export function devicesLine(active: number, revoked: number): string {
 	return `devices active=${active} revoked=${revoked}`;
 }
 
+/** A request the recorder saw: no header and no value, only names. */
+export type RecordedLine = {
+	method: string;
+	path: string;
+	bodyKeys: string[] | null;
+	titleHasAt: boolean | null;
+};
+
+const REQUEST_PATH = /^\/[A-Za-z0-9/_-]*$/;
+const BODY_KEY = /^[A-Za-z]{1,32}$/;
+
+/** The "request" line of one recorded request, every part through an allowlist. */
+export function requestLine(recorded: RecordedLine): string {
+	const method = allowed(recorded.method, METHOD);
+	const rawPath = allowed(recorded.path, REQUEST_PATH);
+	const path = rawPath.includes("waw_") ? "?" : rawPath;
+	const keys =
+		recorded.bodyKeys === null || recorded.bodyKeys.length === 0
+			? "none"
+			: recorded.bodyKeys.map((key) => allowed(key, BODY_KEY)).join(",");
+	const at =
+		recorded.titleHasAt === null ? "-" : recorded.titleHasAt ? "yes" : "no";
+	return `request ${method} ${path} keys=${keys} at=${at}`;
+}
+
+/** The line after the request lines. */
+export function requestsDoneLine(count: number): string {
+	return `requests n=${count}`;
+}
+
+/** What "requests" prints in a state without a recorder. */
+export const REQUESTS_OFF = "requests off";
+
+/** A task as saved, with its labels and subtasks, for the task-detail journey. */
+export interface TaskRecord {
+	title: string;
+	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
+	priority: number;
+	completed: boolean;
+	description: string | null;
+	labels: string[];
+	subtasks: { title: string; done: boolean }[];
+	/** The live top-level rows with this title. */
+	rows: number;
+}
+
+const hide = (text: string): string => (text.includes("waw_") ? "?" : text);
+
+/** The "task" line: the saved fields of one task, or "none". Text that holds a credential prefix is not printed. */
+export function taskLine(task: TaskRecord | null): string {
+	if (task === null) return "task none";
+	return `task ${JSON.stringify({
+		title: hide(task.title),
+		dueDate: task.dueDate,
+		dueTime: task.dueTime,
+		recurrence: task.recurrence,
+		priority: task.priority,
+		completed: task.completed,
+		description: task.description === null ? null : hide(task.description),
+		labels: task.labels.map(hide),
+		subtasks: task.subtasks.map((subtask) => ({
+			title: hide(subtask.title),
+			done: subtask.done,
+		})),
+		rows: task.rows,
+	})}`;
+}
+
 export type Command =
 	| {
 			kind:
@@ -197,14 +306,18 @@ export type Command =
 				| "up-old"
 				| "up-no-today"
 				| "up-no-quick-add"
+				| "up-no-task-detail"
 				| "parse-count"
 				| "last-task"
+				| "requests"
+				| "requests-clear"
 				| "devices"
 				| "reset"
 				| "tasks"
 				| "exit";
 	  }
 	| { kind: "seed"; fixture: FixtureName }
+	| { kind: "task"; title: string }
 	| {
 			kind: "error";
 			line: "error unknown command" | "error unknown fixture";
@@ -216,8 +329,11 @@ const PLAIN_COMMANDS = [
 	"up-old",
 	"up-no-today",
 	"up-no-quick-add",
+	"up-no-task-detail",
 	"parse-count",
 	"last-task",
+	"requests",
+	"requests-clear",
 	"devices",
 	"reset",
 	"tasks",
@@ -234,6 +350,12 @@ export function parseCommand(line: string): Command {
 	const kind = PLAIN_COMMANDS.find((command) => command === text);
 	if (kind !== undefined) {
 		return { kind };
+	}
+	if (text.startsWith("task ")) {
+		const title = text.slice("task ".length).trim();
+		return title.length >= 1 && title.length <= 500
+			? { kind: "task", title }
+			: { kind: "error", line: "error unknown command" };
 	}
 	const [word, fixture, ...rest] = text.split(" ");
 	if (word !== "seed" || rest.length > 0) {

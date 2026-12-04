@@ -19,6 +19,7 @@ import {
 	Text,
 	View,
 } from "react-native";
+import { payRentDetail } from "../task-detail/task-detail-fixtures";
 import {
 	readWithTheFile,
 	recordReads,
@@ -63,6 +64,7 @@ const PAIRING_TOKEN = `waw_pair_${"P".repeat(43)}`;
 const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
 const TOKENS = [SAVED_TOKEN, TYPED_TOKEN, NEW_TOKEN, PAIRING_TOKEN];
 const ID = "11111111-1111-4111-8111-111111111111";
+const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
 const HEALTH = {
 	apiVersion: 1,
 	capabilities: ["connect", "today", "quick-add", "task-detail"],
@@ -203,6 +205,25 @@ function fakeServer() {
 		// The reply is for the day that was asked for.
 		"GET /today": (url) =>
 			json(200, { ...mixedData, date: todayQuery(url).date })(),
+		[`GET /tasks/${PAY_RENT_ID}`]: json(200, payRentDetail),
+		[`PATCH /tasks/${PAY_RENT_ID}`]: (_url, body) =>
+			json(200, { ...payRentDetail, ...JSON.parse(body ?? "{}") })(),
+		[`DELETE /tasks/${PAY_RENT_ID}`]: noContent,
+		[`POST /tasks/${PAY_RENT_ID}/complete`]: json(200, {
+			...payRentDetail,
+			completedAt: "2026-12-02T10:00:00.000Z",
+			nextOccurrence: null,
+		}),
+		"GET /labels": json(200, {
+			labels: [
+				{
+					id: "00000000-0000-4000-8000-0000000000a1",
+					name: "money",
+					color: "green",
+					openTasks: 1,
+				},
+			],
+		}),
 		"GET /health": json(200, HEALTH),
 		"GET /tokens/current": json(200, { id: ID }),
 		"POST /tokens": json(201, { id: ID, token: NEW_TOKEN }),
@@ -1331,6 +1352,242 @@ describe("ConnectFlow Today", () => {
 
 		await drive((c) => c.today?.completeFirst());
 		expect(server.sent(complete)).toBe(1);
+	});
+});
+
+describe("ConnectFlow task detail", () => {
+	const TODAY = "GET /today";
+	const DESCRIPTION =
+		"Transfer to the landlord's account and keep the confirmation.";
+	const unauthorized = json(401, { error: "unauthorized" });
+	const todayHeader = () => screen.queryByRole("header", { name: "Today" });
+	const backButton = () => screen.queryByRole("button", { name: "Back" });
+
+	/** A Today whose Pay rent row has a label and subtasks, and can be gone. */
+	function withRent(given: ReturnType<typeof world>) {
+		const state = { deleted: false };
+		given.server.routes[TODAY] = (url) => {
+			const tasks = mixedData.today.tasks
+				.filter((task) => !(state.deleted && task.id === PAY_RENT_ID))
+				.map((task) =>
+					task.id === PAY_RENT_ID
+						? {
+								...task,
+								labels: [
+									{
+										id: "00000000-0000-4000-8000-0000000000a1",
+										name: "money",
+										color: "green",
+									},
+								],
+								subtasks: { done: 1, total: 3 },
+							}
+						: task,
+				);
+			return json(200, {
+				...mixedData,
+				date: todayQuery(url).date,
+				today: { tasks, count: tasks.length },
+			})();
+		};
+		return state;
+	}
+
+	it("REQ-002 Pay rent opens from Today, Back returns", async () => {
+		const given = world({ item: SAVED_ITEM });
+		withRent(given);
+		const { server } = await open({}, given);
+		expect(screen.getByText(/1 of 3 subtasks/)).toBeOnTheScreen();
+		const reads = server.sent(TODAY);
+
+		await press("Pay rent");
+
+		expect(server.sent(`GET /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(screen.getByRole("button", { name: DESCRIPTION })).toBeOnTheScreen();
+		expect(backButton()).toBeOnTheScreen();
+		expect(todayHeader()).toBeNull();
+
+		await press("Back");
+
+		expect(todayHeader()).toBeOnTheScreen();
+		expect(backButton()).toBeNull();
+		expect(server.sent(TODAY)).toBe(reads);
+	});
+
+	it("REQ-002 a write in the detail re-reads Today", async () => {
+		const given = world({ item: SAVED_ITEM });
+		withRent(given);
+		const { server } = await open({}, given);
+		await press("Pay rent");
+		const reads = server.sent(TODAY);
+
+		await press("Pay rent");
+		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay rent now");
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		await flush();
+
+		expect(server.lastBody(`PATCH /tasks/${PAY_RENT_ID}`)).toBe(
+			'{"title":"Pay rent now"}',
+		);
+		expect(server.sent(TODAY)).toBe(reads + 1);
+	});
+
+	it("REQ-002 deleting from the detail closes it and Today no longer lists the task", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const state = withRent(given);
+		given.server.routes[`DELETE /tasks/${PAY_RENT_ID}`] = () => {
+			state.deleted = true;
+			return noContent("");
+		};
+		const { server } = await open({}, given);
+		await press("Pay rent");
+
+		await press("More actions");
+		await fireEvent.press(
+			screen.getByRole("menuitem", { name: "Delete task" }),
+		);
+		await press("Delete");
+
+		expect(server.sent(`DELETE /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(backButton()).toBeNull();
+		expect(todayHeader()).toBeOnTheScreen();
+		expect(screen.queryByRole("checkbox", { name: "Pay rent" })).toBeNull();
+		expect(
+			screen.getByRole("checkbox", { name: "Buy milk" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-004 a 401 in the detail runs the recheck and ends on Connect", async () => {
+		const given = world({ item: SAVED_ITEM });
+		withRent(given);
+		given.server.routes[`GET /tasks/${PAY_RENT_ID}`] = unauthorized;
+		let checks = 0;
+		given.server.routes["GET /tokens/current"] = () => {
+			checks += 1;
+			return checks === 1 ? json(200, { id: ID })() : unauthorized();
+		};
+		const { called } = await open({}, given);
+
+		await press("Pay rent");
+		await flush();
+
+		expectConnect();
+		expect(called).toEqual(["load", "recheck"]);
+	});
+
+	it.each([
+		["with task-detail", true],
+		["without task-detail", false],
+	])(
+		"REQ-010 AC-34 %s: GET /labels only with task-detail when quick add opens; no /tasks/<id> request without it",
+		async (_name, withDetail) => {
+			jest.useFakeTimers({
+				doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
+			});
+			try {
+				jest.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+				const given = world({ item: SAVED_ITEM });
+				const complete = `POST /tasks/${PAY_RENT_ID}/complete`;
+				if (!withDetail) {
+					given.server.routes["GET /health"] = json(200, {
+						apiVersion: 1,
+						capabilities: ["connect", "today", "quick-add"],
+					});
+				}
+				const { server } = await open({}, given);
+				if (!withDetail) await press("Continue with limited features");
+
+				await fireEvent.press(
+					screen.getByRole("checkbox", { name: "Pay rent" }),
+				);
+				await flush();
+				expect(server.sent("GET /labels")).toBe(0);
+				await press("Add task");
+
+				expect(server.sent("GET /labels")).toBe(withDetail ? 1 : 0);
+				expect(server.sent(complete)).toBe(1);
+				expect(server.lastBody(complete)).toBe(
+					withDetail ? '{"date":"2026-12-02"}' : undefined,
+				);
+				expect(
+					server.requests.filter((line) =>
+						/^(GET|PATCH|DELETE) \/tasks\/[^/]+$/.test(line),
+					),
+				).toEqual([]);
+
+				await fireEvent.changeText(screen.getByLabelText("New task"), SAMPLE);
+				await waitFor(() =>
+					expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+						SAMPLE,
+					),
+				);
+				await flush();
+				expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+				expect(screen.queryAllByTestId("chip-label")).toHaveLength(
+					withDetail ? 1 : 0,
+				);
+				if (withDetail) {
+					expect(
+						within(screen.getByTestId("chip-label")).getByText("@money"),
+					).toBeOnTheScreen();
+				} else {
+					expect(
+						within(screen.getByTestId("sheet-surface")).queryByText("@money"),
+					).toBeNull();
+				}
+				await fireEvent.press(
+					within(screen.getByTestId("sheet-surface")).getByRole("button", {
+						name: "Add task",
+					}),
+				);
+				await flush();
+
+				const created = JSON.parse(server.lastBody("POST /tasks") ?? "null");
+				if (withDetail) {
+					expect(created.title).toBe("Pay rent #Home");
+					expect(created.labels).toEqual(["money"]);
+				} else {
+					expect(created.title).toContain("@money");
+					expect(created).not.toHaveProperty("labels");
+					expect(created).not.toHaveProperty("description");
+					expect(created).not.toHaveProperty("parentId");
+				}
+			} finally {
+				jest.useRealTimers();
+			}
+		},
+	);
+
+	it("REQ-005 FlowControl.detail is there only while a detail is open", async () => {
+		const { server, control, drive } = await open();
+		expect(control.current?.detail).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, OLD_HEALTH);
+		await drive((c) =>
+			c.submit({ kind: "manual", serverUrl: SERVER, token: TYPED_TOKEN }),
+		);
+		expect(control.current?.detail).toBeUndefined();
+
+		await drive((c) => c.continueLimited());
+		expect(control.current?.detail).toBeUndefined();
+
+		server.routes["GET /health"] = json(200, HEALTH);
+		await drive((c) => c.checkAgain());
+		await flush();
+		expect(control.current?.detail).toBeUndefined();
+
+		const overdueId = mixedData.overdue.tasks[0]?.id;
+		server.routes[`GET /tasks/${overdueId}`] = json(200, {
+			...payRentDetail,
+			id: overdueId,
+		});
+		await drive((c) => c.today?.openFirst?.());
+		expect(control.current?.detail).toBeDefined();
+		expect(server.sent(`GET /tasks/${overdueId}`)).toBe(1);
+
+		await drive((c) => c.detail?.back());
+		expect(control.current?.detail).toBeUndefined();
+		expect(todayHeader()).toBeOnTheScreen();
 	});
 });
 

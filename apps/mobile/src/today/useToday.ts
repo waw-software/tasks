@@ -19,7 +19,10 @@ const clock: TodayClock = {
 
 const LOADING: TodaySnapshot = { status: "loading" };
 
-export function useToday(tasks: TasksBridge): {
+export function useToday(
+	tasks: TasksBridge,
+	options?: { completionDate?: () => string },
+): {
 	snapshot: TodaySnapshot;
 	/** The store's snapshot right now (store.getSnapshot()); LOADING before the store exists. */
 	current(): TodaySnapshot;
@@ -27,10 +30,15 @@ export function useToday(tasks: TasksBridge): {
 	toggle(id: string, completed: boolean): void;
 } {
 	const [store, setStore] = useState<TodayStore | null>(null);
+	const completionDate = options?.completionDate;
 
 	// Created here: StrictMode runs the effect twice, and dispose() is permanent.
 	useEffect(() => {
-		const created = createTodayStore(tasks, clock);
+		const created = createTodayStore(
+			tasks,
+			clock,
+			completionDate ? { completionDate } : {},
+		);
 		setStore(created);
 		void created.refresh();
 		const subscription = AppState.addEventListener("change", (state) => {
@@ -40,7 +48,7 @@ export function useToday(tasks: TasksBridge): {
 			subscription.remove();
 			created.dispose();
 		};
-	}, [tasks]);
+	}, [tasks, completionDate]);
 
 	const subscribe = useCallback(
 		(listener: () => void) => (store ? store.subscribe(listener) : () => {}),
