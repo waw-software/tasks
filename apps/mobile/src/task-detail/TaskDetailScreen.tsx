@@ -399,7 +399,6 @@ function TagIcon() {
 const styles = StyleSheet.create({
 	screen: { flex: 1, backgroundColor: theme.color.bg },
 	content: {
-		flexGrow: 1,
 		gap: theme.space.overlayGap,
 		paddingHorizontal: 20,
 		paddingBottom: theme.space.detailBottom,
@@ -502,6 +501,7 @@ const styles = StyleSheet.create({
 		color: theme.color.muted,
 	},
 	value: {
+		flexShrink: 1,
 		fontFamily: fontFamilies.bodyRegular,
 		fontSize: theme.type.bodyMax,
 		color: theme.color.ink,
@@ -531,7 +531,7 @@ const styles = StyleSheet.create({
 		transform: [{ rotate: "45deg" }],
 	},
 	footer: {
-		marginTop: "auto",
+		marginTop: theme.space.overlayGap,
 		fontFamily: fontFamilies.bodyRegular,
 		fontSize: theme.type.meta,
 		color: theme.color.muted,
