@@ -1057,7 +1057,36 @@ test("REQ-005 AC-23 the label chips are exactly the labels that are saved", asyn
 	const text =
 		"x @a1 @a2 @a3 @a4 @a5 @a6 @a7 @a8 @a9 @a10 @a11 @a12 @a13 @a14 @a15 @a16 @a17 @a18 @a19 @a20";
 	s.type(text);
-	await reply(s, 0, parseReply(text, { title: "x", labels: typed }));
+	await reply(
+		s,
+		0,
+		parseReply(text, {
+			title: "x",
+			labels: typed,
+			tokens: [
+				{ kind: "label", start: 2, end: 5 },
+				{ kind: "label", start: 6, end: 9 },
+				{ kind: "label", start: 10, end: 13 },
+				{ kind: "label", start: 14, end: 17 },
+				{ kind: "label", start: 18, end: 21 },
+				{ kind: "label", start: 22, end: 25 },
+				{ kind: "label", start: 26, end: 29 },
+				{ kind: "label", start: 30, end: 33 },
+				{ kind: "label", start: 34, end: 37 },
+				{ kind: "label", start: 38, end: 42 },
+				{ kind: "label", start: 43, end: 47 },
+				{ kind: "label", start: 48, end: 52 },
+				{ kind: "label", start: 53, end: 57 },
+				{ kind: "label", start: 58, end: 62 },
+				{ kind: "label", start: 63, end: 67 },
+				{ kind: "label", start: 68, end: 72 },
+				{ kind: "label", start: 73, end: 77 },
+				{ kind: "label", start: 78, end: 82 },
+				{ kind: "label", start: 83, end: 87 },
+				{ kind: "label", start: 88, end: 92 },
+			],
+		}),
+	);
 	expect(chipTexts(s, "label")).toEqual([
 		"@a1",
 		"@a2",
