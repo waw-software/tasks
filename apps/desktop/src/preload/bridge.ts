@@ -2,12 +2,14 @@
 import type {
 	DesktopBridge,
 	PairingBridge,
+	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
 	PAIRING_CHANNELS,
 	QUICK_ADD_CHANNELS,
+	TASK_DETAIL_CHANNELS,
 	TASKS_CHANNELS,
 } from "./channels";
 
@@ -22,6 +24,7 @@ export type Listen = (
 /** The desktop bridge with the quick-add task calls and the quick-add request. */
 export type DesktopQuickAddBridge = DesktopBridge & {
 	tasks: TasksBridge;
+	taskDetail: TaskDetailBridge;
 	pairing: PairingBridge;
 	onQuickAddRequest(listener: () => void): () => void;
 };
@@ -49,11 +52,25 @@ export function createBridge(
 		}),
 		tasks: Object.freeze<TasksBridge>({
 			today: (query) => forward(TASKS_CHANNELS.today, query),
-			setCompleted: (id, completed) =>
-				forward(TASKS_CHANNELS.setCompleted, id, completed),
+			setCompleted: (id, completed, date) =>
+				date === undefined
+					? forward(TASKS_CHANNELS.setCompleted, id, completed)
+					: forward(TASKS_CHANNELS.setCompleted, id, completed, date),
 			parse: (body) => forward(TASKS_CHANNELS.parse, body),
 			cancelParse: () => forward(TASKS_CHANNELS.cancelParse),
 			create: (input) => forward(TASKS_CHANNELS.create, input),
+		}),
+		taskDetail: Object.freeze<TaskDetailBridge>({
+			get: (id, date) => forward(TASK_DETAIL_CHANNELS.get, id, date),
+			update: (id, patch, date) =>
+				forward(TASK_DETAIL_CHANNELS.update, id, patch, date),
+			remove: (id) => forward(TASK_DETAIL_CHANNELS.remove, id),
+			complete: (id, completed, date) =>
+				forward(TASK_DETAIL_CHANNELS.complete, id, completed, date),
+			addSubtask: (parentId, title) =>
+				forward(TASK_DETAIL_CHANNELS.addSubtask, parentId, title),
+			labels: () => forward(TASK_DETAIL_CHANNELS.labels),
+			createLabel: (name) => forward(TASK_DETAIL_CHANNELS.createLabel, name),
 		}),
 		pairing: Object.freeze<PairingBridge>({
 			issue: () => forward(PAIRING_CHANNELS.issue),

@@ -1,6 +1,11 @@
 import type { TasksBridge } from "@waw/api-contract/connect";
 import type { NewTaskInput } from "@waw/api-contract/today";
-import { recurrenceText } from "@waw/api-contract/today";
+import {
+	checkLabelName,
+	isCalendarDate,
+	LABELS_PER_TASK_MAX,
+	recurrenceText,
+} from "@waw/api-contract/today";
 import { TASKS_CHANNELS } from "../preload/channels";
 import { type IpcEventLike, type IpcMainLike, MAX_INPUT_LENGTH } from "./ipc";
 
@@ -28,9 +33,15 @@ const NEW_TASK_KEYS = new Set([
 	"dueTime",
 	"recurrence",
 	"priority",
+	"labels",
+	"description",
+	"parentId",
 ]);
 
-function plainObject(value: unknown): Record<string, unknown> | null {
+/** The most UTF-16 units of a description a renderer may send; the server's rule is stricter. */
+export const MAX_DESCRIPTION_UNITS = 40_000;
+
+export function plainObject(value: unknown): Record<string, unknown> | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return null;
 	}
@@ -38,12 +49,40 @@ function plainObject(value: unknown): Record<string, unknown> | null {
 	return value as Record<string, unknown>;
 }
 
-function isText(value: unknown): value is string {
+export function isText(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
 		value.length >= 1 &&
 		value.length <= MAX_INPUT_LENGTH
 	);
+}
+
+export function isTime(value: unknown): value is string {
+	return typeof value === "string" && TIME_SHAPE.test(value);
+}
+
+export function isRule(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		value.length >= 1 &&
+		value.length <= MAX_RECURRENCE_LENGTH &&
+		recurrenceText(value) !== null
+	);
+}
+
+export function isDescription(value: unknown): value is string {
+	return typeof value === "string" && value.length <= MAX_DESCRIPTION_UNITS;
+}
+
+/** A fresh array of well-formed label names, or null. */
+export function parseLabelNames(value: unknown): string[] | null {
+	if (!Array.isArray(value) || value.length > LABELS_PER_TASK_MAX) return null;
+	const names: string[] = [];
+	for (const name of value as unknown[]) {
+		if (typeof name !== "string" || !checkLabelName(name).ok) return null;
+		names.push(name);
+	}
+	return names;
 }
 
 /** A fresh {date, tz} of a well-formed query, or null. */
@@ -96,19 +135,12 @@ export function parseNewTaskInput(value: unknown): NewTaskInput | null {
 	}
 	if (keys.includes("dueTime")) {
 		const dueTime = obj.dueTime;
-		if (typeof dueTime !== "string" || !TIME_SHAPE.test(dueTime)) return null;
+		if (!isTime(dueTime)) return null;
 		input.dueTime = dueTime;
 	}
 	if (keys.includes("recurrence")) {
 		const recurrence = obj.recurrence;
-		if (
-			typeof recurrence !== "string" ||
-			recurrence.length < 1 ||
-			recurrence.length > MAX_RECURRENCE_LENGTH ||
-			recurrenceText(recurrence) === null
-		) {
-			return null;
-		}
+		if (!isRule(recurrence)) return null;
 		input.recurrence = recurrence;
 	}
 	if (keys.includes("priority")) {
@@ -118,6 +150,21 @@ export function parseNewTaskInput(value: unknown): NewTaskInput | null {
 		}
 		input.priority = priority;
 	}
+	if (keys.includes("labels")) {
+		const labels = parseLabelNames(obj.labels);
+		if (labels === null) return null;
+		input.labels = labels;
+	}
+	if (keys.includes("description")) {
+		const description = obj.description;
+		if (!isDescription(description)) return null;
+		input.description = description;
+	}
+	if (keys.includes("parentId")) {
+		const parentId = obj.parentId;
+		if (!isTaskId(parentId)) return null;
+		input.parentId = parentId;
+	}
 	return input;
 }
 
@@ -125,7 +172,7 @@ export function isTaskId(value: unknown): value is string {
 	return typeof value === "string" && TASK_ID_SHAPE.test(value);
 }
 
-function refused(): Error {
+export function refused(): Error {
 	return new Error("refused");
 }
 
@@ -142,10 +189,14 @@ export function registerTasksHandlers(
 		return tasks.today(query);
 	});
 	ipc.handle(TASKS_CHANNELS.setCompleted, async (event, ...args) => {
-		if (!isTrusted(event) || args.length !== 2) throw refused();
-		const [id, completed] = args;
+		if (!isTrusted(event) || (args.length !== 2 && args.length !== 3)) {
+			throw refused();
+		}
+		const [id, completed, date] = args;
 		if (!isTaskId(id) || typeof completed !== "boolean") throw refused();
-		return tasks.setCompleted(id, completed);
+		if (args.length === 2) return tasks.setCompleted(id, completed);
+		if (!isCalendarDate(date)) throw refused();
+		return tasks.setCompleted(id, completed, date);
 	});
 	ipc.handle(TASKS_CHANNELS.parse, async (event, ...args) => {
 		if (!isTrusted(event) || args.length !== 1) throw refused();

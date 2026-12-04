@@ -21,6 +21,19 @@ export const TASKS_CHANNELS = {
 
 export type TasksMethod = keyof typeof TASKS_CHANNELS;
 
+/** One IPC channel per task-detail call of the desktop bridge. */
+export const TASK_DETAIL_CHANNELS = {
+	get: "waw:task-detail:get",
+	update: "waw:task-detail:update",
+	remove: "waw:task-detail:remove",
+	complete: "waw:task-detail:complete",
+	addSubtask: "waw:task-detail:add-subtask",
+	labels: "waw:task-detail:labels",
+	createLabel: "waw:task-detail:create-label",
+} as const;
+
+export type TaskDetailMethod = keyof typeof TASK_DETAIL_CHANNELS;
+
 /** The pairing call of the desktop bridge; no arguments. */
 export const PAIRING_CHANNELS = { issue: "waw:pairing:issue" } as const;
 
