@@ -28,6 +28,8 @@ import {
 	samplePairingLink,
 	sampleQrDataUrl,
 } from "./pair/pair-fixtures.ts";
+import { DuePicker } from "./quick-add/DuePicker.tsx";
+import { PriorityPicker } from "./quick-add/PriorityPicker.tsx";
 import {
 	DESKTOP_SHORTCUT_BADGE,
 	DESKTOP_SHORTCUT_HINT,
@@ -42,10 +44,15 @@ import {
 } from "./quick-add/quick-add-fixtures.ts";
 import { Setup } from "./Setup.tsx";
 import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
+import { LabelPicker } from "./task-detail/LabelPicker.tsx";
+import { RepeatPicker } from "./task-detail/RepeatPicker.tsx";
 import { TaskDetailView } from "./task-detail/TaskDetailView.tsx";
+import { TaskEditView } from "./task-detail/TaskEditView.tsx";
 import {
 	DETAIL_TODAY,
+	galleryLabels,
 	payRentDetail,
+	weeklyReportDetail,
 } from "./task-detail/task-detail-fixtures.ts";
 import { TodayView } from "./today/TodayView.tsx";
 import {
@@ -246,6 +253,137 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 	);
 }
 
+function TaskEditGallery() {
+	return (
+		<div style={{ display: "flex", height: "100vh" }}>
+			<div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
+				<TodayGallery data={mixedData} />
+			</div>
+			<TaskEditView
+				detail={weeklyReportDetail}
+				today={DETAIL_TODAY}
+				labels={galleryLabels}
+				onDone={() => {}}
+				onCancel={() => {}}
+				onCreateLabel={async () => null}
+			/>
+		</div>
+	);
+}
+
+function DuePickerGallery() {
+	const [manual, setManual] = useState<ManualFields>({
+		dueDate: "2026-11-23",
+		dueTime: "10:00",
+	});
+	const [month, setMonth] = useState("2026-11");
+	return (
+		<>
+			<TodayGallery data={mixedData} />
+			<Sheet open={true} title="Due date" onDismiss={() => {}}>
+				<DuePicker
+					today={DETAIL_TODAY}
+					manual={manual}
+					parsed={{ dueDate: null, dueTime: null, priority: null }}
+					showTime={true}
+					calendar={{ month, onMonthChange: setMonth }}
+					repeat={{ text: "Never", onOpen: () => {} }}
+					onManualChange={setManual}
+				/>
+			</Sheet>
+		</>
+	);
+}
+
+const galleryPageStyle: React.CSSProperties = {
+	display: "block",
+	padding: `${theme.space.detailPadding}px`,
+	fontFamily: `${theme.font.body}, system-ui, sans-serif`,
+	color: theme.color.ink,
+};
+
+function RepeatPickerGallery() {
+	return (
+		<main style={galleryPageStyle}>
+			<RepeatPicker
+				dueDate="2026-11-01"
+				dueTime="09:00"
+				rule="FREQ=MONTHLY;BYMONTHDAY=1"
+				today={DETAIL_TODAY}
+				onDone={() => {}}
+				onCancel={() => {}}
+			/>
+		</main>
+	);
+}
+
+function PriorityLabelsGallery() {
+	const [priority, setPriority] = useState<1 | 2 | 3 | 4>(1);
+	const [selected, setSelected] = useState<string[]>(["money"]);
+	const toggle = (name: string) => {
+		const key = name.toLowerCase();
+		setSelected((s) =>
+			s.includes(key) ? s.filter((x) => x !== key) : [...s, key],
+		);
+	};
+	return (
+		<main
+			style={{
+				...galleryPageStyle,
+				display: "flex",
+				flexDirection: "column",
+				gap: theme.space.segmentGap,
+			}}
+		>
+			<header style={{ display: "flex", alignItems: "center" }}>
+				<button
+					type="button"
+					className="waw-task-detail-icon-button"
+					aria-label="Back"
+					onClick={() => {}}
+					style={{
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "center",
+						width: theme.size.touchTarget,
+						height: theme.size.touchTarget,
+						padding: 0,
+						border: "none",
+						background: "transparent",
+						color: theme.color.ink,
+					}}
+				>
+					<svg
+						aria-hidden="true"
+						width={theme.size.navIcon}
+						height={theme.size.navIcon}
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="2"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+					>
+						<path d="M15 18l-6-6 6-6" />
+					</svg>
+				</button>
+				<h1 style={{ margin: 0, fontSize: theme.type.bodyMin }}>
+					Priority and labels
+				</h1>
+			</header>
+			<PriorityPicker priority={priority} onPriorityChange={setPriority} />
+			<LabelPicker
+				labels={galleryLabels}
+				selected={selected}
+				pending={false}
+				onToggle={toggle}
+				onCreate={() => {}}
+				onDone={() => {}}
+			/>
+		</main>
+	);
+}
+
 export default function App() {
 	const hash = useHash();
 	const galleryEnabled =
@@ -339,6 +477,18 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/delete-task") {
 		return <TaskDetailGallery key={hash} confirm={true} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/task-edit") {
+		return <TaskEditGallery key={hash} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/due-picker") {
+		return <DuePickerGallery key={hash} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/repeat-picker") {
+		return <RepeatPickerGallery key={hash} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/priority-labels") {
+		return <PriorityLabelsGallery key={hash} />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });
