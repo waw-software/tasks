@@ -6,6 +6,13 @@ import { FIXTURE_DATE, fixtureTask, mixedData } from "./today-fixtures.ts";
 const origin = "https://tasks.example.com";
 const id = "3f2b8c1e-9a4d-4e6b-8c2a-1d5f7a9b0c3e";
 const query = { date: FIXTURE_DATE, tz: "Europe/Kyiv" };
+/** The four M7 keys decodeTask fills for a task the server sent without them. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
 
 const done = fixtureTask({
 	id,
@@ -70,8 +77,11 @@ describe("createBrowserTodayPort", () => {
 		]);
 		expectCookieRequest(calls[0]?.init, "POST");
 		expectCookieRequest(calls[1]?.init, "POST");
-		expect(completed).toEqual({ ok: true, value: done });
-		expect(uncompleted).toEqual({ ok: true, value: open });
+		expect(completed).toEqual({ ok: true, value: { ...done, ...M7_DEFAULTS } });
+		expect(uncompleted).toEqual({
+			ok: true,
+			value: { ...open, ...M7_DEFAULTS },
+		});
 	});
 
 	it('REQ-004 a 401 {error:"unauthorized"} is unauthorized', async () => {
@@ -382,6 +392,7 @@ describe("createBrowserTodayPort quick add", () => {
 				recurrence: null,
 				completedAt: null,
 				createdAt: "2026-11-01T08:00:00.000Z",
+				...M7_DEFAULTS,
 			},
 		});
 	});
@@ -407,7 +418,10 @@ describe("createBrowserTodayPort quick add", () => {
 		expect(calls[1]?.init.signal?.aborted).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(false);
 		release(0, new Response(JSON.stringify(task), { status: 201 }));
-		await expect(created).resolves.toEqual({ ok: true, value: task });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...task, ...M7_DEFAULTS },
+		});
 	});
 
 	it("REQ-005 cancelParse while a create and a parse are both in flight aborts only the parse", async () => {
@@ -426,6 +440,9 @@ describe("createBrowserTodayPort quick add", () => {
 		expect(calls[1]?.init.signal?.aborted).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(false);
 		release(0, new Response(JSON.stringify(task), { status: 201 }));
-		await expect(created).resolves.toEqual({ ok: true, value: task });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...task, ...M7_DEFAULTS },
+		});
 	});
 });

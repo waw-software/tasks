@@ -52,6 +52,14 @@ const OPEN_TASK = {
 	createdAt: "2026-11-28T08:00:00.000Z",
 };
 const DONE_TASK = { ...OPEN_TASK, completedAt: "2026-11-29T09:30:00.000Z" };
+
+/** The four M7 keys decodeTask fills for a task the server sent without them. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
 const TODAY_LINE = "GET /today?date=2026-11-29&tz=UTC";
 const COMPLETE_LINE = `POST /tasks/${ID}/complete`;
 const UNCOMPLETE_LINE = `POST /tasks/${ID}/uncomplete`;
@@ -420,7 +428,7 @@ describe("task calls with the active credential", () => {
 
 		await expect(connection.tasks.setCompleted(ID, true)).resolves.toEqual({
 			ok: true,
-			value: DONE_TASK,
+			value: { ...DONE_TASK, ...M7_DEFAULTS },
 		});
 		expect(server.requests.at(-1)).toEqual({
 			line: COMPLETE_LINE,
@@ -429,7 +437,7 @@ describe("task calls with the active credential", () => {
 
 		await expect(connection.tasks.setCompleted(ID, false)).resolves.toEqual({
 			ok: true,
-			value: OPEN_TASK,
+			value: { ...OPEN_TASK, ...M7_DEFAULTS },
 		});
 		expect(server.requests.at(-1)).toEqual({
 			line: UNCOMPLETE_LINE,
@@ -963,7 +971,10 @@ describe("quick add calls with the active credential", () => {
 		expect(server.calls.at(-1)?.body).toBe(
 			'{"title":"Buy milk","dueDate":"2026-11-30"}',
 		);
-		expect(created).toEqual({ ok: true, value: OPEN_TASK });
+		expect(created).toEqual({
+			ok: true,
+			value: { ...OPEN_TASK, ...M7_DEFAULTS },
+		});
 		for (const result of [parsed, created]) {
 			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
 			expect(JSON.stringify(result)).not.toContain(OWNER_TOKEN);
@@ -1062,7 +1073,10 @@ describe("quick add calls with the active credential", () => {
 		const create = server.calls.find((call) => call.line === CREATE_LINE);
 		expect(create?.signal.aborted).toBe(false);
 		held.release();
-		await expect(created).resolves.toEqual({ ok: true, value: OPEN_TASK });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...OPEN_TASK, ...M7_DEFAULTS },
+		});
 	});
 
 	it("REQ-005 cancelParse while a create and a parse are both in flight aborts only the parse", async () => {
@@ -1082,6 +1096,9 @@ describe("quick add calls with the active credential", () => {
 		expect(parseCall?.signal.aborted).toBe(true);
 		expect(createCall?.signal.aborted).toBe(false);
 		held.release();
-		await expect(created).resolves.toEqual({ ok: true, value: OPEN_TASK });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...OPEN_TASK, ...M7_DEFAULTS },
+		});
 	});
 });

@@ -58,7 +58,10 @@ export type ConnectError =
 	| "unauthorized"
 	| "pairing-rejected"
 	| "csrf-forbidden"
-	| "storage";
+	| "storage"
+	| "not-found"
+	| "conflict"
+	| "invalid-input";
 
 export type ConnectResult<T> =
 	| { ok: true; value: T }
@@ -98,6 +101,7 @@ export type TasksBridge = {
 	setCompleted(
 		id: string,
 		completed: boolean,
+		date?: string,
 	): Promise<ConnectResult<TaskView>>;
 	/** Aborts this bridge's in-flight parse first; that one resolves {ok:false,error:"unreachable"} at once. */
 	parse(body: {
