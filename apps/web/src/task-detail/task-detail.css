@@ -1,0 +1,70 @@
+/* The custom properties are set on the view's root and inherited, so the state rules can override colours. */
+.waw-task-detail-row,
+.waw-task-detail-text-button,
+.waw-task-detail-icon-button,
+.waw-task-detail-add,
+.waw-task-detail-menu button {
+	font: inherit;
+	cursor: pointer;
+}
+
+.waw-task-detail-row {
+	border: 0;
+	background-color: var(--waw-bg);
+	color: var(--waw-ink);
+}
+
+.waw-task-detail-icon-button {
+	border-radius: var(--waw-radius);
+}
+
+.waw-task-detail-text-button {
+	border-radius: var(--waw-radius-small);
+}
+
+.waw-task-detail-menu button {
+	border: 0;
+	background-color: var(--waw-bg);
+	color: var(--waw-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.waw-task-detail-row:hover,
+	.waw-task-detail-text-button:hover,
+	.waw-task-detail-icon-button:hover,
+	.waw-task-detail-add:hover,
+	.waw-task-detail-menu button:hover {
+		background-color: var(--waw-bg-hover);
+	}
+}
+
+/* After hover, so that pressed wins. */
+.waw-task-detail-row:active,
+.waw-task-detail-text-button:active,
+.waw-task-detail-icon-button:active,
+.waw-task-detail-add:active,
+.waw-task-detail-menu button:active {
+	background-color: var(--waw-bg-active);
+}
+
+.waw-task-detail-row:focus-visible,
+.waw-task-detail-text-button:focus-visible,
+.waw-task-detail-icon-button:focus-visible,
+.waw-task-detail-add:focus-visible,
+.waw-task-detail-menu button:focus-visible {
+	outline: var(--waw-focus-width) solid var(--waw-focus);
+	outline-offset: var(--waw-focus-offset);
+}
+
+.waw-task-detail-menu {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	z-index: 1;
+	min-width: 160px;
+	padding: 4px;
+	border: 1px solid var(--waw-border);
+	border-radius: var(--waw-radius);
+	background-color: var(--waw-bg);
+	box-shadow: var(--waw-menu-shadow);
+}
