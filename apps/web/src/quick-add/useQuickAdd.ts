@@ -17,6 +17,7 @@ import {
 	type QuickAddTokenKind,
 	quickAddChips,
 	quickAddHint,
+	recurrenceText,
 	shownKinds,
 	type TaskView,
 	type TitleError,
@@ -119,8 +120,15 @@ function finalChips(
 		chips.push({ kind: "date", text: dueDayLabel(manual.dueDate, today) });
 	}
 	if (input.recurrence !== undefined) {
-		const recurrence = base.find((chip) => chip.kind === "recurrence");
-		if (recurrence !== undefined) chips.push(recurrence);
+		if (manual.recurrence === undefined) {
+			const recurrence = base.find((chip) => chip.kind === "recurrence");
+			if (recurrence !== undefined) chips.push(recurrence);
+		} else if (manual.recurrence !== "none") {
+			chips.push({
+				kind: "recurrence",
+				text: recurrenceText(input.recurrence) ?? "Custom",
+			});
+		}
 	}
 	if (input.dueTime !== undefined) {
 		chips.push({ kind: "time", text: input.dueTime });
@@ -133,19 +141,10 @@ function finalChips(
 		});
 	}
 	for (const chip of base) {
-		if (chip.kind === "project" || chip.kind === "label") chips.push(chip);
+		if (chip.kind === "project") chips.push(chip);
 	}
-	if (shown.has("label")) {
-		const keys = new Set(
-			chips.flatMap((chip) =>
-				chip.kind === "label" ? [labelKey(chip.text.replace(/^@/, ""))] : [],
-			),
-		);
-		for (const name of manual.labels ?? []) {
-			if (keys.has(labelKey(name))) continue;
-			keys.add(labelKey(name));
-			chips.push({ kind: "label", text: `@${name}` });
-		}
+	for (const name of input.labels ?? []) {
+		chips.push({ kind: "label", text: `@${name}` });
 	}
 	return chips;
 }
