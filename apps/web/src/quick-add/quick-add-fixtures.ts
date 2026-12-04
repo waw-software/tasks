@@ -1,6 +1,7 @@
 import {
 	type HighlightSegment,
 	highlightSegments,
+	type LabelView,
 	type ParseView,
 	type QuickAddChip,
 	quickAddChips,
@@ -49,6 +50,25 @@ export const m6Fixture: QuickAddFixture = {
 	chips: quickAddChips(sampleParse, sampleToday, m6Shown),
 	showTime: true,
 };
+
+const labelsShown = shownKinds((name) =>
+	["connect", "today", "quick-add", "task-detail"].includes(name),
+);
+
+export const labelsFixture: QuickAddFixture = {
+	text: sampleText,
+	segments: highlightSegments(sampleText, sampleParse.tokens, labelsShown),
+	chips: quickAddChips(sampleParse, sampleToday, labelsShown),
+	showTime: true,
+};
+
+export const sampleKnownLabels: LabelView[] = [
+	{
+		id: "00000000-0000-4000-8000-0000000000a1",
+		name: "money",
+		color: "green",
+	},
+];
 
 export const plainFixture: QuickAddFixture = {
 	text: sampleText,

@@ -1,7 +1,7 @@
-import type { HighlightSegment } from "@waw/api-contract/today";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { HighlightSegment, LabelView } from "@waw/api-contract/today";
 import { afterEach, expect, test, vi } from "vitest";
-import { HighlightField } from "./HighlightField.tsx";
+import { HighlightField, labelHues } from "./HighlightField.tsx";
 
 afterEach(cleanup);
 
@@ -132,16 +132,122 @@ test("REQ-005 AC-22 segments of another text are not painted", () => {
 	expect(mirror.textContent).toBe("Pay rent every 2nd");
 });
 
-test("REQ-005 AC-22 project and label segments are not painted", () => {
-	const text = "x #Home @money";
-	const { mirror } = renderField(text, [
-		{ text: "x ", kind: null },
-		{ text: "#Home", kind: "project" },
-		{ text: " ", kind: null },
-		{ text: "@money", kind: "label" },
+const MONEY: LabelView = {
+	id: "00000000-0000-4000-8000-0000000000a1",
+	name: "money",
+	color: "green",
+};
+const GREEN_BG = "rgb(238, 246, 241)";
+const GREEN_INK = "rgb(27, 105, 67)";
+const BLUE_INK = "rgb(31, 95, 191)";
+const AMBER_BG = "rgb(251, 243, 226)";
+const AMBER_INK = "rgb(138, 90, 0)";
+
+function labelSegments(names: string[]): HighlightSegment[] {
+	return names.flatMap((name, index) => [
+		{ text: index === 0 ? "x " : " ", kind: null },
+		{ text: name, kind: "label" as const },
 	]);
+}
+
+function labelSpans(mirror: HTMLElement) {
+	return painted(mirror, "label").map((span) => ({
+		text: span.textContent,
+		color: span.getAttribute("data-color"),
+		background: span.style.backgroundColor,
+		ink: span.style.color,
+	}));
+}
+
+test("REQ-005 AC-22 @money paints green when money exists", () => {
+	const text = "x #Home @money";
+	const { mirror } = renderField(
+		text,
+		[
+			{ text: "x ", kind: null },
+			{ text: "#Home", kind: "project" },
+			{ text: " ", kind: null },
+			{ text: "@money", kind: "label" },
+		],
+		{ labels: [MONEY] },
+	);
+	expect(mirror.querySelectorAll("[data-kind]")).toHaveLength(1);
+	expect(labelSpans(mirror)).toEqual([
+		{
+			text: "@money",
+			color: "green",
+			background: GREEN_BG,
+			ink: GREEN_INK,
+		},
+	]);
+	expect(painted(mirror, "project")).toHaveLength(0);
+	expect(mirror.textContent).toBe(text);
+});
+
+test("REQ-005 AC-22 an unknown label paints in the next hue", () => {
+	const blue = { color: "blue", background: BLUE_BG, ink: BLUE_INK };
+	const amber = { color: "amber", background: AMBER_BG, ink: AMBER_INK };
+
+	const single = renderField("x @calls", labelSegments(["@calls"]), {
+		labels: [MONEY],
+	});
+	expect(labelSpans(single.mirror)).toEqual([{ text: "@calls", ...blue }]);
+	cleanup();
+
+	const twice = renderField(
+		"x @calls @Calls @other",
+		labelSegments(["@calls", "@Calls", "@other"]),
+		{ labels: [MONEY] },
+	);
+	expect(labelSpans(twice.mirror)).toEqual([
+		{ text: "@calls", ...blue },
+		{ text: "@Calls", ...blue },
+		{ text: "@other", ...amber },
+	]);
+	cleanup();
+
+	const order = renderField(
+		"x @zeta @alpha",
+		labelSegments(["@zeta", "@alpha"]),
+		{ labels: [MONEY] },
+	);
+	expect(labelSpans(order.mirror)).toEqual([
+		{ text: "@zeta", ...blue },
+		{ text: "@alpha", ...amber },
+	]);
+	cleanup();
+
+	const cased = renderField("x @Money", labelSegments(["@Money"]), {
+		labels: [MONEY],
+	});
+	expect(labelSpans(cased.mirror)).toEqual([
+		{ text: "@Money", color: "green", background: GREEN_BG, ink: GREEN_INK },
+	]);
+});
+
+test("REQ-010 AC-34 without known labels a label segment stays plain", () => {
+	const text = "x @money";
+	const { mirror } = renderField(text, labelSegments(["@money"]));
 	expect(mirror.querySelectorAll("[data-kind]")).toHaveLength(0);
 	expect(mirror.textContent).toBe(text);
+});
+
+test("labelHues gives hand-picked names the hues after the typed ones", () => {
+	expect(labelHues([MONEY], ["@zeta", "alpha"])).toEqual(
+		new Map([
+			["zeta", "blue"],
+			["alpha", "amber"],
+		]),
+	);
+	expect(labelHues([], ["a", "b", "c", "d", "e"])).toEqual(
+		new Map([
+			["a", "green"],
+			["b", "blue"],
+			["c", "amber"],
+			["d", "violet"],
+			["e", "green"],
+		]),
+	);
 });
 
 test("REQ-005 Enter submits without a newline", () => {

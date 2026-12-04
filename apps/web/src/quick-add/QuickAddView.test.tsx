@@ -5,14 +5,17 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
-import type { ManualFields } from "@waw/api-contract/today";
+import type { LabelCountView, ManualFields } from "@waw/api-contract/today";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { LabelPickerProps } from "../task-detail/LabelPicker.tsx";
 import { QuickAddView, type QuickAddViewProps } from "./QuickAddView.tsx";
 import {
+	labelsFixture,
 	m6Fixture,
 	plainFixture,
 	type QuickAddFixture,
+	sampleKnownLabels,
 	sampleText,
 	sampleToday,
 } from "./quick-add-fixtures.ts";
@@ -328,6 +331,236 @@ test("REQ-005 AC-24 the pickers show the parsed values", () => {
 		(screen.getByRole("radio", { name: "P2" }) as HTMLInputElement).checked,
 	).toBe(true);
 	expect(p3.checked).toBe(false);
+});
+
+const PICKER_LABELS: LabelCountView[] = [
+	{
+		id: "00000000-0000-4000-8000-0000000000a1",
+		name: "money",
+		color: "green",
+		openTasks: 6,
+	},
+	{
+		id: "00000000-0000-4000-8000-0000000000a2",
+		name: "calls",
+		color: "blue",
+		openTasks: 3,
+	},
+];
+
+function pickerOf(over: Partial<LabelPickerProps> = {}): LabelPickerProps {
+	return {
+		labels: PICKER_LABELS,
+		selected: [],
+		pending: false,
+		onToggle: vi.fn(),
+		onCreate: vi.fn(),
+		onDone: vi.fn(),
+		...over,
+	};
+}
+
+/** The picker's ticks write to the manual fields, as the hook's do. */
+function LabelsHarness({
+	onRecord,
+	onDone,
+	...props
+}: Omit<
+	QuickAddViewProps,
+	| "manual"
+	| "onManualChange"
+	| "onTextChange"
+	| "hintText"
+	| "pending"
+	| "labels"
+> & {
+	onRecord(manual: ManualFields): void;
+	onDone(): void;
+}): React.JSX.Element {
+	const [manual, setManual] = useState<ManualFields>({});
+	const change = (next: ManualFields) => {
+		onRecord(next);
+		setManual(next);
+	};
+	return (
+		<QuickAddView
+			{...props}
+			manual={manual}
+			onManualChange={change}
+			onTextChange={vi.fn()}
+			hintText="hint"
+			pending={false}
+			labels={{
+				known: sampleKnownLabels,
+				picker: pickerOf({
+					selected: manual.labels ?? [],
+					onDone,
+					onToggle: (name) => {
+						const current = manual.labels ?? [];
+						change({
+							...manual,
+							labels: current.includes(name)
+								? current.filter((item) => item !== name)
+								: [...current, name],
+						});
+					},
+				}),
+			}}
+		/>
+	);
+}
+
+test("REQ-005 AC-22 @money paints green when money exists", () => {
+	const { container } = renderView({
+		...fromFixture(labelsFixture),
+		labels: { known: sampleKnownLabels, picker: pickerOf() },
+	});
+	const mirror = mirrorOf(container);
+	const spans = Array.from(
+		mirror.querySelectorAll<HTMLElement>('[data-kind="label"]'),
+	);
+	expect(spans.map((span) => span.textContent)).toEqual(["@money"]);
+	expect(spans[0]?.getAttribute("data-color")).toBe("green");
+	expect(spans[0]?.style.backgroundColor).toBe("rgb(238, 246, 241)");
+	expect(spans[0]?.style.color).toBe("rgb(27, 105, 67)");
+
+	const chip = within(
+		screen.getByRole("list", { name: "Understood as" }),
+	).getByText("@money");
+	expect(chip.tagName).toBe("LI");
+	expect(chip.getAttribute("data-kind")).toBe("label");
+	expect(chip.getAttribute("data-color")).toBe("green");
+	expect(chip.style.backgroundColor).toBe("rgb(238, 246, 241)");
+	expect(chip.style.color).toBe("rgb(27, 105, 67)");
+});
+
+test("REQ-005 AC-24 Set labels opens the label picker and a picked label reaches the manual fields", () => {
+	const records: ManualFields[] = [];
+	const onDone = vi.fn();
+	render(
+		<LabelsHarness
+			onRecord={(value) => records.push(value)}
+			onDone={onDone}
+			{...fromFixture(m6Fixture)}
+			today={sampleToday}
+			onSubmit={vi.fn()}
+			onCancel={vi.fn()}
+		/>,
+	);
+	const button = toggle("Set labels");
+	expect(button.getAttribute("aria-expanded")).toBe("false");
+	expect(
+		screen.queryByRole("searchbox", { name: "Find or create a label" }),
+	).toBeNull();
+	fireEvent.click(button);
+	expect(button.getAttribute("aria-expanded")).toBe("true");
+	expect(
+		screen.getByRole("searchbox", { name: "Find or create a label" }),
+	).toBeTruthy();
+	fireEvent.click(screen.getByRole("checkbox", { name: /^@calls/ }));
+	expect(records).toStrictEqual([{ labels: ["calls"] }]);
+	expect(
+		(screen.getByRole("checkbox", { name: /^@calls/ }) as HTMLInputElement)
+			.checked,
+	).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "Done" }));
+	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(button.getAttribute("aria-expanded")).toBe("false");
+	expect(
+		screen.queryByRole("searchbox", { name: "Find or create a label" }),
+	).toBeNull();
+});
+
+test("REQ-005 AC-24 calendar day and Repeat every day reach the manual fields", () => {
+	const records: ManualFields[] = [];
+	render(
+		<Harness
+			onRecord={(value) => records.push(value)}
+			text="Buy milk"
+			segments={[{ text: "Buy milk", kind: null }]}
+			chips={[]}
+			showTime={true}
+			today="2026-11-22"
+			calendar={{ month: "2026-11", onMonthChange: vi.fn() }}
+			repeat={{ rule: null }}
+			onSubmit={vi.fn()}
+			onCancel={vi.fn()}
+		/>,
+	);
+	fireEvent.click(toggle("Set date"));
+	expect(screen.getByRole("button", { name: "Next month" })).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Mon 23 Nov 2026" }));
+	expect(records[records.length - 1]).toStrictEqual({ dueDate: "2026-11-23" });
+	const repeat = screen.getByRole("button", { name: /^Repeat/ });
+	expect(repeat.textContent).toContain("Never");
+	fireEvent.click(repeat);
+	fireEvent.click(screen.getByRole("radio", { name: "Every day" }));
+	fireEvent.click(screen.getByRole("button", { name: "Done" }));
+	expect(records[records.length - 1]).toStrictEqual({
+		dueDate: "2026-11-23",
+		recurrence: "FREQ=DAILY",
+	});
+	expect(screen.getByRole("group", { name: "Due date" })).toBeTruthy();
+});
+
+test("REQ-005 AC-24 No date clears date, time and repeat but keeps the manual labels", () => {
+	const records: ManualFields[] = [];
+	render(
+		<LabelsHarness
+			onRecord={(value) => records.push(value)}
+			onDone={vi.fn()}
+			{...fromFixture(m6Fixture)}
+			today="2026-11-22"
+			calendar={{ month: "2026-11", onMonthChange: vi.fn() }}
+			repeat={{ rule: null }}
+			onSubmit={vi.fn()}
+			onCancel={vi.fn()}
+		/>,
+	);
+	fireEvent.click(toggle("Set labels"));
+	fireEvent.click(screen.getByRole("checkbox", { name: /^@calls/ }));
+	fireEvent.click(screen.getByRole("button", { name: "Done" }));
+	fireEvent.click(toggle("Set date"));
+	fireEvent.click(screen.getByRole("radio", { name: "Tomorrow" }));
+	expect(records[records.length - 1]).toStrictEqual({
+		dueDate: "2026-11-23",
+		labels: ["calls"],
+	});
+	fireEvent.click(screen.getByRole("radio", { name: "No date" }));
+	expect(records[records.length - 1]).toStrictEqual({
+		dueDate: "none",
+		labels: ["calls"],
+	});
+});
+
+test("REQ-010 AC-34 without task-detail: no @label highlight, chip colour, Set labels, calendar or Repeat link", () => {
+	const { container } = renderView(fromFixture(labelsFixture));
+	expect(screen.queryByRole("button", { name: "Set labels" })).toBeNull();
+	expect(mirrorOf(container).querySelector('[data-kind="label"]')).toBeNull();
+	expect(
+		screen
+			.getByRole("list", { name: "Understood as" })
+			.querySelector('li[data-kind="label"]')
+			?.hasAttribute("data-color"),
+	).toBe(false);
+	fireEvent.click(toggle("Set date"));
+	expect(screen.queryByRole("button", { name: "Next month" })).toBeNull();
+	expect(screen.queryByRole("button", { name: /^Repeat/ })).toBeNull();
+	cleanup();
+
+	const withDetail = renderView({
+		...fromFixture(labelsFixture),
+		labels: { known: sampleKnownLabels, picker: pickerOf() },
+		calendar: { month: "2026-11", onMonthChange: vi.fn() },
+		repeat: { rule: null },
+	});
+	expect(screen.getByRole("button", { name: "Set labels" })).toBeTruthy();
+	expect(
+		mirrorOf(withDetail.container).querySelector('[data-kind="label"]'),
+	).not.toBeNull();
+	fireEvent.click(toggle("Set date"));
+	expect(screen.getByRole("button", { name: "Next month" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: /^Repeat/ })).toBeTruthy();
 });
 
 test("Escape cancels", () => {
