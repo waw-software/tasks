@@ -730,12 +730,28 @@ describe("QuickAddSheet", () => {
 			const recorded = await renderHarness({}, { labels: KNOWN_LABELS });
 
 			await fireEvent.press(screen.getByRole("button", { name: "Set labels" }));
+			await fireEvent.press(screen.getByRole("radio", { name: "P2" }));
 			await fireEvent.press(
 				screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
 			);
+			await fireEvent.changeText(
+				screen.getByLabelText("Find or create a label"),
+				"bills",
+			);
+			await fireEvent.press(screen.getByRole("button", { name: "New label" }));
+
+			// Two labels are known, so the local row takes the third hue (amber).
+			expect(
+				screen.getByRole("checkbox", { name: "@bills, 0 tasks" }),
+			).toBeChecked();
+			expect(screen.getByText("@bills")).toHaveStyle({ color: "#8A5A00" });
+
 			await fireEvent.press(screen.getByRole("button", { name: "Done" }));
 
-			expect(recorded.at(-1)).toEqual({ labels: ["calls"] });
+			expect(recorded.at(-1)).toEqual({
+				priority: 2,
+				labels: ["calls", "bills"],
+			});
 			expect(
 				screen.queryByRole("header", { name: "Priority and labels" }),
 			).toBeNull();
@@ -764,9 +780,11 @@ describe("QuickAddSheet", () => {
 		it("REQ-005 AC-24 No date keeps the manual labels and drops the repeat", async () => {
 			const recorded = await renderHarness(
 				{
-					labels: ["calls"],
-					recurrence: "FREQ=DAILY",
 					dueDate: "2026-11-23",
+					dueTime: "10:00",
+					recurrence: "FREQ=DAILY",
+					labels: ["calls"],
+					priority: 2,
 				},
 				{ labels: KNOWN_LABELS },
 			);
@@ -774,7 +792,11 @@ describe("QuickAddSheet", () => {
 			await fireEvent.press(screen.getByRole("button", { name: "Set date" }));
 			await fireEvent.press(screen.getByRole("button", { name: "No date" }));
 
-			expect(recorded.at(-1)).toEqual({ dueDate: "none", labels: ["calls"] });
+			expect(recorded.at(-1)).toStrictEqual({
+				dueDate: "none",
+				labels: ["calls"],
+				priority: 2,
+			});
 		});
 
 		it.each([
