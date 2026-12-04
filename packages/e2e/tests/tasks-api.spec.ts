@@ -478,6 +478,138 @@ test("REQ-003 AC-13 uncomplete removes an untouched next row; after a PATCH of t
 	});
 });
 
+test("REQ-003 AC-13 the next occurrence copies fields, labels and unchecked subtasks; uncomplete removes them", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Water plants",
+			dueDate: "2027-01-31",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY",
+			priority: 2,
+		});
+		await queryParams(
+			databaseUrl,
+			"update tasks set description = 'Two cans' where id = $1",
+			[created.id],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into labels (id, name, color) values (gen_random_uuid(), 'garden', 'green'), (gen_random_uuid(), 'Home', 'blue')",
+			[],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into task_labels (task_id, label_id) select $1, id from labels",
+			[created.id],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into tasks (id, title, priority, parent_id, position, completed_at, deleted_at) values (gen_random_uuid(), 'Fill cans', 4, $1, 1, now(), null), (gen_random_uuid(), 'Water', 4, $1, 2, null, null), (gen_random_uuid(), 'Deleted one', 4, $1, 3, null, now())",
+			[created.id],
+		);
+
+		const reply = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2027-01-31"),
+		);
+
+		const next = reply.nextOccurrence as
+			| (Omit<Task, "labels"> & {
+					description: string | null;
+					labels: { name: string }[];
+					subtasks: { done: number; total: number };
+			  })
+			| null;
+		expect(next).toMatchObject({
+			dueDate: "2027-02-28",
+			dueTime: "09:00",
+			priority: 2,
+			description: "Two cans",
+			recurrence: "FREQ=MONTHLY",
+			subtasks: { done: 0, total: 2 },
+		});
+		expect(
+			next?.labels
+				.map((label) => label.name)
+				.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+		).toEqual(["garden", "Home"]);
+		const nextId = next?.id;
+		expect(nextId).toEqual(expect.any(String));
+
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select recurrence_anchor::text as anchor, (completed_at is null) as open from tasks where id = $1",
+				[nextId],
+			),
+		).toEqual([{ anchor: "2027-01-31", open: true }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select title, position, (completed_at is null) as open from tasks where parent_id = $1 and deleted_at is null order by position",
+				[nextId],
+			),
+		).toEqual([
+			{ title: "Fill cans", position: 1, open: true },
+			{ title: "Water", position: 2, open: true },
+		]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select count(*)::int as n from task_labels where task_id = $1",
+				[nextId],
+			),
+		).toEqual([{ n: 2 }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select next_occurrence_id as next from tasks where id = $1",
+				[created.id],
+			),
+		).toEqual([{ next: nextId }]);
+
+		const again = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2027-01-31"),
+		);
+		expect(again.nextOccurrence?.id).toBe(nextId);
+		expect(
+			await queryTasks(
+				databaseUrl,
+				"select count(*)::int as n from tasks where parent_id is null and deleted_at is null",
+			),
+		).toEqual([{ n: 2 }]);
+
+		const reopened = await expectCompleted(
+			await post(origin, `/tasks/${created.id}/uncomplete`, auth),
+		);
+		expect(reopened.nextOccurrence).toBeNull();
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select (deleted_at is not null) as deleted from tasks where id = $1 or parent_id = $1 order by title",
+				[nextId],
+			),
+		).toEqual([{ deleted: true }, { deleted: true }, { deleted: true }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select next_occurrence_id as next from tasks where id = $1",
+				[created.id],
+			),
+		).toEqual([{ next: null }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select title, (completed_at is not null) as done from tasks where parent_id = $1 and deleted_at is null order by position",
+				[created.id],
+			),
+		).toEqual([
+			{ title: "Fill cans", done: true },
+			{ title: "Water", done: false },
+		]);
+	});
+});
+
 test("REQ-007 a browser session cookie creates a task with the server Origin and is refused with another Origin", async () => {
 	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
 		const token = await claim(origin, setupCode);
