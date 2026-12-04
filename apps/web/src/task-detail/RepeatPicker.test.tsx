@@ -166,6 +166,37 @@ test("with no date the options are disabled with Pick a date first.", () => {
 	expect(screen.getByText("Pick a date first.")).toBeTruthy();
 });
 
+test("Done without a change keeps a saved plain monthly rule on a clamped date", () => {
+	const { onDone } = renderPicker({
+		dueDate: "2026-02-28",
+		rule: "FREQ=MONTHLY",
+		today: "2026-02-01",
+	});
+	done();
+	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(onDone).toHaveBeenCalledWith("FREQ=MONTHLY");
+});
+
+test("Done without a change keeps a saved plain weekly rule", () => {
+	const { onDone } = renderPicker({
+		dueDate: "2026-11-22",
+		rule: "FREQ=WEEKLY",
+	});
+	done();
+	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(onDone).toHaveBeenCalledWith("FREQ=WEEKLY");
+});
+
+test("with no date Done is disabled", () => {
+	const { onDone } = renderPicker({ dueDate: null, rule: "FREQ=DAILY" });
+	const doneButton = screen.getByRole("button", {
+		name: "Done",
+	}) as HTMLButtonElement;
+	expect(doneButton.disabled).toBe(true);
+	fireEvent.click(doneButton);
+	expect(onDone).not.toHaveBeenCalled();
+});
+
 test("Back calls onCancel and not onDone", () => {
 	const { onDone, onCancel } = renderPicker();
 	fireEvent.click(screen.getByRole("button", { name: "Back" }));

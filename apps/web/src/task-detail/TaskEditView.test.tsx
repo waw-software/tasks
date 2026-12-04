@@ -210,6 +210,66 @@ test("a new label is created, selected and sent", async () => {
 	});
 });
 
+test("the panel cannot be saved while a label is being created", async () => {
+	let resolveCreate: (label: LabelView | null) => void = () => {};
+	const onDone = vi.fn();
+	const onCreateLabel = vi.fn(
+		(_name: string) =>
+			new Promise<LabelView | null>((resolve) => {
+				resolveCreate = resolve;
+			}),
+	);
+	render(
+		<TaskEditView
+			detail={weeklyReportDetail}
+			today={DETAIL_TODAY}
+			labels={galleryLabels}
+			onDone={onDone}
+			onCancel={vi.fn()}
+			onCreateLabel={onCreateLabel}
+		/>,
+	);
+
+	fireEvent.click(button("New label"));
+	fireEvent.change(
+		screen.getByRole("searchbox", { name: "Find or create a label" }),
+		{ target: { value: "errands2" } },
+	);
+	await act(async () => {
+		fireEvent.click(button("New label"));
+	});
+	expect(button("Done").disabled).toBe(true);
+
+	await act(async () => {
+		resolveCreate({
+			id: "00000000-0000-4000-8000-0000000000a5",
+			name: "errands2",
+			color: "green",
+		});
+	});
+	expect(button("Done").disabled).toBe(false);
+	fireEvent.click(button("Done"));
+	fireEvent.click(button("Done"));
+
+	expect(onDone).toHaveBeenCalledTimes(1);
+	expect(onDone.mock.calls[0]?.[0]).toStrictEqual({
+		labels: ["waiting", "errands2"],
+	});
+});
+
+test("New label keeps the due date and priority visible", () => {
+	renderEdit();
+
+	fireEvent.click(button("New label"));
+
+	expect(radio("P2")).toBeDefined();
+	expect(button("Mon 23 Nov 2026")).toBeDefined();
+	expect(
+		screen.getByRole("searchbox", { name: "Find or create a label" }),
+	).toBeDefined();
+	expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(1);
+});
+
 test("a failed create shows the save error", async () => {
 	const { onCreateLabel } = renderEdit({ created: null });
 

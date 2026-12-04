@@ -131,6 +131,14 @@ test("pending disables New label", () => {
 	expect(newLabel().disabled).toBe(true);
 });
 
+test("pending disables Done", () => {
+	renderPicker({ pending: true });
+	expect(
+		(screen.getByRole("button", { name: "Done" }) as HTMLButtonElement)
+			.disabled,
+	).toBe(true);
+});
+
 test("the error prop shows as an alert", () => {
 	renderPicker({ error: "Couldn't save. Check the connection and try again." });
 	expect(screen.getByRole("alert").textContent).toBe(
