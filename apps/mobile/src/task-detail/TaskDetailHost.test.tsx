@@ -346,6 +346,65 @@ describe("TaskDetailHost", () => {
 		expect(bridge.complete).toHaveBeenCalledWith(ID, true, "2026-11-22");
 	});
 
+	it("REQ-002 a failed New label shows Couldn't save… and keeps the picker open", async () => {
+		const bridge = fakeBridge();
+		bridge.createLabel.mockResolvedValue({ ok: false, error: "unreachable" });
+		await mount({ bridge });
+		await loaded();
+
+		await fireEvent.press(button("Priority Priority 1"));
+		await screen.findByRole("checkbox", { name: "@calls, 3 tasks" });
+		await fireEvent.changeText(
+			screen.getByLabelText("Find or create a label"),
+			"bills",
+		);
+		await fireEvent.press(button("New label"));
+
+		expect(bridge.createLabel).toHaveBeenCalledWith("bills");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't save. Check the connection and try again.",
+		);
+		expect(button("Done")).toBeOnTheScreen();
+		expect(bridge.update).not.toHaveBeenCalled();
+	});
+
+	it("REQ-004 an unauthorized New label calls onUnauthorized", async () => {
+		const bridge = fakeBridge();
+		bridge.createLabel.mockResolvedValue({ ok: false, error: "unauthorized" });
+		const { onUnauthorized } = await mount({ bridge });
+		await loaded();
+
+		await fireEvent.press(button("Priority Priority 1"));
+		await screen.findByRole("checkbox", { name: "@calls, 3 tasks" });
+		await fireEvent.changeText(
+			screen.getByLabelText("Find or create a label"),
+			"bills",
+		);
+		await fireEvent.press(button("New label"));
+
+		await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText(/Couldn't save/)).toBeNull();
+		expect(bridge.update).not.toHaveBeenCalled();
+	});
+
+	it("REQ-002 a failed addNewLabel dev action sends no PATCH and shows Couldn't save…", async () => {
+		const bridge = fakeBridge();
+		bridge.createLabel.mockResolvedValue({ ok: false, error: "unreachable" });
+		const actions: { current: TaskDetailActions | null } = { current: null };
+		await mount({ bridge, actions });
+		await loaded();
+
+		await act(async () => {
+			actions.current?.addNewLabel("bills");
+		});
+
+		expect(bridge.createLabel).toHaveBeenCalledWith("bills");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't save. Check the connection and try again.",
+		);
+		expect(bridge.update).not.toHaveBeenCalled();
+	});
+
 	it("the dev actions drive the host", async () => {
 		const actions: { current: TaskDetailActions | null } = { current: null };
 		const { bridge, unmount } = await mount({ actions });
