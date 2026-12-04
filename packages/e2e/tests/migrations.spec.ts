@@ -357,9 +357,9 @@ test("REQ-011 AC-38 0005_task_detail applies on a database at 0004 and keeps its
 					expect(task).toMatchObject({
 						labels: [],
 						subtasks: { done: 0, total: 0 },
-						description: null,
 						parentId: null,
 					});
+					expect(task).not.toHaveProperty("description");
 				}
 			} finally {
 				await server.stop();
