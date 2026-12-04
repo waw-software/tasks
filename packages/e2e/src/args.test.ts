@@ -207,6 +207,33 @@ describe("parseArgs", () => {
 		expect(needs("quick-add-plain.ios")).toBe(false);
 		expect(needs("pair-phone.web-390")).toBe(true);
 		expect(needs("pair-phone.electron")).toBe(true);
+		for (const id of [
+			"task-detail.web-390",
+			"task-detail.web-1440",
+			"task-detail.electron",
+			"task-detail-overlay.web-900",
+			"task-edit.web-1440",
+			"task-edit.electron",
+			"due-picker.web-390",
+			"repeat-picker.web-390",
+			"priority-labels.web-390",
+			"delete-task.web-1440",
+			"quick-add-labels.web-390",
+			"quick-add-labels.web-1440",
+			"quick-add-labels.electron",
+		]) {
+			expect(needs(id), id).toBe(true);
+		}
+		for (const id of [
+			"task-detail.ios",
+			"due-picker.ios",
+			"repeat-picker.ios",
+			"priority-labels.ios",
+			"delete-task.ios",
+			"quick-add-labels.ios",
+		]) {
+			expect(needs(id), id).toBe(false);
+		}
 		expect(
 			needsGalleryBuild([
 				{
@@ -266,6 +293,9 @@ describe("manifest", () => {
 			"quick-add.electron",
 			"quick-add-plain.electron",
 			"pair-phone.electron",
+			"task-detail.electron",
+			"task-edit.electron",
+			"quick-add-labels.electron",
 		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
@@ -275,7 +305,7 @@ describe("manifest", () => {
 		}
 	});
 
-	it("C3 REQ-007 AC-28 REQ-010 AC-35 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
+	it("C3 REQ-007 AC-28 REQ-010 AC-35 REQ-002 AC-08 REQ-003 AC-13 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
 		expect(realScreens.map((s) => s.id)).toEqual([
 			"shell.web-390",
 			"shell.web-1440",
@@ -347,8 +377,27 @@ describe("manifest", () => {
 			"pair-phone.web-390",
 			"pair-phone.web-1440",
 			"pair-phone.electron",
+			"task-detail.web-390",
+			"task-detail.web-1440",
+			"task-detail.electron",
+			"task-detail.ios",
+			"task-detail-overlay.web-900",
+			"task-edit.web-1440",
+			"task-edit.electron",
+			"due-picker.web-390",
+			"due-picker.ios",
+			"repeat-picker.web-390",
+			"repeat-picker.ios",
+			"priority-labels.web-390",
+			"priority-labels.ios",
+			"delete-task.web-1440",
+			"delete-task.ios",
+			"quick-add-labels.web-390",
+			"quick-add-labels.web-1440",
+			"quick-add-labels.electron",
+			"quick-add-labels.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(70);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(89);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -385,6 +434,16 @@ describe("manifest", () => {
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 900, height: 800 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 390, height: 844 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
@@ -472,6 +531,23 @@ describe("manifest", () => {
 			["pair-phone.web-390", "/#/gallery/pair-phone", "Pair a phone"],
 			["pair-phone.web-1440", "/#/gallery/pair-phone", "Pair a phone"],
 			["pair-phone.electron", "#/gallery/pair-phone", "Pair a phone"],
+			["task-detail.web-390", "/#/gallery/task-detail", "Pay rent"],
+			["task-detail.web-1440", "/#/gallery/task-detail", "WAW Tasks"],
+			["task-detail.electron", "#/gallery/task-detail", "WAW Tasks"],
+			["task-detail-overlay.web-900", "/#/gallery/task-detail", "WAW Tasks"],
+			["task-edit.web-1440", "/#/gallery/task-edit", "WAW Tasks"],
+			["task-edit.electron", "#/gallery/task-edit", "WAW Tasks"],
+			["due-picker.web-390", "/#/gallery/due-picker", "Due date"],
+			["repeat-picker.web-390", "/#/gallery/repeat-picker", "Repeat"],
+			[
+				"priority-labels.web-390",
+				"/#/gallery/priority-labels",
+				"Priority and labels",
+			],
+			["delete-task.web-1440", "/#/gallery/delete-task", "Delete “Pay rent”?"],
+			["quick-add-labels.web-390", "/#/gallery/quick-add-labels", "New task"],
+			["quick-add-labels.web-1440", "/#/gallery/quick-add-labels", "New task"],
+			["quick-add-labels.electron", "#/gallery/quick-add-labels", "New task"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -501,6 +577,28 @@ describe("manifest", () => {
 			["quick-add-plain.ios", "docs/design/screens/mobile/QuickAdd.png"],
 			["pair-phone.web-1440", "docs/design/screens/desktop/Settings.png"],
 			["pair-phone.electron", "docs/design/screens/desktop/Settings.png"],
+			["task-detail.web-390", "docs/design/screens/mobile/Task.png"],
+			["task-detail.web-1440", "docs/design/screens/desktop/Main.png"],
+			["task-detail.electron", "docs/design/screens/desktop/Main.png"],
+			["task-detail.ios", "docs/design/screens/mobile/Task.png"],
+			["task-edit.web-1440", "docs/design/screens/desktop/TaskEdit.png"],
+			["task-edit.electron", "docs/design/screens/desktop/TaskEdit.png"],
+			["due-picker.web-390", "docs/design/screens/mobile/DatePicker.png"],
+			["due-picker.ios", "docs/design/screens/mobile/DatePicker.png"],
+			[
+				"repeat-picker.web-390",
+				"docs/design/screens/mobile/RepeatReminder.png",
+			],
+			["repeat-picker.ios", "docs/design/screens/mobile/RepeatReminder.png"],
+			[
+				"priority-labels.web-390",
+				"docs/design/screens/mobile/PriorityLabels.png",
+			],
+			["priority-labels.ios", "docs/design/screens/mobile/PriorityLabels.png"],
+			["quick-add-labels.web-390", "docs/design/screens/mobile/QuickAdd.png"],
+			["quick-add-labels.web-1440", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add-labels.electron", "docs/design/screens/desktop/QuickAdd.png"],
+			["quick-add-labels.ios", "docs/design/screens/mobile/QuickAdd.png"],
 		]);
 	});
 });
