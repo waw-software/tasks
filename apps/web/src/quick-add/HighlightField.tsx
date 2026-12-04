@@ -1,6 +1,10 @@
-import type {
-	HighlightSegment,
-	QuickAddTokenKind,
+import {
+	type HighlightSegment,
+	LABEL_HUES,
+	type LabelHue,
+	type LabelView,
+	labelKey,
+	type QuickAddTokenKind,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { Fragment } from "react";
@@ -14,13 +18,51 @@ export type HighlightFieldProps = {
 	onCancel(): void;
 	invalid?: boolean;
 	describedBy?: string;
+	labels?: readonly LabelView[];
 };
+
+function nameKey(name: string): string {
+	return labelKey(name.startsWith("@") ? name.slice(1) : name);
+}
+
+/** The hue of each label name: a known label keeps its colour, new ones take the next hues. */
+export function labelHues(
+	known: readonly LabelView[],
+	names: readonly string[],
+): ReadonlyMap<string, LabelHue> {
+	const own = new Map<string, LabelHue>();
+	for (const label of known) own.set(labelKey(label.name), label.color);
+	const hues = new Map<string, LabelHue>();
+	let unknown = 0;
+	for (const name of names) {
+		const key = nameKey(name);
+		if (hues.has(key)) continue;
+		const color = own.get(key);
+		if (color !== undefined) {
+			hues.set(key, color);
+			continue;
+		}
+		hues.set(
+			key,
+			LABEL_HUES[(known.length + unknown) % LABEL_HUES.length] ?? "green",
+		);
+		unknown += 1;
+	}
+	return hues;
+}
 
 /** Inline colours of a highlight or chip, from DESIGN §4. */
 export function highlightStyle(
 	kind: QuickAddTokenKind,
 	priority?: 1 | 2 | 3 | 4,
+	hue?: LabelHue,
 ): { backgroundColor: string; color: string } {
+	if (kind === "label" && hue !== undefined) {
+		return {
+			backgroundColor: theme.label[hue].bg,
+			color: theme.label[hue].ink,
+		};
+	}
 	if (kind === "priority") {
 		switch (priority) {
 			case 1:
@@ -56,22 +98,38 @@ function priorityOf(text: string): 1 | 2 | 3 | 4 | undefined {
 function mirrorContent(
 	text: string,
 	segments: HighlightSegment[],
+	known?: readonly LabelView[],
 ): React.ReactNode {
 	if (segments.map((segment) => segment.text).join("") !== text) return text;
+	const hues =
+		known === undefined
+			? undefined
+			: labelHues(
+					known,
+					segments.flatMap((segment) =>
+						segment.kind === "label" ? [segment.text] : [],
+					),
+				);
 	return segments.map((segment, index) => {
 		const { kind } = segment;
-		if (kind === null || kind === "project" || kind === "label") {
+		if (
+			kind === null ||
+			kind === "project" ||
+			(kind === "label" && hues === undefined)
+		) {
 			// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
 			return <Fragment key={index}>{segment.text}</Fragment>;
 		}
 		const priority = kind === "priority" ? priorityOf(segment.text) : undefined;
-		const colours = highlightStyle(kind, priority);
+		const hue = kind === "label" ? hues?.get(nameKey(segment.text)) : undefined;
+		const colours = highlightStyle(kind, priority, hue);
 		return (
 			<span
 				// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
 				key={index}
 				data-kind={kind}
 				data-priority={priority}
+				data-color={hue}
 				style={{
 					...colours,
 					borderRadius: theme.radius.chip,
@@ -113,6 +171,7 @@ export function HighlightField({
 	onCancel,
 	invalid,
 	describedBy,
+	labels,
 }: HighlightFieldProps): React.JSX.Element {
 	return (
 		<div className="waw-quick-add-field" style={fieldStyle}>
@@ -121,7 +180,7 @@ export function HighlightField({
 				aria-hidden="true"
 				className="waw-quick-add-mirror"
 			>
-				{mirrorContent(text, segments)}
+				{mirrorContent(text, segments, labels)}
 			</div>
 			<textarea
 				className="waw-quick-add-input"

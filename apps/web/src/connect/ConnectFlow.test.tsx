@@ -1192,7 +1192,7 @@ test("REQ-005 AC-25 the desktop flow's dialog shows the shortcut badge; the web 
 	expect(within(newTaskDialog()).queryByText(badge)).toBeNull();
 	expect(
 		within(newTaskDialog()).getByText(
-			"Type it the way you say it: dates, p1 to p4.",
+			"Type it the way you say it: dates, p1 to p4, @label.",
 		),
 	).not.toBeNull();
 });

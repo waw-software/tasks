@@ -12,7 +12,7 @@ import type {
 } from "@waw/api-contract/connect";
 import type { TaskView, TodayData } from "@waw/api-contract/today";
 import { StrictMode } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
 import { TodayScreen } from "./TodayScreen.tsx";
 import { fixtureTask, mixedData } from "./today-fixtures.ts";
@@ -21,6 +21,17 @@ import { fixtureTask, mixedData } from "./today-fixtures.ts";
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
 vi.hoisted(() => {
 	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
 });
 
 afterEach(() => {
@@ -332,6 +343,56 @@ test("REQ-010 AC-34 without task-detail the store gets no completionDate", async
 		true,
 		"2026-11-22",
 	);
+});
+
+test("REQ-005 AC-22 with task-detail quick add loads labels through the detail bridge", async () => {
+	const labels = vi.fn<TaskDetailBridge["labels"]>(async () => ({
+		ok: true,
+		value: [],
+	}));
+	const { bridge } = fakeBridge();
+	const labelsBridge: TaskDetailBridge = { ...bridge, labels };
+	const requests = { open: () => {} };
+	const quickAdd = {
+		hasCapability: (name: string) =>
+			["connect", "today", "quick-add", "task-detail"].includes(name),
+		requests: {
+			subscribe: (listener: () => void) => {
+				requests.open = listener;
+				return () => {};
+			},
+		},
+	};
+
+	const withDetail = fakeTasks();
+	render(
+		<TodayScreen
+			tasks={withDetail.tasks}
+			onUnauthorized={async () => {}}
+			quickAdd={quickAdd}
+			detail={{ bridge: labelsBridge, today: () => "2026-11-22" }}
+		/>,
+	);
+	await act(async () => {});
+	expect(labels).not.toHaveBeenCalled();
+	await act(async () => requests.open());
+	expect(labels).toHaveBeenCalledTimes(1);
+	expect(screen.getByRole("button", { name: "Set labels" })).toBeTruthy();
+	cleanup();
+
+	const without = fakeTasks();
+	render(
+		<TodayScreen
+			tasks={without.tasks}
+			onUnauthorized={async () => {}}
+			quickAdd={quickAdd}
+		/>,
+	);
+	await act(async () => {});
+	await act(async () => requests.open());
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Set labels" })).toBeNull();
+	expect(labels).toHaveBeenCalledTimes(1);
 });
 
 test("REQ-003 with task-detail a row title opens the detail", async () => {

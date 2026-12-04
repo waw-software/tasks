@@ -520,6 +520,62 @@ test("the task-detail and delete-task routes open only in a gallery build", () =
 	}
 });
 
+test("REQ-005 AC-22 gallery quick-add-labels at 1440: @money green in the field and the chip, Set labels, the @label hint, calendar and Repeat", () => {
+	openGalleryRoute("#/gallery/quick-add-labels", 1440);
+
+	const dialog = screen.getByRole("dialog", { name: "New task" });
+	const span = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] [data-kind="label"]',
+	);
+	expect(span?.textContent).toBe("@money");
+	expect(span?.getAttribute("data-color")).toBe("green");
+	expect(span?.style.backgroundColor).toBe("rgb(238, 246, 241)");
+	const chip = dialog.querySelector<HTMLElement>('li[data-kind="label"]');
+	expect(chip?.textContent).toBe("@money");
+	expect(chip?.getAttribute("data-color")).toBe("green");
+	expect(chip?.style.color).toBe("rgb(27, 105, 67)");
+	const inside = within(dialog);
+	expect(inside.getByRole("button", { name: "Set labels" })).toBeDefined();
+	expect(
+		inside.getByText("Type it the way you say it: dates, p1 to p4, @label."),
+	).toBeDefined();
+	fireEvent.click(inside.getByRole("button", { name: "Set date" }));
+	expect(inside.getByRole("button", { name: "Next month" })).toBeDefined();
+	expect(inside.getByRole("button", { name: /^Repeat/ })).toBeDefined();
+});
+
+test("gallery quick-add-labels at 390 is the sheet with heading New task", () => {
+	openGalleryRoute("#/gallery/quick-add-labels", 390);
+
+	expect(screen.getByRole("heading", { name: "New task" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Set labels" })).toBeDefined();
+});
+
+test("the quick-add-labels route opens only in a gallery build", () => {
+	const fetchOff = openGalleryRoute("#/gallery/quick-add-labels", 1440, false);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(fetchOff).not.toHaveBeenCalled();
+	cleanup();
+
+	openGalleryRoute("#/gallery/quick-add-labels", 1440);
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
+});
+
+test("REQ-002 AC-08 gallery task-detail at 1440: the Today row Pay rent shows @money, 1 of 3 subtasks and is selected", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	const rows = Array.from(
+		document.querySelectorAll<HTMLElement>('[data-part="row"]'),
+	).filter(
+		(row) => within(row).queryByRole("checkbox", { name: "Pay rent" }) !== null,
+	);
+	expect(rows).toHaveLength(1);
+	const row = rows[0] as HTMLElement;
+	expect(row.getAttribute("aria-current")).toBe("true");
+	expect(row.textContent).toContain("@money");
+	expect(row.textContent).toContain("1 of 3 subtasks");
+});
+
 function pressed(name: string) {
 	return screen.getByRole("button", { name }).getAttribute("aria-pressed");
 }
