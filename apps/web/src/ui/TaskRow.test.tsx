@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { TaskRow, type TaskRowProps } from "./TaskRow.tsx";
 
 afterEach(() => {
@@ -126,6 +126,24 @@ test("hover fills surface for a mouse only and never over a selected row", () =>
 	expect(row.style.backgroundColor).toBe("rgb(252, 235, 238)");
 	expect(chip.style.color).toBe("rgb(138, 90, 0)");
 	expect(status.style.color).toBe("rgb(138, 90, 0)");
+});
+
+test("REQ-003 the title is a button only with onOpen", () => {
+	const { rerender } = render(<TaskRow {...base} />);
+	expect(screen.queryByRole("button", { name: "Pay rent" })).toBeNull();
+
+	const onOpen = vi.fn();
+	const onCheckedChange = vi.fn();
+	rerender(
+		<TaskRow {...base} onOpen={onOpen} onCheckedChange={onCheckedChange} />,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Pay rent" }));
+	expect(onOpen).toHaveBeenCalledTimes(1);
+	expect(onCheckedChange).not.toHaveBeenCalled();
+
+	fireEvent.click(screen.getByRole("checkbox", { name: "Pay rent" }));
+	expect(onCheckedChange).toHaveBeenCalledExactlyOnceWith(true);
+	expect(onOpen).toHaveBeenCalledTimes(1);
 });
 
 test("a row with no meta parts renders no meta line", () => {
