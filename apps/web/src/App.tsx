@@ -41,6 +41,12 @@ import {
 	sampleToday,
 } from "./quick-add/quick-add-fixtures.ts";
 import { Setup } from "./Setup.tsx";
+import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
+import { TaskDetailView } from "./task-detail/TaskDetailView.tsx";
+import {
+	DETAIL_TODAY,
+	payRentDetail,
+} from "./task-detail/task-detail-fixtures.ts";
 import { TodayView } from "./today/TodayView.tsx";
 import {
 	allDoneData,
@@ -59,6 +65,9 @@ const setupSample: SetupClaimResponse = {
 	pairingLink: samplePairingLink,
 	qrDataUrl: sampleQrDataUrl,
 };
+
+// DESIGN §6: the detail sits beside the list from about 1100 px.
+const DETAIL_BESIDE_FROM = 1100;
 
 function useHash() {
 	const [hash, setHash] = useState(() => window.location.hash);
@@ -157,6 +166,86 @@ function PairPhoneGallery() {
 	);
 }
 
+function TaskDetailGallery({ confirm }: { confirm: boolean }) {
+	const full = useViewportBelow(theme.size.sidebarFrom);
+	const overlay = useViewportBelow(DETAIL_BESIDE_FROM);
+	const view = (layout: "panel" | "full") => (
+		<TaskDetailView
+			detail={payRentDetail}
+			today={DETAIL_TODAY}
+			layout={layout}
+			next={null}
+			onClose={() => {}}
+			onTitleSave={() => {}}
+			onDescriptionSave={() => {}}
+			onToggleCompleted={() => {}}
+			onOpenDue={() => {}}
+			onOpenPriority={() => {}}
+			onOpenLabels={() => {}}
+			onAddSubtask={() => {}}
+			onSubtaskToggle={() => {}}
+			onSubtaskRename={() => {}}
+			onSubtaskDelete={() => {}}
+			onDelete={() => {}}
+		/>
+	);
+	const dialog = confirm ? (
+		<DeleteTaskDialog
+			open={true}
+			title="Pay rent"
+			subtasks={payRentDetail.subtaskItems.length}
+			onCancel={() => {}}
+			onConfirm={() => {}}
+		/>
+	) : null;
+	if (full) {
+		return (
+			<>
+				{view("full")}
+				{dialog}
+			</>
+		);
+	}
+	if (overlay) {
+		return (
+			<>
+				<TodayGallery data={mixedData} />
+				<div
+					data-part="detail-scrim"
+					style={{
+						position: "fixed",
+						inset: 0,
+						background: theme.overlay.scrim,
+					}}
+				/>
+				<div
+					style={{
+						position: "fixed",
+						top: 0,
+						right: 0,
+						bottom: 0,
+						overflowY: "auto",
+					}}
+				>
+					{view("panel")}
+				</div>
+				{dialog}
+			</>
+		);
+	}
+	return (
+		<>
+			<div style={{ display: "flex", height: "100vh" }}>
+				<div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
+					<TodayGallery data={mixedData} />
+				</div>
+				{view("panel")}
+			</div>
+			{dialog}
+		</>
+	);
+}
+
 export default function App() {
 	const hash = useHash();
 	const galleryEnabled =
@@ -244,6 +333,12 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/pair-phone") {
 		return <PairPhoneGallery key={hash} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/task-detail") {
+		return <TaskDetailGallery key={hash} confirm={false} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/delete-task") {
+		return <TaskDetailGallery key={hash} confirm={true} />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });
