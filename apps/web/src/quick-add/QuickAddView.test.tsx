@@ -434,6 +434,36 @@ test("REQ-005 AC-22 @money paints green when money exists", () => {
 	expect(chip.style.color).toBe("rgb(27, 105, 67)");
 });
 
+test("REQ-005 AC-22 a typed unknown label takes the next hue and a picked one the hue after it", () => {
+	renderView({
+		text: "x @zeta",
+		segments: [
+			{ text: "x ", kind: null },
+			{ text: "@zeta", kind: "label" },
+		],
+		chips: [
+			{ kind: "label", text: "@zeta" },
+			{ kind: "label", text: "@alpha" },
+		],
+		labels: { known: sampleKnownLabels, picker: pickerOf() },
+	});
+	const spans = Array.from(
+		document.querySelectorAll<HTMLElement>(
+			'[data-part="mirror"] [data-kind="label"]',
+		),
+	);
+	expect(spans.map((span) => span.textContent)).toEqual(["@zeta"]);
+	expect(spans[0]?.getAttribute("data-color")).toBe("blue");
+	expect(spans[0]?.style.backgroundColor).toBe("rgb(234, 241, 251)");
+	const list = within(screen.getByRole("list", { name: "Understood as" }));
+	const zeta = list.getByText("@zeta");
+	expect(zeta.getAttribute("data-color")).toBe("blue");
+	expect(zeta.style.backgroundColor).toBe("rgb(234, 241, 251)");
+	const alpha = list.getByText("@alpha");
+	expect(alpha.getAttribute("data-color")).toBe("amber");
+	expect(alpha.style.backgroundColor).toBe("rgb(251, 243, 226)");
+});
+
 test("REQ-005 AC-24 Set labels opens the label picker and a picked label reaches the manual fields", () => {
 	const records: ManualFields[] = [];
 	const onDone = vi.fn();
@@ -524,6 +554,18 @@ test("REQ-005 AC-24 No date clears date, time and repeat but keeps the manual la
 	fireEvent.click(screen.getByRole("radio", { name: "Tomorrow" }));
 	expect(records[records.length - 1]).toStrictEqual({
 		dueDate: "2026-11-23",
+		labels: ["calls"],
+	});
+	fireEvent.change(screen.getByLabelText("Time"), {
+		target: { value: "09:00" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: /^Repeat/ }));
+	fireEvent.click(screen.getByRole("radio", { name: "Every day" }));
+	fireEvent.click(screen.getByRole("button", { name: "Done" }));
+	expect(records[records.length - 1]).toStrictEqual({
+		dueDate: "2026-11-23",
+		dueTime: "09:00",
+		recurrence: "FREQ=DAILY",
 		labels: ["calls"],
 	});
 	fireEvent.click(screen.getByRole("radio", { name: "No date" }));

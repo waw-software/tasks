@@ -138,6 +138,7 @@ function fakeDetail() {
 		return call.promise;
 	});
 	const unused = () => Promise.reject(new Error("unused"));
+	const createLabel = vi.fn(unused);
 	const bridge: TaskDetailBridge = {
 		get: vi.fn(unused),
 		update: vi.fn(unused),
@@ -145,9 +146,9 @@ function fakeDetail() {
 		complete: vi.fn(unused),
 		addSubtask: vi.fn(unused),
 		labels,
-		createLabel: vi.fn(unused),
+		createLabel,
 	};
-	return { bridge, labels, calls };
+	return { bridge, labels, createLabel, calls };
 }
 
 const MONEY: LabelCountView = {
@@ -833,6 +834,22 @@ test("REQ-005 AC-24 Set labels adds 'calls' to the body", async () => {
 	});
 });
 
+test("REQ-005 AC-24 New label adds the name to the body and creates no label", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type("Water plants");
+	await reply(s, 0, parseReply("Water plants"));
+	act(() => labelsOf(s).picker.onCreate("errands"));
+	expect(s.result.current.view.manual.labels).toEqual(["errands"]);
+	expect(s.result.current.view.chips.at(-1)?.text).toBe("@errands");
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Water plants",
+		labels: ["errands"],
+	});
+	expect(detail.createLabel).not.toHaveBeenCalled();
+});
+
 test("REQ-005 AC-24 calendar day and Repeat every day are saved", async () => {
 	const detail = fakeDetail();
 	const s = setup(M7_CAPS, { detail: detail.bridge });
@@ -945,11 +962,48 @@ test("REQ-005 AC-24 the 20-label limit counts typed and picked labels", async ()
 			],
 		}),
 	);
-	const picked = Array.from(
-		{ length: 18 },
-		(_, index) => `p${String(index + 1).padStart(2, "0")}`,
-	);
-	for (const name of picked) pick(s, name);
+	for (const name of [
+		"p01",
+		"p02",
+		"p03",
+		"p04",
+		"p05",
+		"p06",
+		"p07",
+		"p08",
+		"p09",
+		"p10",
+		"p11",
+		"p12",
+		"p13",
+		"p14",
+		"p15",
+		"p16",
+		"p17",
+		"p18",
+	]) {
+		pick(s, name);
+	}
+	const picked = [
+		"p01",
+		"p02",
+		"p03",
+		"p04",
+		"p05",
+		"p06",
+		"p07",
+		"p08",
+		"p09",
+		"p10",
+		"p11",
+		"p12",
+		"p13",
+		"p14",
+		"p15",
+		"p16",
+		"p17",
+		"p18",
+	];
 	expect(s.result.current.view.manual.labels).toEqual(picked);
 
 	// 2 typed + 18 picked is the limit: a further label is not added.
