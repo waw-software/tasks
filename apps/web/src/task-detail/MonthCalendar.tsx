@@ -104,7 +104,6 @@ const dayStyle: React.CSSProperties = {
 	height: theme.size.touchTarget,
 	padding: 0,
 	borderRadius: theme.radius.button,
-	color: "inherit",
 };
 
 function parts(date: string): [number, number, number] {
@@ -174,31 +173,33 @@ export function MonthCalendar({
 	return (
 		<div style={cssVars}>
 			<div style={headerStyle}>
-				<button
-					type="button"
-					className="waw-task-detail-icon-button"
-					aria-label="Previous month"
-					disabled={previous === null}
-					onClick={() => {
-						if (previous !== null) onMonthChange(previous);
-					}}
-					style={iconButtonStyle}
-				>
-					<Chevron direction="left" />
-				</button>
 				<h3 style={titleStyle}>{monthTitle(month)}</h3>
-				<button
-					type="button"
-					className="waw-task-detail-icon-button"
-					aria-label="Next month"
-					disabled={next === null}
-					onClick={() => {
-						if (next !== null) onMonthChange(next);
-					}}
-					style={iconButtonStyle}
-				>
-					<Chevron direction="right" />
-				</button>
+				<div style={{ display: "flex" }}>
+					<button
+						type="button"
+						className="waw-task-detail-icon-button"
+						aria-label="Previous month"
+						disabled={previous === null}
+						onClick={() => {
+							if (previous !== null) onMonthChange(previous);
+						}}
+						style={iconButtonStyle}
+					>
+						<Chevron direction="left" />
+					</button>
+					<button
+						type="button"
+						className="waw-task-detail-icon-button"
+						aria-label="Next month"
+						disabled={next === null}
+						onClick={() => {
+							if (next !== null) onMonthChange(next);
+						}}
+						style={iconButtonStyle}
+					>
+						<Chevron direction="right" />
+					</button>
+				</div>
 			</div>
 			<table style={tableStyle}>
 				<thead>

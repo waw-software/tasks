@@ -367,7 +367,14 @@ function PriorityLabelsGallery() {
 						<path d="M15 18l-6-6 6-6" />
 					</svg>
 				</button>
-				<h1 style={{ margin: 0, fontSize: theme.type.bodyMin }}>
+				<h1
+					style={{
+						margin: 0,
+						fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
+						fontSize: theme.type.sectionMax,
+						fontWeight: theme.font.semibold,
+					}}
+				>
 					Priority and labels
 				</h1>
 			</header>

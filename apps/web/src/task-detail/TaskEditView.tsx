@@ -272,16 +272,6 @@ export function TaskEditView(p: TaskEditViewProps): React.JSX.Element {
 					}}
 					onCancel={() => setView("main")}
 				/>
-			) : view === "labels" ? (
-				<LabelPicker
-					labels={all}
-					selected={draft.labels}
-					pending={pending}
-					{...(error === undefined ? {} : { error })}
-					onToggle={toggle}
-					onCreate={(name) => void create(name)}
-					onDone={() => setView("main")}
-				/>
 			) : (
 				<>
 					<DuePicker
@@ -313,62 +303,97 @@ export function TaskEditView(p: TaskEditViewProps): React.JSX.Element {
 						}}
 					>
 						<p style={captionStyle}>Labels</p>
-						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-							{all.map((label) => {
-								const on = isSelected(label.name);
-								return (
-									<button
-										key={labelKey(label.name)}
-										type="button"
-										aria-pressed={on}
-										disabled={!on && full}
-										onClick={() => toggle(label.name)}
-										style={{
-											padding: 0,
-											border: "none",
-											background: "transparent",
-											opacity: on ? 1 : 0.6,
-										}}
+						{view === "labels" ? (
+							<LabelPicker
+								labels={all}
+								selected={draft.labels}
+								pending={pending}
+								{...(error === undefined ? {} : { error })}
+								onToggle={toggle}
+								onCreate={(name) => void create(name)}
+								onDone={() => setView("main")}
+							/>
+						) : (
+							<>
+								<div
+									style={{
+										display: "flex",
+										flexWrap: "wrap",
+										gap: theme.space.taskRowMetaRowGap,
+									}}
+								>
+									{all.map((label) => {
+										const on = isSelected(label.name);
+										return (
+											<button
+												key={labelKey(label.name)}
+												type="button"
+												aria-pressed={on}
+												disabled={!on && full}
+												onClick={() => toggle(label.name)}
+												style={{
+													display: "flex",
+													alignItems: "center",
+													minHeight: theme.size.touchTarget,
+													padding: 0,
+													border: on
+														? `${theme.size.focusRing}px solid ${theme.label[label.color].ink}`
+														: `${theme.size.focusRing}px solid transparent`,
+													borderRadius: theme.radius.chip,
+													background: "transparent",
+												}}
+											>
+												<LabelChip
+													name={`@${label.name}`}
+													color={label.color}
+												/>
+											</button>
+										);
+									})}
+								</div>
+								<button
+									type="button"
+									className="waw-task-detail-add"
+									onClick={() => setView("labels")}
+									style={{
+										display: "flex",
+										alignItems: "center",
+										gap: theme.space.overlayGap,
+										minHeight: theme.size.touchTarget,
+										padding: 0,
+										border: "none",
+										background: "transparent",
+										color: theme.color["accent-text"],
+										fontFamily: bodyFont,
+										fontSize: theme.type.bodyMax,
+										fontWeight: theme.font.medium,
+									}}
+								>
+									<svg
+										aria-hidden="true"
+										width={theme.size.navIcon}
+										height={theme.size.navIcon}
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										strokeWidth="2"
+										strokeLinecap="round"
 									>
-										<LabelChip name={`@${label.name}`} color={label.color} />
-									</button>
-								);
-							})}
-						</div>
-						<button
-							type="button"
-							className="waw-task-detail-add"
-							onClick={() => setView("labels")}
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: theme.space.overlayGap,
-								minHeight: theme.size.touchTarget,
-								padding: 0,
-								border: "none",
-								background: "transparent",
-								color: theme.color["accent-text"],
-								fontFamily: bodyFont,
-								fontSize: theme.type.bodyMax,
-								fontWeight: theme.font.medium,
-							}}
-						>
-							<svg
-								aria-hidden="true"
-								width={theme.size.navIcon}
-								height={theme.size.navIcon}
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="2"
-								strokeLinecap="round"
-							>
-								<path d="M12 5v14M5 12h14" />
-							</svg>
-							New label
-						</button>
+										<path d="M12 5v14M5 12h14" />
+									</svg>
+									New label
+								</button>
+							</>
+						)}
 					</section>
-					<Button variant="primary" label="Done" onPress={done} />
+					{view === "labels" ? null : (
+						<Button
+							variant="primary"
+							label="Done"
+							disabled={pending}
+							onPress={done}
+						/>
+					)}
 				</>
 			)}
 		</aside>

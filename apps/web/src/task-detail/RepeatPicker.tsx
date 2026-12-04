@@ -108,15 +108,28 @@ export function RepeatPicker(props: RepeatPickerProps): React.JSX.Element {
 		return parseCustom(rule) === null ? 0 : Number(CUSTOM);
 	};
 	const saved = rule === null ? null : parseCustom(rule);
-	const [choice, setChoice] = useState(String(initialIndex()));
-	const [text, setText] = useState(saved === null ? "1" : String(saved.n));
-	const [unit, setUnit] = useState<Unit>(saved?.unit ?? "weeks");
-	const [weekday, setWeekday] = useState<Weekday>(
+	const [touched, setTouched] = useState(false);
+	const [choice, setChoiceState] = useState(String(initialIndex()));
+	const [text, setTextState] = useState(saved === null ? "1" : String(saved.n));
+	const [unit, setUnitState] = useState<Unit>(saved?.unit ?? "weeks");
+	const [weekday, setWeekdayState] = useState<Weekday>(
 		saved?.weekday ?? CODE_OF_DAY[anchor?.getUTCDay() ?? 1] ?? "MO",
 	);
-	const [monthDay, setMonthDay] = useState(
+	const [monthDay, setMonthDayState] = useState(
 		saved?.monthDay ?? anchor?.getUTCDate() ?? 1,
 	);
+	// Any edit hands the rule over from the saved one to the one the fields describe.
+	const edit =
+		<T,>(set: (value: T) => void) =>
+		(value: T): void => {
+			setTouched(true);
+			set(value);
+		};
+	const setChoice = edit(setChoiceState);
+	const setText = edit(setTextState);
+	const setUnit = edit(setUnitState);
+	const setWeekday = edit(setWeekdayState);
+	const setMonthDay = edit(setMonthDayState);
 
 	const custom = choice === CUSTOM;
 	const single = Number(text) === 1;
@@ -129,7 +142,7 @@ export function RepeatPicker(props: RepeatPickerProps): React.JSX.Element {
 	const currentRule: string | null = custom
 		? customValue
 		: (options[Number(choice)]?.rule ?? null);
-	const effectiveRule = dueDate === null ? null : currentRule;
+	const effectiveRule = dueDate === null ? null : touched ? currentRule : rule;
 
 	let next: string | null = null;
 	if (dueDate !== null && effectiveRule !== null) {
@@ -187,7 +200,16 @@ export function RepeatPicker(props: RepeatPickerProps): React.JSX.Element {
 						<path d="M15 18l-6-6 6-6" />
 					</svg>
 				</button>
-				<h1 style={{ margin: 0, fontSize: theme.type.bodyMin }}>Repeat</h1>
+				<h1
+					style={{
+						margin: 0,
+						fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
+						fontSize: theme.type.sectionMax,
+						fontWeight: theme.font.semibold,
+					}}
+				>
+					Repeat
+				</h1>
 			</header>
 			<OptionList
 				mode="single"
@@ -218,7 +240,7 @@ export function RepeatPicker(props: RepeatPickerProps): React.JSX.Element {
 							max={999}
 							value={text}
 							onChange={(e) => setText(e.target.value)}
-							style={{ ...fieldStyle, width: 80 }}
+							style={{ ...fieldStyle, width: theme.size.touchTarget * 2 }}
 						/>
 						<select
 							aria-label="Unit"
@@ -269,14 +291,13 @@ export function RepeatPicker(props: RepeatPickerProps): React.JSX.Element {
 					) : null}
 				</div>
 			) : null}
-			<div>
-				<Button
-					variant="primary"
-					label="Done"
-					disabled={custom && customValue === null}
-					onPress={() => onDone(effectiveRule)}
-				/>
-			</div>
+			<Button
+				variant="primary"
+				label="Done"
+				fullWidth
+				disabled={dueDate === null || (custom && customValue === null)}
+				onPress={() => onDone(effectiveRule)}
+			/>
 		</div>
 	);
 }

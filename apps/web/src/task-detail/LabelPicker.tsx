@@ -170,7 +170,12 @@ export function LabelPicker({
 					{error}
 				</p>
 			) : null}
-			<Button variant="primary" label="Done" onPress={onDone} />
+			<Button
+				variant="primary"
+				label="Done"
+				disabled={pending}
+				onPress={onDone}
+			/>
 		</div>
 	);
 }
