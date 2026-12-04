@@ -1,6 +1,6 @@
 import type { TasksBridge } from "@waw/api-contract/connect";
 import type { TodaySnapshot } from "@waw/api-contract/today";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TodayView } from "./TodayView";
 import { useToday } from "./useToday";
 
@@ -10,6 +10,8 @@ export type TodayActions = {
 	showCompleted(): void;
 	reopenFirstCompleted(): void;
 	refresh(): void;
+	/** Opens the first open task, overdue first; false without detail or a row. */
+	openFirst(): boolean;
 };
 
 export type TodayScreenProps = {
@@ -18,6 +20,8 @@ export type TodayScreenProps = {
 	onUnauthorized(): Promise<void>;
 	/** Filled while mounted, null after unmount; for the dev actions. */
 	actions?: { current: TodayActions | null };
+	/** Given with the capability task-detail. */
+	detail?: { completionDate(): string; onOpen(id: string): void };
 };
 
 // The view shows this one as "Something went wrong" with Retry.
@@ -27,8 +31,16 @@ export function TodayScreen({
 	tasks,
 	onUnauthorized,
 	actions,
+	detail,
 }: TodayScreenProps): React.JSX.Element {
-	const { snapshot, current, refresh, toggle } = useToday(tasks);
+	const completionDate = detail?.completionDate;
+	const options = useMemo(
+		() => (completionDate ? { completionDate } : {}),
+		[completionDate],
+	);
+	const { snapshot, current, refresh, toggle } = useToday(tasks, options);
+	const detailRef = useRef(detail);
+	detailRef.current = detail;
 	const [showCompleted, setShowCompleted] = useState(false);
 	// Set with the state: an action can follow another before a render.
 	const showCompletedRef = useRef(false);
@@ -91,6 +103,13 @@ export function TodayScreen({
 				if (task !== undefined) toggle(task.id, false);
 			},
 			refresh,
+			openFirst() {
+				const groups = model()?.groups;
+				const task = groups?.overdue.tasks[0] ?? groups?.today.tasks[0];
+				if (detailRef.current === undefined || task === undefined) return false;
+				detailRef.current.onOpen(task.id);
+				return true;
+			},
 		};
 		return () => {
 			actions.current = null;
@@ -104,6 +123,7 @@ export function TodayScreen({
 			onShowCompleted={setShown}
 			onToggle={toggle}
 			onRetry={refresh}
+			{...(detail ? { onOpen: detail.onOpen } : {})}
 		/>
 	);
 }

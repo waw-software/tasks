@@ -5,7 +5,7 @@ import {
 	theme,
 } from "@waw/design-tokens";
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { Checkbox } from "./Checkbox";
 import { LabelChip } from "./LabelChip";
@@ -22,6 +22,8 @@ export type TaskRowProps = {
 	project?: { name: string; color: ProjectColor };
 	selected?: boolean;
 	pendingSync?: boolean;
+	/** When given, the title is a button that calls it. */
+	onOpen?: () => void;
 };
 
 export function TaskRow({
@@ -35,6 +37,7 @@ export function TaskRow({
 	project,
 	selected = false,
 	pendingSync = false,
+	onOpen,
 }: TaskRowProps) {
 	const inline = inlineParts(priority, scheduleText, subtasks);
 	const hasMeta =
@@ -51,12 +54,27 @@ export function TaskRow({
 				onCheckedChange={onCheckedChange}
 			/>
 			<View style={styles.content}>
-				<Text
-					accessibilityState={{ selected }}
-					style={[styles.title, checked && styles.titleChecked]}
-				>
-					{title}
-				</Text>
+				{onOpen ? (
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={title}
+						onPress={onOpen}
+					>
+						<Text
+							accessibilityState={{ selected }}
+							style={[styles.title, checked && styles.titleChecked]}
+						>
+							{title}
+						</Text>
+					</Pressable>
+				) : (
+					<Text
+						accessibilityState={{ selected }}
+						style={[styles.title, checked && styles.titleChecked]}
+					>
+						{title}
+					</Text>
+				)}
 				{hasMeta && (
 					<View testID="task-meta" style={styles.meta}>
 						{inline.length > 0 && <Text style={styles.metaText}>{inline}</Text>}
