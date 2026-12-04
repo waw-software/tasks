@@ -291,6 +291,7 @@ function TitleLine({
 							}}
 							style={{
 								...bareButton,
+								minHeight: theme.size.touchTarget,
 								font: "inherit",
 								textDecoration: completed ? "line-through" : "none",
 							}}
@@ -353,6 +354,7 @@ function DescriptionField({
 				}}
 				style={{
 					...bareButton,
+					minHeight: theme.size.touchTarget,
 					whiteSpace: "pre-wrap",
 					overflowWrap: "anywhere",
 					fontFamily: bodyFont,
@@ -430,7 +432,16 @@ function Row({
 		>
 			{icon ? <Icon d={icon} /> : null}
 			<span style={{ color: theme.color.muted, minWidth: 64 }}>{label}</span>{" "}
-			<span style={{ display: "flex", flexWrap: "wrap", gap: 6, flex: 1 }}>
+			<span
+				style={{
+					display: "flex",
+					flexWrap: "wrap",
+					gap: 6,
+					flex: 1,
+					minWidth: 0,
+					overflowWrap: "anywhere",
+				}}
+			>
 				{children}
 			</span>
 		</button>

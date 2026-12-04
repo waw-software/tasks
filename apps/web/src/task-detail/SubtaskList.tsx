@@ -198,6 +198,7 @@ export function SubtaskList({
 								style={{
 									flex: 1,
 									minWidth: 0,
+									minHeight: theme.size.touchTarget,
 									padding: 0,
 									border: "none",
 									background: "transparent",
