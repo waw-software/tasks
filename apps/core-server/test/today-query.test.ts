@@ -424,7 +424,8 @@ describe("today query", () => {
 
 		expect(calls).toHaveLength(7);
 		const rendered = calls.flatMap((call) => [
-			...Object.values(call.fields ?? {}).map(render),
+			// A column and a SQL fragment both render inside a sql template.
+			...Object.values(call.fields ?? {}).map((field) => render(sql`${field}`)),
 			render(call.where),
 			...(call.orderBy ? [renderOrder(call.orderBy)] : []),
 		]);
