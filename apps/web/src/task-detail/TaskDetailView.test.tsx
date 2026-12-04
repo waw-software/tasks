@@ -389,6 +389,42 @@ test("full layout has Back and a level 1 title, and no Close panel", () => {
 	expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+test("a long description and many subtasks do not shrink the rows card", () => {
+	const subtaskItems = Array.from({ length: 30 }, (_, i) => ({
+		id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+		title: `Subtask ${i}`,
+		completedAt: null,
+		createdAt: "2026-11-01T08:01:00.000Z",
+	}));
+	renderDetail({
+		detail: detailWith({
+			description: "d".repeat(2000),
+			subtaskItems,
+			subtasks: { done: 0, total: 30 },
+		}),
+	});
+
+	const root = button("More actions").closest("aside") as HTMLElement;
+	expect(root.style.overflowY).toBe("auto");
+	let card: HTMLElement = button("Due Every month on the 1st, 09:00");
+	while (card.parentElement !== root) card = card.parentElement as HTMLElement;
+	expect(card.style.flexShrink).toBe("0");
+});
+
+test("Escape while composing does not close the panel", () => {
+	const { onClose } = renderDetail();
+
+	fireEvent.click(
+		button("Transfer to the landlord's account and keep the confirmation."),
+	);
+	fireEvent.keyDown(textbox("Description"), {
+		key: "Escape",
+		isComposing: true,
+	});
+
+	expect(onClose).not.toHaveBeenCalled();
+});
+
 test("error shows as an alert at the top", () => {
 	renderDetail({
 		error: "Couldn't save. Check the connection and try again.",

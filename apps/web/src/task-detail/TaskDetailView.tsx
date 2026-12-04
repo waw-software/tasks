@@ -148,7 +148,17 @@ function MoreMenu({ onDelete }: { onDelete: () => void }) {
 				onClick={() => setOpen(!open)}
 				style={iconButton}
 			>
-				<Icon d="M5 12h.01M12 12h.01M19 12h.01" />
+				<svg
+					aria-hidden="true"
+					width={theme.size.navIcon}
+					height={theme.size.navIcon}
+					viewBox="0 0 24 24"
+					fill="currentColor"
+				>
+					<circle cx="5" cy="12" r="1.6" />
+					<circle cx="12" cy="12" r="1.6" />
+					<circle cx="19" cy="12" r="1.6" />
+				</svg>
 			</button>
 			{open ? (
 				<div
@@ -229,7 +239,7 @@ function TitleLine({
 	}
 
 	return (
-		<div style={{ display: "flex", alignItems: "flex-start" }}>
+		<div style={{ display: "flex", alignItems: "flex-start", flexShrink: 0 }}>
 			<Checkbox
 				checked={completed}
 				label="Completed"
@@ -347,7 +357,7 @@ function DescriptionField({
 					overflowWrap: "anywhere",
 					fontFamily: bodyFont,
 					fontSize: theme.type.bodyMax,
-					color: description === null ? theme.color.muted : theme.color.ink,
+					color: theme.color.muted,
 				}}
 			>
 				{description ?? "Add a description"}
@@ -391,11 +401,13 @@ function DescriptionField({
 function Row({
 	label,
 	icon,
+	divided,
 	onClick,
 	children,
 }: {
 	label: string;
 	icon: string | null;
+	divided?: boolean;
 	onClick: () => void;
 	children: React.ReactNode;
 }) {
@@ -410,6 +422,7 @@ function Row({
 				gap: theme.space.overlayGap,
 				minHeight: theme.size.touchTarget,
 				padding: `0 ${theme.space.buttonInline}px`,
+				borderTop: divided ? `1px solid ${theme.color.divider}` : undefined,
 				textAlign: "start",
 				fontFamily: bodyFont,
 				fontSize: theme.type.bodyMax,
@@ -438,7 +451,12 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 				aria-labelledby={titleId}
 				aria-busy={p.pending || undefined}
 				onKeyDown={(event) => {
-					if (!full && event.key === "Escape" && !event.defaultPrevented) {
+					if (
+						!full &&
+						event.key === "Escape" &&
+						!event.defaultPrevented &&
+						!event.nativeEvent.isComposing
+					) {
 						p.onClose();
 					}
 				}}
@@ -448,18 +466,18 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 					display: "flex",
 					flexDirection: "column",
 					gap: theme.space.overlayGap,
-					minHeight: 0,
 					padding: `${theme.space.detailPadding}px ${theme.space.detailPadding}px ${theme.space.detailBottom}px`,
 					backgroundColor: theme.color.bg,
 					color: theme.color.ink,
 					fontFamily: bodyFont,
 					...(full
-						? { width: "100%" }
+						? { width: "100%", minHeight: "100dvh" }
 						: {
 								width: theme.size.detailPreferred,
 								minWidth: theme.size.detailMin,
 								maxWidth: theme.size.detailMax,
 								height: "100%",
+								overflowY: "auto",
 								borderLeft: `${theme.size.controlBorder}px solid ${theme.color.divider}`,
 							}),
 				}}
@@ -469,7 +487,7 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 						{p.error}
 					</p>
 				) : null}
-				<div style={{ display: "flex", alignItems: "center" }}>
+				<div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
 					{full ? (
 						<button
 							type="button"
@@ -503,14 +521,17 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 					onToggle={p.onToggleCompleted}
 					onSave={p.onTitleSave}
 				/>
-				<DescriptionField
-					description={detail.description}
-					onSave={p.onDescriptionSave}
-				/>
+				<div style={{ flexShrink: 0, paddingLeft: theme.size.touchTarget }}>
+					<DescriptionField
+						description={detail.description}
+						onSave={p.onDescriptionSave}
+					/>
+				</div>
 				<div
 					style={{
 						display: "flex",
 						flexDirection: "column",
+						flexShrink: 0,
 						border: `${theme.size.controlBorder}px solid ${theme.color.border}`,
 						borderRadius: theme.radius.card,
 						overflow: "hidden",
@@ -525,6 +546,7 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 					</Row>
 					<Row
 						label="Priority"
+						divided
 						icon={full ? "M5 21V4M5 4h12l-2 4 2 4H5" : null}
 						onClick={p.onOpenPriority}
 					>
@@ -534,6 +556,7 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 					</Row>
 					<Row
 						label="Labels"
+						divided
 						icon={full ? "M3 12V4h8l9 9-8 8-9-9zM7.5 8h.01" : null}
 						onClick={p.onOpenLabels}
 					>
@@ -550,19 +573,22 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 						)}
 					</Row>
 				</div>
-				<SubtaskList
-					items={detail.subtaskItems}
-					headingLevel={full ? 2 : 3}
-					onAdd={p.onAddSubtask}
-					onToggle={p.onSubtaskToggle}
-					onRename={p.onSubtaskRename}
-					onDelete={p.onSubtaskDelete}
-				/>
+				<div style={{ flexShrink: 0 }}>
+					<SubtaskList
+						items={detail.subtaskItems}
+						headingLevel={full ? 2 : 3}
+						onAdd={p.onAddSubtask}
+						onToggle={p.onSubtaskToggle}
+						onRename={p.onSubtaskRename}
+						onDelete={p.onSubtaskDelete}
+					/>
+				</div>
 				{footer === null ? null : (
 					<p
 						style={{
 							margin: 0,
 							marginTop: "auto",
+							flexShrink: 0,
 							fontSize: theme.type.meta,
 							color: theme.color.muted,
 						}}
