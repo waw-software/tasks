@@ -557,6 +557,58 @@ describe("task completion", () => {
 		]);
 	});
 
+	it("T12 lock order: complete locks the completed row, then its linked next row", async () => {
+		const world = completionWorld({
+			rows: [monthly({ nextOccurrenceId: N }), nextRow()],
+		});
+		const { db, statements } = sqlDb(world.respond);
+
+		const reply = await completeTask(db, C, "2027-01-31");
+
+		expect(lockTargets(statements)).toEqual([`row:${C}`, `row:${N}`]);
+		expect(insertsOf(statements, "tasks")).toEqual([]);
+		expect(reply?.nextOccurrence?.id).toBe(N);
+	});
+
+	it("a repeated toggle of a subtask writes nothing and leaves the parent untouched", async () => {
+		const open = completionWorld({
+			rows: [
+				taskRow({ id: P, title: "Trip" }),
+				subtask(S, P, { title: "Pack", position: 1 }),
+			],
+		});
+		const opening = sqlDb(open.respond);
+
+		const reopened = await uncompleteTask(opening.db, S);
+
+		expect(lockTargets(opening.statements)).toEqual([`row:${P}`, `row:${S}`]);
+		expect(writes(opening.statements)).toEqual([]);
+		expect(reopened?.id).toBe(S);
+		expect(reopened?.completedAt).toBeNull();
+
+		const done = completionWorld({
+			rows: [
+				taskRow({ id: P, title: "Trip" }),
+				subtask(S, P, {
+					title: "Pack",
+					position: 1,
+					completedAt: FIRST_DONE,
+				}),
+			],
+		});
+		const completing = sqlDb(done.respond);
+
+		const completed = await completeTask(completing.db, S, "2027-01-31");
+
+		expect(lockTargets(completing.statements)).toEqual([
+			`row:${P}`,
+			`row:${S}`,
+		]);
+		expect(writes(completing.statements)).toEqual([]);
+		expect(completed?.id).toBe(S);
+		expect(completed?.completedAt).toBe(FIRST_DONE);
+	});
+
 	it("a deleted task is null", async () => {
 		const world = completionWorld({
 			rows: [monthly({ deletedAt: "2026-12-02T10:00:00.000Z" })],

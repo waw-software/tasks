@@ -998,6 +998,38 @@ describe("task store, task detail", () => {
 		expect(caught?.nextDueDate).toBe("2027-04-30");
 	});
 
+	it("REQ-003 AC-13 getTaskDetail nextDueDate is the kept next occurrence's date", async () => {
+		const N = "44444444-4444-4444-8444-444444444444";
+		const open = taskRow({
+			id: P,
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+			nextOccurrenceId: N,
+		});
+
+		// N is live and was edited to 2027-03-05: completing C re-links it.
+		const kept = sqlDb(
+			world({
+				rows: {
+					[P]: open,
+					[N]: taskRow({ id: N, dueDate: "2027-03-05" }),
+				},
+			}),
+		);
+
+		const withKept = await getTaskDetail(kept.db, P, "2027-02-10");
+
+		expect(withKept?.nextDueDate).toBe("2027-03-05");
+
+		// N is deleted: the lookup of live rows does not return it, so the formula applies.
+		const gone = sqlDb(world({ rows: { [P]: open } }));
+
+		const withDeleted = await getTaskDetail(gone.db, P, "2027-02-10");
+
+		expect(withDeleted?.nextDueDate).toBe("2027-02-28");
+	});
+
 	it("REQ-003 AC-13 getTaskDetail nextDueDate is null for a plain, a completed and a subtask row", async () => {
 		const recurring = {
 			dueDate: "2027-01-31",
