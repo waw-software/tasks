@@ -56,12 +56,15 @@ export type StoreRefusal = {
 		| "too-many-subtasks"
 		| "too-many-labels"
 		| "time-needs-date"
-		| "recurrence-needs-date";
+		| "recurrence-needs-date"
+		| "rule-has-no-date";
 	field?: string;
 };
 
 /** An error the store raises itself: its message holds no user data and passes hideQuery. */
 class StoreError extends Error {}
+
+class RuleHasNoDate extends Error {}
 
 // Drizzle puts the query parameters, the title among them, into its error message.
 // Only the driver's error code is kept, so no title reaches a log or a response.
@@ -93,26 +96,6 @@ export function toTask(row: TaskRow, extras?: TaskExtras): Task {
 		labels: extras?.labels ?? [],
 		subtasks: extras?.subtasks ?? { done: 0, total: 0 },
 	};
-}
-
-export async function createTask(db: AppDb, input: NewTask): Promise<Task> {
-	const [row] = await db
-		.insert(tasks)
-		.values({
-			id: randomUUID(),
-			title: input.title,
-			dueDate: input.dueDate,
-			dueTime: input.dueTime,
-			recurrence: input.recurrence,
-			...(input.recurrence !== null && { recurrenceAnchor: input.dueDate }),
-			priority: input.priority,
-		})
-		.returning()
-		.catch(hideQuery);
-	if (!row) {
-		throw new Error("task query failed");
-	}
-	return toTask(row);
 }
 
 // The routes accept upper-case UUIDs; Postgres returns them in lower case.
@@ -260,14 +243,14 @@ async function detailOf(
 						and(eq(tasks.id, row.nextOccurrenceId), isNull(tasks.deletedAt)),
 					)
 			: [];
-		nextDueDate =
-			kept?.dueDate ??
-			nextOccurrence(
-				row.recurrence,
-				row.recurrenceAnchor ?? row.dueDate,
-				row.dueDate,
-				today,
-			);
+		nextDueDate = kept
+			? kept.dueDate
+			: nextOccurrence(
+					row.recurrence,
+					row.recurrenceAnchor ?? row.dueDate,
+					row.dueDate,
+					today,
+				);
 	}
 	return {
 		...toTask(row, {
@@ -495,9 +478,8 @@ export async function updateTask(
 			) {
 				const moved = firstOccurrence(recurrence, dueDate);
 				if (moved === null) {
-					throw new StoreError(
-						"recurrence has no date on or after the due date",
-					);
+					// Thrown to roll the transaction back; updateTask turns it into the refusal.
+					throw new RuleHasNoDate();
 				}
 				dueDate = moved;
 			}
@@ -546,7 +528,12 @@ export async function updateTask(
 			}
 			return detailOf(tx, updated, today);
 		})
-		.catch(hideQuery);
+		.catch((error: unknown): StoreRefusal => {
+			if (error instanceof RuleHasNoDate) {
+				return { refused: "rule-has-no-date", field: "recurrence" };
+			}
+			return hideQuery(error);
+		});
 }
 
 export async function deleteTask(db: AppDb, taskId: string): Promise<boolean> {
