@@ -618,4 +618,52 @@ describe("TaskDetailScreen", () => {
 			expect(button(name)).toHaveStyle({ minHeight: 44 });
 		}
 	});
+
+	it("REQ-002 after a failed save, Return on the same title sends onTitleSave again; once saved it sends nothing", async () => {
+		const { onTitleSave, rerender } = await renderScreen({
+			detail: detailWith({ title: "Pay the rent" }),
+			unsaved: { title: true, description: false },
+		});
+
+		await fireEvent.press(button("Pay the rent"));
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		expect(onTitleSave).toHaveBeenCalledTimes(1);
+		expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
+
+		await rerender({ unsaved: { title: false, description: false } });
+		await fireEvent.press(button("Pay the rent"));
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		expect(onTitleSave).toHaveBeenCalledTimes(1);
+
+		await fireEvent.press(button("Pay the rent"));
+		await fireEvent(screen.getByLabelText("Title"), "blur");
+		expect(onTitleSave).toHaveBeenCalledTimes(1);
+	});
+
+	it("REQ-002 after a failed save, blur on the same description sends it again; once saved it sends nothing", async () => {
+		const text =
+			"Transfer to the landlord's account and keep the confirmation.";
+		const { onDescriptionSave, rerender } = await renderScreen({
+			unsaved: { title: false, description: true },
+		});
+
+		await fireEvent.press(button(text));
+		await fireEvent(screen.getByLabelText("Description"), "blur");
+		expect(onDescriptionSave).toHaveBeenCalledTimes(1);
+		expect(onDescriptionSave).toHaveBeenLastCalledWith(text);
+
+		await rerender({ unsaved: { title: false, description: false } });
+		await fireEvent.press(button(text));
+		await fireEvent(screen.getByLabelText("Description"), "blur");
+		expect(onDescriptionSave).toHaveBeenCalledTimes(1);
+
+		await rerender({
+			detail: detailWith({ description: null }),
+			unsaved: { title: false, description: true },
+		});
+		await fireEvent.press(button("Add a description"));
+		await fireEvent(screen.getByLabelText("Description"), "blur");
+		expect(onDescriptionSave).toHaveBeenCalledTimes(2);
+		expect(onDescriptionSave).toHaveBeenLastCalledWith(null);
+	});
 });
