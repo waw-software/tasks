@@ -214,6 +214,8 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveTitle = useCallback(
 		(title: string): void => {
 			setDetail((d) => (d === null ? d : { ...d, title }));
+			// A new edit is shown: its own reply sets or keeps the mark.
+			setUnsaved((u) => (u.title ? { ...u, title: false } : u));
 			patchTask({ title }, { title });
 		},
 		[patchTask],
@@ -222,6 +224,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveDescription = useCallback(
 		(description: string | null): void => {
 			setDetail((d) => (d === null ? d : { ...d, description }));
+			setUnsaved((u) => (u.description ? { ...u, description: false } : u));
 			patchTask({ description }, { description });
 		},
 		[patchTask],
