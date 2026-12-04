@@ -537,6 +537,11 @@ describe("TodayScreen", () => {
 				},
 			},
 		});
+		jest.useFakeTimers({
+			doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
+		});
+		jest.setSystemTime(new Date("2026-11-22T12:00:00Z"));
+
 		await mount(tasks);
 
 		expect(screen.getByText("1 of 3 subtasks")).toBeOnTheScreen();
