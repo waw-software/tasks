@@ -15,6 +15,7 @@ import { LabelChip } from "../ui/LabelChip.tsx";
 import { DeleteTaskDialog } from "./DeleteTaskDialog.tsx";
 import { SubtaskList } from "./SubtaskList.tsx";
 import "./task-detail.css";
+import type { TaskDetailUnsaved } from "./useTaskDetail.ts";
 
 export type TaskDetailViewProps = {
 	detail: TaskDetailData;
@@ -35,6 +36,7 @@ export type TaskDetailViewProps = {
 	next: TaskView | null;
 	error?: string;
 	pending?: boolean;
+	unsaved?: TaskDetailUnsaved;
 };
 
 const DESCRIPTION_ERROR_TEXT = {
@@ -197,6 +199,7 @@ function TitleLine({
 	completed,
 	level,
 	id,
+	unsaved,
 	onToggle,
 	onSave,
 }: {
@@ -204,6 +207,7 @@ function TitleLine({
 	completed: boolean;
 	level: 1 | 2;
 	id: string;
+	unsaved: boolean;
 	onToggle: (completed: boolean) => void;
 	onSave: (title: string) => void;
 }) {
@@ -234,7 +238,7 @@ function TitleLine({
 			);
 			return;
 		}
-		if (check.title !== title) onSave(check.title);
+		if (check.title !== title || unsaved) onSave(check.title);
 		close();
 	}
 
@@ -312,9 +316,11 @@ function TitleLine({
 
 function DescriptionField({
 	description,
+	unsaved,
 	onSave,
 }: {
 	description: string | null;
+	unsaved: boolean;
 	onSave: (description: string | null) => void;
 }) {
 	const [editing, setEditing] = useState(false);
@@ -338,7 +344,7 @@ function DescriptionField({
 			setError(DESCRIPTION_ERROR_TEXT[check.error]);
 			return;
 		}
-		if (check.description !== description) onSave(check.description);
+		if (check.description !== description || unsaved) onSave(check.description);
 		close();
 	}
 
@@ -529,12 +535,14 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 					completed={detail.completedAt !== null}
 					level={full ? 1 : 2}
 					id={titleId}
+					unsaved={p.unsaved?.title === true}
 					onToggle={p.onToggleCompleted}
 					onSave={p.onTitleSave}
 				/>
 				<div style={{ flexShrink: 0, paddingLeft: theme.size.touchTarget }}>
 					<DescriptionField
 						description={detail.description}
+						unsaved={p.unsaved?.description === true}
 						onSave={p.onDescriptionSave}
 					/>
 				</div>
