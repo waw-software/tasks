@@ -231,6 +231,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 				labels={all}
 				selected={draft.labels}
 				pending={labelPending}
+				{...(state.error === undefined ? {} : { error: state.error })}
 				onToggle={(name) => {
 					const has = draft.labels.some((n) => labelKey(n) === labelKey(name));
 					setPriorityDraft({

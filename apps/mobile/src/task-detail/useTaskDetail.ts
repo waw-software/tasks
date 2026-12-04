@@ -295,8 +295,12 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const createLabel = useCallback(
 		async (name: string): Promise<LabelView | null> => {
 			if (bridge === null) return null;
+			const gen = generation.current;
 			const result = await bridge.createLabel(name);
-			if (!result.ok) return null;
+			if (!result.ok) {
+				fail(result.error, false, gen);
+				return null;
+			}
 			const label = result.value;
 			setLabels((list) =>
 				list.some((l) => l.id === label.id)
@@ -305,7 +309,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 			);
 			return label;
 		},
-		[bridge],
+		[bridge, fail],
 	);
 
 	return useMemo(
