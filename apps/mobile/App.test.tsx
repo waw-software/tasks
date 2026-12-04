@@ -112,7 +112,7 @@ const restored = {
 		serverUrl: "https://tasks.example",
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		},
 		persisted: true,
 		limitedAccepted: false,

@@ -40,7 +40,12 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Connecting new devices", "Today view", "Quick add"]);
+	).toEqual([
+		"Connecting new devices",
+		"Today view",
+		"Quick add",
+		"Task detail",
+	]);
 	expect(container.querySelector("pre")?.textContent).toBe(
 		"docker compose pull\ndocker compose up -d",
 	);
@@ -49,7 +54,7 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 		view({
 			health: {
 				apiVersion: 1,
-				capabilities: ["connect", "today", "quick-add"],
+				capabilities: ["connect", "today", "quick-add", "task-detail"],
 			},
 		}),
 	);
@@ -66,7 +71,7 @@ test("REQ-010 AC-35 an M4 server lists Today view", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Today view", "Quick add"]);
+	).toEqual(["Today view", "Quick add", "Task detail"]);
 });
 
 test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update screen", () => {
@@ -79,7 +84,25 @@ test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update s
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Quick add"]);
+	).toEqual(["Quick add", "Task detail"]);
+});
+
+test("REQ-010 AC-35 a server without task-detail lists 'Task detail'", () => {
+	render(
+		view({
+			health: {
+				apiVersion: 1,
+				capabilities: ["connect", "today", "quick-add"],
+			},
+		}),
+	);
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toEqual(["Task detail"]);
 });
 
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {

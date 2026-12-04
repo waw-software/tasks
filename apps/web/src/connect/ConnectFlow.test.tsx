@@ -51,7 +51,7 @@ const origin = "https://tasks.example.com";
 const token = `waw_dev_${"c".repeat(43)}`;
 
 function connection(
-	capabilities: string[] = ["connect", "today", "quick-add"],
+	capabilities: string[] = ["connect", "today", "quick-add", "task-detail"],
 	limitedAccepted = false,
 ): ConnectionView {
 	return {
@@ -556,8 +556,9 @@ test("REQ-010 AC-35 desktop: an old server shows the update screen and continue 
 	cleanup();
 
 	await openDesktop(
-		fakeAdapter({ load: [ok(connection(["connect", "today", "quick-add"]))] })
-			.adapter,
+		fakeAdapter({
+			load: [ok(connection(["connect", "today", "quick-add", "task-detail"]))],
+		}).adapter,
 	);
 	expect(heading()).toBe("WAW Tasks");
 	expect(screen.queryByText(limitedMessage)).toBeNull();
@@ -576,7 +577,9 @@ test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supe
 	expect(heading()).toBe("Your server needs an update");
 
 	await act(async () =>
-		check.resolve(ok(connection(["connect", "today", "quick-add"]))),
+		check.resolve(
+			ok(connection(["connect", "today", "quick-add", "task-detail"])),
+		),
 	);
 	expect(heading()).toBe("WAW Tasks");
 	expect(screen.queryByText(limitedMessage)).toBeNull();
@@ -584,7 +587,11 @@ test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supe
 });
 
 test.each<[string, ConnectionView, boolean]>([
-	["compatible", connection(["connect", "today", "quick-add"], true), false],
+	[
+		"compatible",
+		connection(["connect", "today", "quick-add", "task-detail"], true),
+		false,
+	],
 	["still old", connection([], true), true],
 ])(
 	"REQ-010 AC-35 desktop: Continue follows the acknowledgement reply (%s)",

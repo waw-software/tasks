@@ -141,12 +141,13 @@ test("REQ-005 AC-21 AC-22 AC-23 type the sentence, see highlights and chips, add
 			"Every month on the 1st",
 			"09:00",
 			"Priority 1",
+			"@money",
 		]);
 
 		await submitButton(page).click();
 
 		await expect(newTaskDialog(page)).toHaveCount(0);
-		const row = todayRow(page, "Pay rent #Home @money");
+		const row = todayRow(page, "Pay rent #Home");
 		await expect(row).toBeVisible();
 		await expect(row.locator('[data-part="meta"]')).toHaveText(
 			"P1 · 09:00 · Every month on the 1st",
@@ -276,17 +277,18 @@ test("REQ-005 a full create against M6 sends dueDate, dueTime, recurrence, prior
 		await newTaskDialog(page)
 			.getByRole("textbox", { name: "New task", exact: true })
 			.pressSequentially(SENTENCE);
-		await expect(chipList(page).getByRole("listitem")).toHaveCount(3);
+		await expect(chipList(page).getByRole("listitem")).toHaveCount(4);
 
 		const requested = createRequest(page);
 		await submitButton(page).click();
 		const request = await requested;
 		expect(request.postDataJSON()).toEqual({
-			title: "Pay rent #Home @money",
+			title: "Pay rent #Home",
 			dueDate: "2026-12-01",
 			dueTime: "09:00",
 			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
 			priority: 1,
+			labels: ["money"],
 		});
 		expect((await request.response())?.status()).toBe(201);
 	});

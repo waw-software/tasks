@@ -25,8 +25,19 @@ describe("GET /health", () => {
 		expect(res.headers["content-type"]).toMatch(/^application\/json/);
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		});
+	});
+
+	it("REQ-001 AC-01 lists task-detail", async () => {
+		const res = await getHealth();
+
+		expect(res.json().capabilities).toEqual([
+			"connect",
+			"today",
+			"quick-add",
+			"task-detail",
+		]);
 	});
 
 	it("REQ-001 AC-01: GET /health answers only the contract fields", async () => {
@@ -56,7 +67,7 @@ describe("GET /health", () => {
 
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
 	});
@@ -67,7 +78,7 @@ describe("GET /health", () => {
 		expect(res.statusCode).toBe(200);
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		});
 	});
 

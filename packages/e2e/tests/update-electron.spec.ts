@@ -111,6 +111,7 @@ test("REQ-010 AC-35 desktop: a server without connect shows the update screen, c
 				"connect",
 				"today",
 				"quick-add",
+				"task-detail",
 			]);
 
 			const third = await launch();

@@ -388,7 +388,7 @@ test("REQ-010 AC-36 a server without the fixture lists today", async () => {
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		});
 	});
 });

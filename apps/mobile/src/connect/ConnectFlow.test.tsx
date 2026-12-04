@@ -65,7 +65,7 @@ const TOKENS = [SAVED_TOKEN, TYPED_TOKEN, NEW_TOKEN, PAIRING_TOKEN];
 const ID = "11111111-1111-4111-8111-111111111111";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add"],
+	capabilities: ["connect", "today", "quick-add", "task-detail"],
 };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({
@@ -150,6 +150,12 @@ function parseReply(body = "{}"): Response {
 
 /** The server's answer to a create: the task of the body. */
 function createReply(body = "{}"): Response {
+	const sent = JSON.parse(body) as { labels?: string[] };
+	const labels = (sent.labels ?? []).map((name, index) => ({
+		id: `00000000-0000-4000-8000-0000000001${String(index).padStart(2, "0")}`,
+		name,
+		color: "green",
+	}));
 	return json(201, {
 		id: "00000000-0000-4000-8000-000000000099",
 		priority: 4,
@@ -159,6 +165,7 @@ function createReply(body = "{}"): Response {
 		completedAt: null,
 		createdAt: "2026-12-02T10:00:00.000Z",
 		...JSON.parse(body),
+		labels,
 	})();
 }
 
@@ -1390,11 +1397,12 @@ describe("ConnectFlow quick add", () => {
 		await submitSheet();
 
 		expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
-			title: "Pay rent #Home @money",
+			title: "Pay rent #Home",
 			dueDate: "2026-12-01",
 			dueTime: "09:00",
 			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
 			priority: 1,
+			labels: ["money"],
 		});
 		expect(server.sent("GET /today")).toBe(before + 1);
 		expect(sheetHeader()).toBeNull();
@@ -1472,14 +1480,15 @@ describe("ConnectFlow quick add", () => {
 			await submitSheet();
 
 			expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
-				title: "Pay rent #Home @money",
+				title: "Pay rent #Home",
 				dueDate: "2026-12-03",
 				dueTime: "09:00",
 				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
 				priority: 2,
+				labels: ["money"],
 			});
 			expect(screen.getByTestId("quick-add-notice")).toHaveTextContent(
-				"Added “Pay rent #Home @money”.",
+				"Added “Pay rent #Home”.",
 			);
 			await act(async () => {
 				jest.advanceTimersByTime(3999);

@@ -89,6 +89,24 @@ async function taskRow(
 	}
 }
 
+/** The names of the labels stored on the task with this title. */
+async function taskLabelNames(
+	databaseUrl: string,
+	title: string,
+): Promise<string[]> {
+	const client = new Client({ connectionString: databaseUrl });
+	await client.connect();
+	try {
+		const { rows } = await client.query<{ name: string }>(
+			"select l.name from tasks t join task_labels tl on tl.task_id = t.id join labels l on l.id = tl.label_id where t.title = $1 order by lower(l.name)",
+			[title],
+		);
+		return rows.map((row) => row.name);
+	} finally {
+		await client.end();
+	}
+}
+
 /** How many requests of this method and route template the server's JSON log holds. */
 function requestCount(output: string, method: string, route: string): number {
 	return output.split("\n").filter((line) => {
@@ -440,24 +458,28 @@ test("REQ-005 AC-21 AC-23 desktop: type the sentence, add, Today shows it", asyn
 				"Every day",
 				"09:00",
 				"Priority 1",
+				"@money",
 			]);
 
 			await submitButton(win).click();
 
 			await expect(newTaskDialog(win)).toHaveCount(0);
-			const row = todayRow(win, "Pay rent #Home @money");
+			const row = todayRow(win, "Pay rent #Home");
 			await expect(row).toBeVisible();
 			await expect(row.locator('[data-part="meta"]')).toHaveText(
 				"P1 · 09:00 · Every day",
 			);
 			await expect
-				.poll(() => taskRow(databaseUrl, "Pay rent #Home @money"))
+				.poll(() => taskRow(databaseUrl, "Pay rent #Home"))
 				.toEqual({
 					due_date: localDate(new Date(), zone),
 					due_time: "09:00",
 					recurrence: "FREQ=DAILY",
 					priority: 1,
 				});
+			expect(await taskLabelNames(databaseUrl, "Pay rent #Home")).toEqual([
+				"money",
+			]);
 			await desktop.close();
 
 			await expect
