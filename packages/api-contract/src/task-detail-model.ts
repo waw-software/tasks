@@ -255,6 +255,131 @@ export function monthGrid(month: string): (string | null)[][] {
 	return weeks;
 }
 
+// Copied literally from RECURRENCE_RULE_PATTERN in apps/core-server/src/quick-add/recurrence.ts
+// (the server's grammar); tasks.ts needs TypeBox, so it is not imported here.
+const SERVER_RULE =
+	/^(FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)|FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY);INTERVAL=([2-9]|[1-9][0-9]|[1-9][0-9][0-9])|FREQ=WEEKLY;BYDAY=(SU|MO|TU|WE|TH|FR|SA|MO,TU,WE,TH,FR)|FREQ=MONTHLY;BYMONTHDAY=([1-9]|[12][0-9]|3[01]))$/u;
+const DAY_MS = 86_400_000;
+const BY_DAY = "FREQ=WEEKLY;BYDAY=";
+const BY_MONTH_DAY = "FREQ=MONTHLY;BYMONTHDAY=";
+
+function formatDay(date: Date): string {
+	const year = String(date.getUTCFullYear()).padStart(4, "0");
+	const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+	const day = String(date.getUTCDate()).padStart(2, "0");
+	return `${year}-${month}-${day}`;
+}
+
+/** A real calendar date from 0001-01-01 to 9999-12-31. */
+function isCalendarDate(date: string): boolean {
+	return (
+		/^\d{4}-\d{2}-\d{2}$/.test(date) &&
+		!date.startsWith("0000") &&
+		formatDay(utcDay(date)) === date
+	);
+}
+
+function inRange(date: string): string | null {
+	return isCalendarDate(date) ? date : null;
+}
+
+function shiftDays(date: string, days: number): string {
+	const result = utcDay(date);
+	result.setUTCDate(result.getUTCDate() + days);
+	return formatDay(result);
+}
+
+function dayNumber(date: string): number {
+	return Math.round(utcDay(date).getTime() / DAY_MS);
+}
+
+function monthNumber(date: string): number {
+	return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+}
+
+/** The date `months` later, the last day of a shorter month; null outside the range. */
+function shiftMonths(date: string, months: number): string | null {
+	const total = monthNumber(date) - 1 + months;
+	const year = Math.floor(total / 12);
+	if (year < 1 || year > 9999) return null;
+	const month = total - year * 12 + 1;
+	const last = new Date(0);
+	last.setUTCFullYear(year, month, 0);
+	const day = Math.min(Number(date.slice(8, 10)), last.getUTCDate());
+	const monthText = String(month).padStart(2, "0");
+	const dayText = String(day).padStart(2, "0");
+	return `${String(year).padStart(4, "0")}-${monthText}-${dayText}`;
+}
+
+/** That day of the month of `date`, or the month's last day when it is shorter. */
+function dayInMonth(date: string, day: number): string {
+	const month = date.slice(0, 8);
+	for (let candidate = day; candidate > 28; candidate -= 1) {
+		const real = `${month}${candidate}`;
+		if (isCalendarDate(real)) return real;
+	}
+	return `${month}${String(Math.min(day, 28)).padStart(2, "0")}`;
+}
+
+/** The first date on or after `from` on which a BYDAY or BYMONTHDAY rule falls. */
+function firstOnOrAfter(rule: string, from: string): string | null {
+	if (!isCalendarDate(from)) return null;
+	if (rule.startsWith(BY_DAY)) {
+		const codes = rule.slice(BY_DAY.length).split(",");
+		const start = utcDay(from).getUTCDay();
+		for (let ahead = 0; ahead < 7; ahead += 1) {
+			if (codes.includes(BYDAY_CODES[(start + ahead) % 7] as string)) {
+				return inRange(shiftDays(from, ahead));
+			}
+		}
+		return null;
+	}
+	const day = Number(rule.slice(BY_MONTH_DAY.length));
+	const thisMonth = dayInMonth(from, day);
+	if (thisMonth >= from) return thisMonth;
+	const nextMonth = shiftMonths(`${from.slice(0, 8)}01`, 1);
+	return nextMonth === null ? null : dayInMonth(nextMonth, day);
+}
+
+/** The first date of the rule after the later of the due date and today, with the due date as the anchor; null outside the server's subset or date range. */
+export function nextDueDate(
+	rule: string,
+	dueDate: string,
+	today: string,
+): string | null {
+	if (
+		!SERVER_RULE.test(rule) ||
+		!isCalendarDate(dueDate) ||
+		!isCalendarDate(today)
+	) {
+		return null;
+	}
+	const base = dueDate > today ? dueDate : today;
+	if (rule.includes(";BYDAY=") || rule.includes(";BYMONTHDAY=")) {
+		return firstOnOrAfter(rule, shiftDays(base, 1));
+	}
+	const found = /INTERVAL=([0-9]+)/.exec(rule);
+	const interval = found === null ? 1 : Number(found[1]);
+	if (rule.startsWith("FREQ=DAILY") || rule.startsWith("FREQ=WEEKLY")) {
+		const step = rule.startsWith("FREQ=DAILY") ? interval : interval * 7;
+		const diff = dayNumber(base) - dayNumber(dueDate);
+		const k = Math.max(1, Math.floor(diff / step) + 1);
+		return inRange(shiftDays(dueDate, k * step));
+	}
+	const step = rule.startsWith("FREQ=MONTHLY") ? interval : interval * 12;
+	let k = Math.max(
+		1,
+		Math.floor((monthNumber(base) - monthNumber(dueDate)) / step),
+	);
+	let result = shiftMonths(dueDate, k * step);
+	// A month shorter than the anchor's day can clamp the result back to base.
+	while (result !== null && result <= base) {
+		k += 1;
+		result = shiftMonths(dueDate, k * step);
+	}
+	return result;
+}
+
 export function nextOccurrenceLine(
 	nextDue: string,
 	time: string | null,
