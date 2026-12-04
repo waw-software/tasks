@@ -453,13 +453,22 @@ test("REQ-005 AC-21 AC-23 desktop: type the sentence, add, Today shows it", asyn
 				"1",
 			);
 			await expect(mirrorSpans(win, "project")).toHaveCount(0);
-			await expect(mirrorSpans(win, "label")).toHaveCount(0);
+			// No label is seeded: the first new hue is green.
+			await expect(mirrorSpans(win, "label")).toHaveCount(1);
+			await expect(mirrorSpans(win, "label")).toHaveText("@money");
+			await expect(mirrorSpans(win, "label")).toHaveAttribute(
+				"data-color",
+				"green",
+			);
 			await expect(chipList(win).getByRole("listitem")).toHaveText([
 				"Every day",
 				"09:00",
 				"Priority 1",
 				"@money",
 			]);
+			await expect(
+				chipList(win).getByRole("listitem").filter({ hasText: "@money" }),
+			).toHaveAttribute("data-color", "green");
 
 			await submitButton(win).click();
 
