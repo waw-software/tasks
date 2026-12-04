@@ -30,6 +30,13 @@ const galleryHashes: readonly string[] = [
 	"#/gallery/quick-add",
 	"#/gallery/quick-add-plain",
 	"#/gallery/pair-phone",
+	"#/gallery/task-detail",
+	"#/gallery/task-edit",
+	"#/gallery/due-picker",
+	"#/gallery/repeat-picker",
+	"#/gallery/priority-labels",
+	"#/gallery/delete-task",
+	"#/gallery/quick-add-labels",
 ];
 
 export function needsGalleryBuild(screens: readonly Screen[]): boolean {
