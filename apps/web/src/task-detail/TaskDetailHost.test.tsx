@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import type { TaskDetailBridge } from "@waw/api-contract/connect";
 import type { TaskDetailView } from "@waw/api-contract/today";
+import { useEffect } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { DetailOverlay, TaskDetailHost } from "./TaskDetailHost.tsx";
 import {
@@ -195,6 +196,46 @@ test("REQ-002 a gone task closes the detail", async () => {
 
 	await waitFor(() => expect(onClose).toHaveBeenCalled());
 	expect(onChanged).toHaveBeenCalled();
+});
+
+const probeMounts = { count: 0 };
+
+// A list that counts how often it is mounted.
+function Probe() {
+	useEffect(() => {
+		probeMounts.count += 1;
+	}, []);
+	return <p>List</p>;
+}
+
+test("REQ-003 the list stays mounted when the detail opens and closes", async () => {
+	for (const width of [1440, 900]) {
+		stubViewport(width);
+		probeMounts.count = 0;
+		const bridge = fakeBridge();
+		const host = (id: string | null) => (
+			<TaskDetailHost
+				bridge={bridge}
+				id={id}
+				today={() => DETAIL_TODAY}
+				list={<Probe />}
+				onClose={() => {}}
+				onChanged={() => {}}
+				onUnauthorized={async () => {}}
+			/>
+		);
+		const { rerender, unmount } = render(host(null));
+		expect(probeMounts.count).toBe(1);
+
+		rerender(host(payRentDetail.id));
+		await panel();
+		expect(probeMounts.count).toBe(1);
+
+		rerender(host(null));
+		expect(screen.queryByRole("heading", { name: "Pay rent" })).toBeNull();
+		expect(probeMounts.count).toBe(1);
+		unmount();
+	}
 });
 
 test("id null renders only the list", () => {
