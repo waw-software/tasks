@@ -536,7 +536,7 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		if (command.kind === "seed") {
 			await seed(harness, command.fixture);
 		} else if (command.kind === "reset") {
-			await harness.database.query("TRUNCATE tasks");
+			await harness.database.query("TRUNCATE task_labels, labels, tasks");
 			println("reset tasks=0");
 		} else if (command.kind === "tasks") {
 			const { a, b } = await counts(
