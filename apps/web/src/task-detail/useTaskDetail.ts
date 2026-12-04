@@ -45,7 +45,9 @@ export type TaskDetailState = {
 	createLabel(name: string): Promise<LabelView | null>;
 };
 
-type Step = () => Promise<void>;
+type Step = (gen: number) => Promise<void>;
+// The fields shown at once, before the save is answered.
+type Edit = { title?: string; description?: string | null };
 
 export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const { bridge, id } = o;
@@ -62,25 +64,31 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const chain = useRef<Promise<void>>(Promise.resolve());
 	const queued = useRef(0);
 
-	// A failed call: the reply is not a value. `gen` guards against an older id.
-	const fail = useCallback((failure: ConnectError, load: boolean): void => {
-		if (failure === "unauthorized") {
-			void latest.current.onUnauthorized();
-		} else if (failure === "not-found") {
-			setStatus("gone");
-			latest.current.onChanged();
-		} else {
-			setError(SAVE_ERROR_TEXT);
-			if (load) setStatus("error");
-		}
-	}, []);
+	const seqs = useRef(0);
+	// Optimistic edits of saves still queued or in flight.
+	const optimistic = useRef<{ seq: number; patch: Edit }[]>([]);
+
+	// A failed call. `gen` is the generation the call was made in: only the
+	// open task's panel state changes for it; Today is told about a 404 always.
+	const fail = useCallback(
+		(failure: ConnectError, load: boolean, gen: number): void => {
+			if (failure === "unauthorized") {
+				void latest.current.onUnauthorized();
+			} else if (failure === "not-found") {
+				if (generation.current === gen) setStatus("gone");
+				latest.current.onChanged();
+			} else if (generation.current === gen) {
+				setError(SAVE_ERROR_TEXT);
+				if (load) setStatus("error");
+			}
+		},
+		[],
+	);
 
 	useEffect(() => {
 		generation.current += 1;
 		const gen = generation.current;
-		chain.current = Promise.resolve();
-		queued.current = 0;
-		setPending(false);
+		optimistic.current = [];
 		setDetail(null);
 		setNext(null);
 		setError(undefined);
@@ -96,7 +104,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				setDetail(result.value);
 				setStatus("ready");
 			} else {
-				fail(result.error, true);
+				fail(result.error, true, gen);
 			}
 		});
 		return () => {
@@ -104,23 +112,24 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 		};
 	}, [bridge, id, fail]);
 
-	// Writes run one after another; a step is dropped when its id is no longer current.
+	// Writes run one after another, also after the detail was closed; `gen` tells a step
+	// whether its task is still the open one.
 	const enqueue = useCallback((step: Step): void => {
 		const gen = generation.current;
 		queued.current += 1;
 		setPending(true);
 		chain.current = chain.current
-			.then(() => (generation.current === gen ? step() : undefined))
+			.then(() => step(gen))
 			.catch(() => {})
 			.then(() => {
-				if (generation.current !== gen) return;
 				queued.current -= 1;
 				if (queued.current === 0) setPending(false);
 			});
 	}, []);
 
-	const succeeded = useCallback((): void => {
-		setError(undefined);
+	// A write went through: Today is told always, the panel only when its task is open.
+	const succeeded = useCallback((gen: number): void => {
+		if (generation.current === gen) setError(undefined);
 		latest.current.onChanged();
 	}, []);
 
@@ -129,21 +138,29 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	}, []);
 
 	const patchTask = useCallback(
-		(taskPatch: TaskPatch): void => {
-			enqueue(async () => {
-				const gen = generation.current;
+		(taskPatch: TaskPatch, edit?: Edit): void => {
+			seqs.current += 1;
+			const seq = seqs.current;
+			if (edit !== undefined) optimistic.current.push({ seq, patch: edit });
+			enqueue(async (gen) => {
 				if (bridge === null || id === null) return;
 				const result = await bridge.update(
 					id,
 					taskPatch,
 					latest.current.today(),
 				);
-				if (!current(gen)) return;
+				// A failed save keeps its own edited value; a reply is laid under the later edits.
+				const later = optimistic.current.filter((e) => e.seq > seq);
+				optimistic.current = optimistic.current.filter((e) => e.seq !== seq);
 				if (result.ok) {
-					setDetail(result.value);
-					succeeded();
+					if (current(gen)) {
+						const merged: Edit = {};
+						for (const e of later) Object.assign(merged, e.patch);
+						setDetail({ ...result.value, ...merged });
+					}
+					succeeded(gen);
 				} else {
-					fail(result.error, false);
+					fail(result.error, false, gen);
 				}
 			});
 		},
@@ -153,7 +170,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveTitle = useCallback(
 		(title: string): void => {
 			setDetail((d) => (d === null ? d : { ...d, title }));
-			patchTask({ title });
+			patchTask({ title }, { title });
 		},
 		[patchTask],
 	);
@@ -161,7 +178,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveDescription = useCallback(
 		(description: string | null): void => {
 			setDetail((d) => (d === null ? d : { ...d, description }));
-			patchTask({ description });
+			patchTask({ description }, { description });
 		},
 		[patchTask],
 	);
@@ -173,21 +190,21 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 
 	const toggleCompleted = useCallback(
 		(completed: boolean): void => {
-			enqueue(async () => {
-				const gen = generation.current;
+			enqueue(async (gen) => {
 				if (bridge === null || id === null) return;
 				const result = await bridge.complete(
 					id,
 					completed,
 					latest.current.today(),
 				);
-				if (!current(gen)) return;
 				if (result.ok) {
-					setDetail((d) => (d === null ? d : { ...d, ...result.value.task }));
-					setNext(completed ? result.value.next : null);
-					succeeded();
+					if (current(gen)) {
+						setDetail((d) => (d === null ? d : { ...d, ...result.value.task }));
+						setNext(completed ? result.value.next : null);
+					}
+					succeeded(gen);
 				} else {
-					fail(result.error, false);
+					fail(result.error, false, gen);
 				}
 			});
 		},
@@ -202,20 +219,19 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				today: string,
 			) => Promise<ConnectResult<unknown>>,
 		) => {
-			enqueue(async () => {
-				const gen = generation.current;
+			enqueue(async (gen) => {
 				if (bridge === null || id === null) return;
 				const result = await call(bridge, latest.current.today());
-				if (!current(gen)) return;
 				if (!result.ok) {
-					fail(result.error, false);
+					fail(result.error, false, gen);
 					return;
 				}
-				succeeded();
+				succeeded(gen);
+				if (!current(gen)) return;
 				const parent = await bridge.get(id, latest.current.today());
 				if (!current(gen)) return;
 				if (parent.ok) setDetail(parent.value);
-				else fail(parent.error, false);
+				else fail(parent.error, false, gen);
 			});
 		},
 		[bridge, id, enqueue, fail, succeeded, current],
@@ -255,23 +271,18 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				resolve(false);
 				return;
 			}
-			enqueue(async () => {
-				const gen = generation.current;
+			enqueue(async (gen) => {
 				const result = await bridge.remove(id);
-				if (!current(gen)) {
-					resolve(false);
-					return;
-				}
 				if (result.ok) {
 					latest.current.onChanged();
 					resolve(true);
 				} else {
-					fail(result.error, false);
+					fail(result.error, false, gen);
 					resolve(false);
 				}
 			});
 		});
-	}, [bridge, id, enqueue, fail, current]);
+	}, [bridge, id, enqueue, fail]);
 
 	const loadLabels = useCallback((): void => {
 		if (bridge === null) return;
