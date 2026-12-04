@@ -17,6 +17,7 @@ const BODY_ROUTES = [
 	"DELETE /tasks/:id",
 	"DELETE /tokens/:id",
 	"PATCH /tasks/:id",
+	"POST /labels",
 	"POST /parse",
 	"POST /session",
 	"POST /setup/claim",
