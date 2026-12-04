@@ -6,22 +6,31 @@ import {
 	type HealthResponse,
 	needsServerUpdate,
 	type PairingBridge,
+	type TaskDetailBridge,
 	type TasksBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
+import { localToday } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createBrowserPairing } from "../pair/browser-pairing.ts";
 import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
 import { pairingClock, usePairing } from "../pair/usePairing.ts";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
-import { createBrowserTodayPort } from "../today/browser-port.ts";
+import {
+	createBrowserTaskDetailPort,
+	createBrowserTodayPort,
+} from "../today/browser-port.ts";
 import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
 import { DesktopConnectView } from "./DesktopConnectView.tsx";
-import type { ProbeReply } from "./desktop.ts";
+import {
+	createDesktopTaskDetailAdapter,
+	findDesktopTaskDetail,
+	type ProbeReply,
+} from "./desktop.ts";
 import { Shell } from "./Shell.tsx";
 import { UpdateServer } from "./UpdateServer.tsx";
 
@@ -54,6 +63,13 @@ function screenFor(view: ConnectionView): Screen {
 		: { name: "shell", limited, health: view.health };
 }
 
+function clientToday(): string {
+	return localToday(
+		new Date(),
+		Intl.DateTimeFormat().resolvedOptions().timeZone,
+	);
+}
+
 const pageStyle: React.CSSProperties = {
 	maxWidth: 560,
 	marginInline: "auto",
@@ -79,6 +95,7 @@ export type ConnectFlowProps =
 			origin: string;
 			adapter: WebConnectAdapter;
 			tasks?: TasksBridge | null;
+			taskDetail?: TaskDetailBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
 	  }
@@ -86,6 +103,7 @@ export type ConnectFlowProps =
 			adapter: WebConnectAdapter;
 			probe(origin: string): Promise<ProbeReply>;
 			tasks?: TasksBridge | null;
+			taskDetail?: TaskDetailBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
 	  };
@@ -157,6 +175,22 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	);
 	const tasks: TasksBridge | null =
 		props.tasks === undefined ? defaultTasks : props.tasks;
+	const [defaultTaskDetail] = useState<TaskDetailBridge | null>(() => {
+		if ("origin" in props) {
+			return createBrowserTaskDetailPort(props.origin, (url, init) =>
+				window.fetch(url, init),
+			);
+		}
+		const found = findDesktopTaskDetail(window as { wawDesktop?: unknown });
+		return found ? createDesktopTaskDetailAdapter(found) : null;
+	});
+	const taskDetail: TaskDetailBridge | null =
+		props.taskDetail === undefined ? defaultTaskDetail : props.taskDetail;
+	const detail = useMemo(
+		() =>
+			taskDetail === null ? null : { bridge: taskDetail, today: clientToday },
+		[taskDetail],
+	);
 	const [defaultPairing] = useState<PairingBridge | null>(() =>
 		"origin" in props
 			? createBrowserPairing(props.origin, (url, init) =>
@@ -344,6 +378,8 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 		case "shell": {
 			const { hasCapability } = capabilitiesFromHealth(screen.health);
 			const today = tasks !== null && hasCapability("today");
+			const detailOn =
+				today && taskDetail !== null && hasCapability("task-detail");
 			const quickAdd = today;
 			const pair = pairingPort !== null && hasCapability("quick-add");
 			return (
@@ -385,6 +421,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 										},
 									}
 								: {})}
+							{...(detailOn && detail !== null ? { detail } : {})}
 						/>
 					) : null}
 				</Shell>

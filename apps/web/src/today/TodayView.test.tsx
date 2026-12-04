@@ -1,5 +1,5 @@
-import type { TodayData, TodaySnapshot } from "@waw/api-contract/today";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { TodayData, TodaySnapshot } from "@waw/api-contract/today";
 import { afterEach, expect, test, vi } from "vitest";
 import { TodayView, type TodayViewProps } from "./TodayView.tsx";
 import {
@@ -290,6 +290,57 @@ test("REQ-002 AC-10 a P4 row shows no marker", () => {
 	expect(plain.textContent).not.toMatch(/P4/);
 	expect(plain.querySelector('[data-part="meta"]')).toBeNull();
 	expect(rowOf("Review the pull request").textContent).toContain("P2");
+});
+
+test("REQ-002 AC-08 rows show '0 of 2 subtasks' and label chips", () => {
+	const withExtras = fixtureTask({
+		id: "00000000-0000-4000-8000-0000000000c1",
+		title: "Pay rent",
+		subtasks: { done: 0, total: 2 },
+		labels: [
+			{
+				id: "00000000-0000-4000-8000-0000000000a1",
+				name: "money",
+				color: "green",
+			},
+		],
+	});
+	renderView(
+		readySnapshot({
+			...emptyData,
+			today: { tasks: [withExtras], count: 1 },
+			progress: { done: 0, total: 1, left: 1 },
+		}),
+	);
+
+	const row = rowOf("Pay rent");
+	expect(row.textContent).toContain("0 of 2 subtasks");
+	expect(row.textContent).toContain("@money");
+});
+
+test("REQ-003 with onOpen a row title opens the task and the open row is selected; completed rows open too", () => {
+	const onOpen = vi.fn();
+	const { props, rerender } = renderView(readySnapshot(mixedData), {
+		onOpen,
+		openId: PAY_RENT_ID,
+	});
+	const { onOpen: _kept, openId: _open, ...withoutOpen } = props;
+
+	expect(rowOf("Pay rent").getAttribute("aria-current")).toBe("true");
+	expect(rowOf("Buy milk").getAttribute("aria-current")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Buy milk" }));
+	expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+		"00000000-0000-4000-8000-000000000004",
+	);
+
+	rerender(<TodayView {...props} showCompleted />);
+	fireEvent.click(screen.getByRole("button", { name: "Water the plants" }));
+	expect(onOpen).toHaveBeenLastCalledWith(WATER_ID);
+	expect(onOpen).toHaveBeenCalledTimes(2);
+
+	rerender(<TodayView {...withoutOpen} showCompleted />);
+	expect(screen.queryByRole("button", { name: "Pay rent" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Water the plants" })).toBeNull();
 });
 
 test("Plan the week is not rendered", () => {

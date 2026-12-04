@@ -46,6 +46,10 @@ import { Setup } from "./Setup.tsx";
 import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
 import { LabelPicker } from "./task-detail/LabelPicker.tsx";
 import { RepeatPicker } from "./task-detail/RepeatPicker.tsx";
+import {
+	DETAIL_BESIDE_FROM,
+	DetailOverlay,
+} from "./task-detail/TaskDetailHost.tsx";
 import { TaskDetailView } from "./task-detail/TaskDetailView.tsx";
 import { TaskEditView } from "./task-detail/TaskEditView.tsx";
 import {
@@ -72,9 +76,6 @@ const setupSample: SetupClaimResponse = {
 	pairingLink: samplePairingLink,
 	qrDataUrl: sampleQrDataUrl,
 };
-
-// DESIGN §6: the detail sits beside the list from about 1100 px.
-const DETAIL_BESIDE_FROM = 1100;
 
 function useHash() {
 	const [hash, setHash] = useState(() => window.location.hash);
@@ -217,25 +218,7 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 		return (
 			<>
 				<TodayGallery data={mixedData} />
-				<div
-					data-part="detail-scrim"
-					style={{
-						position: "fixed",
-						inset: 0,
-						background: theme.overlay.scrim,
-					}}
-				/>
-				<div
-					style={{
-						position: "fixed",
-						top: 0,
-						right: 0,
-						bottom: 0,
-						overflowY: "auto",
-					}}
-				>
-					{view("panel")}
-				</div>
+				<DetailOverlay onClose={() => {}}>{view("panel")}</DetailOverlay>
 				{dialog}
 			</>
 		);

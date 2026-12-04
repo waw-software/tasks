@@ -13,6 +13,7 @@ import type {
 	DesktopBridge,
 	PairingBridge,
 	PairingResult,
+	TaskDetailBridge,
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
@@ -20,6 +21,7 @@ import type { NewTaskInput, TaskView } from "@waw/api-contract/today";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { samplePairingLink, samplePairingView } from "../pair/pair-fixtures.ts";
 import { PAIRING_ERROR_TEXT } from "../pair/usePairing.ts";
+import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
 import { fixtureTask, mixedData } from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { createDesktopConnectAdapter, findDesktopTasks } from "./desktop.ts";
@@ -1581,4 +1583,164 @@ test("REQ-007 the pairing link leaves the page on close and on sign-out", async 
 
 	expect(heading()).toBe("Connect to your server");
 	expect(linkInPage()).toBe(false);
+});
+
+const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
+
+/** A task detail bridge whose `get` answers with `payRentDetail`; its writes never end. */
+function fakeDetailBridge(omit?: keyof TaskDetailBridge) {
+	const never = () => new Promise<never>(() => {});
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ok(payRentDetail));
+	const bridge: Partial<TaskDetailBridge> = {
+		get,
+		update: never,
+		remove: never,
+		complete: never,
+		addSubtask: never,
+		labels: async () => ok([]),
+		createLabel: never,
+	};
+	if (omit !== undefined) delete bridge[omit];
+	return { bridge, get };
+}
+
+/** The own-origin server: Today, one task, labels. Every request is recorded. */
+function stubOriginFetch() {
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		const { pathname, searchParams } = new URL(url);
+		if (pathname === "/today") {
+			return new Response(
+				JSON.stringify({ ...mixedData, date: searchParams.get("date") }),
+				{ status: 200 },
+			);
+		}
+		if (pathname.startsWith("/tasks/")) {
+			return new Response(JSON.stringify(payRentDetail), { status: 200 });
+		}
+		return new Response("[]", { status: 200 });
+	});
+	return requests;
+}
+
+const detailRequest = /\/tasks\/[^/?]+(\?|$)/;
+
+test("REQ-010 AC-34 without task-detail rows have no open button and no detail request", async () => {
+	const requests = stubOriginFetch();
+	const { adapter } = fakeAdapter({
+		load: [ok(connection(["connect", "today", "quick-add"], true))],
+	});
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+
+	expect(
+		await screen.findByRole("checkbox", { name: "Pay rent" }),
+	).toBeDefined();
+	expect(button("Pay rent")).toBeNull();
+	expect(requests.length).toBeGreaterThan(0);
+	for (const { url } of requests) {
+		expect(url).not.toMatch(detailRequest);
+		expect(url).not.toContain("/labels");
+	}
+	cleanup();
+
+	// The same flow with the default capabilities, which list task-detail, opens a row.
+	const { adapter: current } = fakeAdapter({ load: [ok(connection())] });
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={current} />);
+	});
+
+	expect(await screen.findByRole("button", { name: "Pay rent" })).toBeDefined();
+});
+
+test("REQ-003 with task-detail the web flow opens a row through its own origin", async () => {
+	const requests = stubOriginFetch();
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+	expect(requests.some(({ url }) => detailRequest.test(url))).toBe(false);
+
+	await act(async () => {
+		fireEvent.click(await screen.findByRole("button", { name: "Pay rent" }));
+	});
+
+	const request = requests.find(({ url }) =>
+		url.startsWith(`${origin}/tasks/${PAY_RENT_ID}?date=`),
+	);
+	expect(request?.init.credentials).toBe("same-origin");
+	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeDefined();
+});
+
+test("REQ-003 desktop: a complete taskDetail preload opens the detail, an incomplete one does not", async () => {
+	const complete = fakeDetailBridge();
+	vi.stubGlobal("wawDesktop", { taskDetail: complete.bridge });
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeTasks().tasks}
+			/>,
+		);
+	});
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Pay rent" }));
+	});
+
+	expect(complete.get).toHaveBeenCalledWith(PAY_RENT_ID, expect.any(String));
+	cleanup();
+
+	const incomplete = fakeDetailBridge("createLabel");
+	vi.stubGlobal("wawDesktop", { taskDetail: incomplete.bridge });
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeTasks().tasks}
+			/>,
+		);
+	});
+
+	expect(screen.getByRole("checkbox", { name: "Pay rent" })).toBeDefined();
+	expect(button("Pay rent")).toBeNull();
+	expect(incomplete.get).not.toHaveBeenCalled();
+});
+
+test("REQ-003 an explicit taskDetail null turns the detail off", async () => {
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={fakeTasks().tasks}
+				taskDetail={null}
+			/>,
+		);
+	});
+
+	expect(screen.getByRole("checkbox", { name: "Pay rent" })).toBeDefined();
+	expect(button("Pay rent")).toBeNull();
+	cleanup();
+
+	// Left out, the prop falls back to the default port and the row opens.
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				tasks={fakeTasks().tasks}
+			/>,
+		);
+	});
+
+	expect(button("Pay rent")).not.toBeNull();
 });

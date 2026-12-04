@@ -467,12 +467,15 @@ test("REQ-002 AC-08 gallery task-detail at 1440: Today with the panel beside it"
 	expect(document.querySelector("dialog[open]")).toBeNull();
 });
 
-test("gallery task-detail at 900 shows the panel over Today on a scrim", () => {
+test("REQ-002 gallery task-detail at 900 shows the panel in a modal overlay over Today", () => {
 	openGalleryRoute("#/gallery/task-detail", 900);
 
-	expect(document.querySelector('[data-part="detail-scrim"]')).not.toBeNull();
-	expect(heading(2, "Pay rent")).toBeDefined();
+	const dialog = within(screen.getByRole("dialog"));
+	expect(
+		dialog.getByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeDefined();
 	expect(screen.getByText(TODAY_LINE)).toBeDefined();
+	expect(document.querySelector('[data-part="detail-scrim"]')).toBeNull();
 });
 
 test("gallery task-detail at 390 is the full screen", () => {

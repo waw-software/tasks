@@ -149,9 +149,11 @@ test("REQ-005 AC-21 AC-22 AC-23 type the sentence, see highlights and chips, add
 		await expect(newTaskDialog(page)).toHaveCount(0);
 		const row = todayRow(page, "Pay rent #Home");
 		await expect(row).toBeVisible();
-		await expect(row.locator('[data-part="meta"]')).toHaveText(
+		// The schedule text, then the "@money" chip and nothing else.
+		await expect(row.locator('[data-part="meta"] > span')).toHaveText([
 			"P1 · 09:00 · Every month on the 1st",
-		);
+			"@money",
+		]);
 		await expect(page.getByText(/^Added “/)).toHaveCount(0);
 	});
 });

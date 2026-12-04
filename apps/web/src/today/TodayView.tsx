@@ -19,6 +19,8 @@ export type TodayViewProps = {
 	onShowCompleted(show: boolean): void;
 	onToggle(id: string, completed: boolean): void;
 	onRetry(): void;
+	onOpen?: (id: string) => void;
+	openId?: string | null;
 };
 
 const LOADING = "Loading…";
@@ -199,9 +201,24 @@ function Lists({
 	showCompleted,
 	onShowCompleted,
 	onToggle,
+	onOpen,
+	openId,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
+	const rowProps = (task: TaskView) => {
+		const subtasks = task.subtasks;
+		return {
+			labels: (task.labels ?? []).map((label) => ({
+				name: `@${label.name}`,
+				color: label.color,
+			})),
+			...(subtasks !== undefined && subtasks.total > 0 ? { subtasks } : {}),
+			selected: task.id === openId,
+			...(onOpen ? { onOpen: () => onOpen(task.id) } : {}),
+		};
+	};
+
 	const openGroup = (name: "overdue" | "today") =>
 		data[name].count > 0 || leaving?.group === name ? (
 			<section data-group={name}>
@@ -219,6 +236,7 @@ function Lists({
 								priority={task.priority}
 								checked={false}
 								{...(scheduleText !== undefined ? { scheduleText } : {})}
+								{...rowProps(task)}
 								onCheckedChange={() => onToggle(task.id, true)}
 							/>
 						);
@@ -278,6 +296,7 @@ function Lists({
 									title={task.title}
 									priority={task.priority}
 									checked
+									{...rowProps(task)}
 									onCheckedChange={() => onToggle(task.id, false)}
 								/>
 							)),

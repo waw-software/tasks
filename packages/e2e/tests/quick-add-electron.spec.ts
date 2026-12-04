@@ -466,9 +466,11 @@ test("REQ-005 AC-21 AC-23 desktop: type the sentence, add, Today shows it", asyn
 			await expect(newTaskDialog(win)).toHaveCount(0);
 			const row = todayRow(win, "Pay rent #Home");
 			await expect(row).toBeVisible();
-			await expect(row.locator('[data-part="meta"]')).toHaveText(
+			// The schedule text, then the "@money" chip and nothing else.
+			await expect(row.locator('[data-part="meta"] > span')).toHaveText([
 				"P1 · 09:00 · Every day",
-			);
+				"@money",
+			]);
 			await expect
 				.poll(() => taskRow(databaseUrl, "Pay rent #Home"))
 				.toEqual({
