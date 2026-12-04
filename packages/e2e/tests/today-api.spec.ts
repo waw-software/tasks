@@ -15,6 +15,8 @@ interface Task {
 	priority: number;
 	dueDate: string | null;
 	completedAt: string | null;
+	subtasks?: { done: number; total: number };
+	labels?: unknown[];
 }
 
 interface TodayGroup {
@@ -316,6 +318,43 @@ test("REQ-004 bounded reply: 21 tomorrow tasks → 20 listed, count 21; 502 over
 		expect(reply.overdue.tasks.length).toBe(500);
 		expect(reply.overdue.count).toBe(502);
 		expect(reply.progress).toEqual({ done: 0, total: 502, left: 502 });
+	});
+});
+
+test("REQ-004 Today hides subtasks and deleted tasks", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = await claim(origin, setupCode);
+		const zone = noonZone();
+		const D = localDate(new Date(), zone);
+
+		const parent = await create(origin, auth, "Parent", D);
+		await runSql(
+			databaseUrl,
+			"update tasks set description = 'Notes of the parent' where id = $1",
+			[parent.id],
+		);
+		await runSql(
+			databaseUrl,
+			"insert into tasks (id, title, priority, due_date, parent_id, completed_at) values (gen_random_uuid(), 'Sub done', 4, $1::date, $2, now()), (gen_random_uuid(), 'Sub open', 4, $1::date, $2, null)",
+			[D, parent.id],
+		);
+		await runSql(
+			databaseUrl,
+			"insert into tasks (id, title, priority, due_date, deleted_at, completed_at) values (gen_random_uuid(), 'Deleted today', 4, $1::date, now(), null), (gen_random_uuid(), 'Deleted overdue', 4, $2::date, now(), null), (gen_random_uuid(), 'Deleted completed', 4, $1::date, now(), now())",
+			[D, addDays(D, -3)],
+		);
+
+		const reply = await getToday(origin, auth, D, zone);
+
+		expect(titles(reply.today)).toEqual(["Parent"]);
+		expect(reply.today.count).toBe(1);
+		expect(reply.overdue.count).toBe(0);
+		expect(reply.completed.count).toBe(0);
+		expect(reply.progress).toEqual({ done: 0, total: 1, left: 1 });
+		const listed = reply.today.tasks[0];
+		expect(listed?.subtasks).toEqual({ done: 1, total: 2 });
+		expect(listed?.labels).toEqual([]);
+		expect(listed).not.toHaveProperty("description");
 	});
 });
 
