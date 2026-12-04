@@ -1,5 +1,7 @@
 import { Type, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
+	CompleteTaskBodySchema,
+	CompleteTaskReplySchema,
 	CreateTaskBodySchema,
 	checkTaskTitle,
 	SessionForbiddenSchema,
@@ -17,11 +19,8 @@ import type {
 } from "fastify";
 import type { AppOptions } from "../app.ts";
 import { requireDevice } from "../auth/device-auth.ts";
-import {
-	createTask,
-	type NewTask,
-	setTaskCompleted,
-} from "../tasks/task-store.ts";
+import { completeTask, uncompleteTask } from "../tasks/completion.ts";
+import { createTask, type NewTask } from "../tasks/task-store.ts";
 
 const noStore: onRequestAsyncHookHandler = async (_request, reply) => {
 	reply.header("cache-control", "no-store");
@@ -86,6 +85,29 @@ const strictTypes: preValidationAsyncHookHandler = async (request, reply) => {
 		if (name in fields && typeof fields[name] !== type) {
 			return reply.code(400).send(badRequest(`body/${name} must be ${type}`));
 		}
+	}
+};
+
+// The body of complete/uncomplete is optional. ajv drops extra keys and coerces types, so
+// the raw body is checked first; a body that is not an object is left to the schema.
+const completionBody: preValidationAsyncHookHandler = async (
+	request,
+	reply,
+) => {
+	const body: unknown = request.body;
+	if (body === undefined) {
+		request.body = {};
+		return;
+	}
+	if (typeof body !== "object" || body === null || Array.isArray(body)) return;
+	const fields = body as Record<string, unknown>;
+	if (Object.keys(fields).some((key) => key !== "date")) {
+		return reply
+			.code(400)
+			.send(badRequest("body must NOT have additional properties"));
+	}
+	if ("date" in fields && typeof fields.date !== "string") {
+		return reply.code(400).send(badRequest("body/date must be string"));
 	}
 };
 
@@ -170,19 +192,18 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 		},
 	);
 
-	for (const [action, completed] of [
-		["complete", true],
-		["uncomplete", false],
-	] as const) {
+	for (const action of ["complete", "uncomplete"] as const) {
 		server.post(
 			`/tasks/:id/${action}`,
 			{
 				...write,
 				bodyLimit: 1024,
+				preValidation: completionBody,
 				schema: {
 					params: TaskIdParamsSchema,
+					body: CompleteTaskBodySchema,
 					response: {
-						200: TaskSchema,
+						200: CompleteTaskReplySchema,
 						400: BadRequestSchema,
 						401: UnauthorizedSchema,
 						403: SessionForbiddenSchema,
@@ -191,7 +212,20 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 				},
 			},
 			async (request, reply) => {
-				const task = await setTaskCompleted(db, request.params.id, completed);
+				const { date } = request.body;
+				if (date !== undefined && !isCalendarDate(date)) {
+					return reply
+						.code(400)
+						.send(badRequest("body/date must be a real calendar date"));
+				}
+				const task =
+					action === "complete"
+						? await completeTask(
+								db,
+								request.params.id,
+								date ?? new Date().toISOString().slice(0, 10),
+							)
+						: await uncompleteTask(db, request.params.id);
 				if (!task) {
 					return reply.code(404).send({ error: "not_found" as const });
 				}

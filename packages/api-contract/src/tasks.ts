@@ -74,6 +74,8 @@ export const TaskSchema = Type.Object({
 	}),
 });
 
+export const TodayTaskSchema = Type.Omit(TaskSchema, ["description"]);
+
 export const TaskDetailSchema = Type.Object({
 	...TaskSchema.properties,
 	subtaskItems: Type.Array(SubtaskSchema),
@@ -152,7 +154,7 @@ export const TodayQuerySchema = Type.Object({
 });
 
 export const TodayGroupSchema = Type.Object({
-	tasks: Type.Array(TaskSchema),
+	tasks: Type.Array(TodayTaskSchema),
 	count: Type.Integer({ minimum: 0 }),
 });
 
@@ -182,6 +184,7 @@ export type LabelList = Static<typeof LabelListSchema>;
 export type CreateLabelBody = Static<typeof CreateLabelBodySchema>;
 export type Subtask = Static<typeof SubtaskSchema>;
 export type Task = Static<typeof TaskSchema>;
+export type TodayTask = Static<typeof TodayTaskSchema>;
 export type TaskDetail = Static<typeof TaskDetailSchema>;
 export type UpdateTaskBody = Static<typeof UpdateTaskBodySchema>;
 export type CompleteTaskBody = Static<typeof CompleteTaskBodySchema>;

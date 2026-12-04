@@ -1,9 +1,12 @@
 import { CreateLabelBodySchema, CreateTaskBodySchema } from "@waw/api-contract";
+import { drizzle } from "drizzle-orm/node-postgres";
 import Fastify, { type FastifyInstance } from "fastify";
+import type { Pool } from "pg";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { loggerOptions } from "../src/auth/device-auth.js";
 import type { AppDb } from "../src/auth/device-store.js";
+import * as schema from "../src/db/schema.js";
 import { publicAddressTrustProxy } from "../src/public-url.js";
 import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
@@ -93,6 +96,148 @@ function fakeDb() {
 		updates,
 		seed,
 	};
+}
+
+type Statement = { text: string; params: unknown[] };
+type TaskRows = Record<string, Record<string, unknown>>;
+
+/** A task row in the schema column order, with driver values. */
+function taskRow(overrides: Record<string, unknown> = {}) {
+	return {
+		id: taskId,
+		title: "Buy milk",
+		priority: 4,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		completedAt: null,
+		createdAt: "2026-11-29T10:00:00.000Z",
+		updatedAt: "2026-11-29T10:00:00.000Z",
+		description: null,
+		parentId: null,
+		position: 0,
+		deletedAt: null,
+		nextOccurrenceId: null,
+		recurrenceAnchor: null,
+		...overrides,
+	};
+}
+
+const camel = (column: string) =>
+	column.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+
+/** The value an update's `set` clause gives a column: a parameter, or SQL text such as `now()`. */
+function applied(text: string, params: unknown[], current: unknown): unknown {
+	const param = /^\$(\d+)$/.exec(text);
+	if (param) {
+		return params[Number(param[1]) - 1];
+	}
+	if (text === "null") {
+		return null;
+	}
+	return text.startsWith("coalesce") ? (current ?? NOW) : NOW;
+}
+
+/** The first row of an insert as { column: value }; a `default` value is left out. */
+function insertOf(statement: Statement) {
+	const match = /^insert into "\w+" \((.*?)\) values \((.*?)\)/s.exec(
+		statement.text,
+	);
+	const columns = (match?.[1] ?? "")
+		.split(", ")
+		.map((c) => c.replaceAll('"', ""));
+	const values = (match?.[2] ?? "").split(", ");
+	const result: Record<string, unknown> = {};
+	columns.forEach((column, index) => {
+		const text = (values[index] ?? "").trim();
+		const param = /^\$(\d+)$/.exec(text);
+		if (param) {
+			result[camel(column)] = statement.params[Number(param[1]) - 1];
+		}
+	});
+	return result;
+}
+
+/** Statements that write: none may be sent when a call is refused. */
+function writes(statements: Statement[]) {
+	return statements
+		.map((s) => s.text)
+		.filter((text) => /^(insert|update|delete)\b/.test(text));
+}
+
+const NOW = "2026-11-29T11:00:00.000Z";
+
+/**
+ * A real drizzle database over a fake pg client that knows one device token and a small world
+ * of task rows: it answers selects by their text, applies updates to the rows and stores inserts.
+ */
+function completionDb() {
+	const counts = { lookups: 0 };
+	const statements: Statement[] = [];
+	const completions: ("set" | "clear")[] = [];
+	const rows: TaskRows = {};
+	const respond = ({ text, params }: Statement): Record<string, unknown>[] => {
+		if (/^select .*from "device_tokens"/s.test(text)) {
+			counts.lookups += 1;
+			return [{ id: deviceId }];
+		}
+		if (/^select .*from "tasks"/s.test(text)) {
+			if (/group by|order by .*position|"parent_id" = \$1/s.test(text)) {
+				return [];
+			}
+			const found = rows[String(params[0])];
+			const live = !text.includes('"deleted_at" is null') || !found?.deletedAt;
+			return found && live ? [found] : [];
+		}
+		if (/^insert into "tasks"/.test(text)) {
+			const created = taskRow(insertOf({ text, params }));
+			rows[String(created.id)] = created;
+			return [created];
+		}
+		if (/^update "tasks"/.test(text)) {
+			const found = rows[String(params.at(-1))];
+			if (!found) {
+				return [];
+			}
+			const clause = /^update "tasks" set (.*?)(?: where .*)?$/s.exec(
+				text,
+			)?.[1];
+			for (const [, column, value] of (clause ?? "").matchAll(
+				/"(\w+)" = ([^,]+?)(?:,|$)/g,
+			)) {
+				const key = camel(column ?? "");
+				const resolved = applied((value ?? "").trim(), params, found[key]);
+				if (key === "completedAt") {
+					completions.push(resolved === null ? "clear" : "set");
+				}
+				found[key] = resolved;
+			}
+			return [{ ...found }];
+		}
+		return [];
+	};
+	const client = {
+		query: async (
+			config: { text: string; rowMode?: string },
+			params: unknown[] = [],
+		) => {
+			const statement = { text: config.text, params };
+			statements.push(statement);
+			const result = respond(statement);
+			return {
+				rows:
+					config.rowMode === "array"
+						? result.map((r) => Object.values(r))
+						: result,
+				rowCount: result.length,
+			};
+		},
+	};
+	const db: AppDb = drizzle({ client: client as unknown as Pool, schema });
+	const seed = (id: string, overrides: Record<string, unknown> = {}) => {
+		rows[id] = taskRow({ id, ...overrides });
+	};
+	return { db, counts, statements, completions, seed };
 }
 
 describe("task write routes", () => {
@@ -358,7 +503,7 @@ describe("task write routes", () => {
 	});
 
 	it("REQ-004 complete then complete again keeps the first completedAt; uncomplete twice is 200", async () => {
-		const { db, updates, seed } = fakeDb();
+		const { db, completions, seed } = completionDb();
 		seed(taskId);
 		const target = await start(db);
 
@@ -372,14 +517,14 @@ describe("task write routes", () => {
 
 			expect(res.statusCode, action).toBe(200);
 			expect(res.json().completedAt, action).toBe(completedAt);
+			expect(res.json().nextOccurrence, action).toBeNull();
 		}
-		// The route passed true to the store for complete and false for uncomplete.
-		expect(updates[0]?.completedAt).not.toBeNull();
-		expect(updates[2]?.completedAt).toBeNull();
+		// Only the first complete sets and only the first uncomplete clears the time.
+		expect(completions).toEqual(["set", "clear"]);
 	});
 
 	it("REQ-004 unknown id 404, 'abc' 400", async () => {
-		const { db, counts, updates } = fakeDb();
+		const { db, counts, statements } = completionDb();
 		const target = await start(db);
 
 		for (const action of ["complete", "uncomplete"]) {
@@ -397,7 +542,7 @@ describe("task write routes", () => {
 			expect(res.json().error, action).toBe("Bad Request");
 		}
 		expect(counts.lookups).toBe(before);
-		expect(updates).toHaveLength(2);
+		expect(writes(statements)).toEqual([]);
 	});
 
 	it.each([
@@ -412,8 +557,10 @@ describe("task write routes", () => {
 	])(
 		"REQ-007 %s accepts a device token or the session cookie with the server Origin only",
 		async (_name, url, body, status) => {
-			const { db, counts, seed } = fakeDb();
-			seed(taskId);
+			const created = fakeDb();
+			const completing = completionDb();
+			completing.seed(taskId);
+			const { db, counts } = url === "/tasks" ? created : completing;
 			const target = await start(db);
 			const send = async (headers: Record<string, string>) => {
 				const res = await post(target, url, headers, body);
@@ -768,7 +915,7 @@ describe("task write routes", () => {
 	});
 
 	it("REQ-005 complete and uncomplete answer the four default keys", async () => {
-		const { db, seed } = fakeDb();
+		const { db, seed } = completionDb();
 		seed(taskId);
 		const target = await start(db);
 
@@ -783,6 +930,142 @@ describe("task write routes", () => {
 				subtasks: { done: 0, total: 0 },
 			});
 		}
+	});
+
+	it("REQ-003 AC-13 complete with {date} answers nextOccurrence", async () => {
+		const { db, seed } = completionDb();
+		seed(taskId, {
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+			description: "Notes",
+		});
+
+		const res = await post(
+			await start(db),
+			`/tasks/${taskId}/complete`,
+			bearer,
+			{ date: "2027-01-31" },
+		);
+
+		expect(res.statusCode).toBe(200);
+		expect(res.json()).toMatchObject({
+			id: taskId,
+			dueDate: "2027-01-31",
+			description: "Notes",
+			completedAt: "2026-11-29T11:00:00.000Z",
+			nextOccurrence: {
+				id: expect.stringMatching(uuid),
+				dueDate: "2027-02-28",
+				recurrence: "FREQ=MONTHLY",
+				description: "Notes",
+				completedAt: null,
+			},
+		});
+		expect(res.json().nextOccurrence.id).not.toBe(taskId);
+	});
+
+	it("REQ-003 AC-13 complete uses the request date and the anchor", async () => {
+		const { db, seed } = completionDb();
+		seed(taskId, {
+			dueDate: "2027-02-28",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+		});
+
+		const res = await post(
+			await start(db),
+			`/tasks/${taskId}/complete`,
+			bearer,
+			{ date: "2027-04-01" },
+		);
+
+		expect(res.statusCode).toBe(200);
+		// Ignoring the date gives 2027-03-31; anchoring on the due date gives 2027-04-28.
+		expect(res.json().nextOccurrence.dueDate).toBe("2027-04-30");
+	});
+
+	it("complete and uncomplete with no body still work (M6 client)", async () => {
+		const { db, seed } = completionDb();
+		seed(taskId);
+		const target = await start(db);
+
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(target, `/tasks/${taskId}/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(200);
+			expect(res.json().id, action).toBe(taskId);
+			expect(res.json().nextOccurrence, action).toBeNull();
+		}
+	});
+
+	it("REQ-003 AC-13 complete with {date:'2026-02-30'} is 400 and writes nothing", async () => {
+		const { db, statements, seed } = completionDb();
+		seed(taskId);
+
+		const res = await post(
+			await start(db),
+			`/tasks/${taskId}/complete`,
+			bearer,
+			{ date: "2026-02-30" },
+		);
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toStrictEqual({
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message: "body/date must be a real calendar date",
+		});
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it.each([
+		[
+			"an extra key",
+			{ date: "2026-12-01", x: 1 },
+			"body must NOT have additional properties",
+		],
+		["a number date", { date: 20261201 }, "body/date must be string"],
+	])(
+		"complete body with %s is 400 and writes nothing",
+		async (_name, payload, message) => {
+			const { db, statements, seed } = completionDb();
+			seed(taskId);
+			const target = await start(db);
+
+			for (const action of ["complete", "uncomplete"]) {
+				const res = await post(
+					target,
+					`/tasks/${taskId}/${action}`,
+					bearer,
+					payload,
+				);
+
+				expect(res.statusCode, action).toBe(400);
+				expect(res.json(), action).toStrictEqual({
+					statusCode: 400,
+					code: "FST_ERR_VALIDATION",
+					error: "Bad Request",
+					message,
+				});
+			}
+			expect(writes(statements)).toEqual([]);
+		},
+	);
+
+	it("a deleted task is 404 for complete and uncomplete", async () => {
+		const { db, statements, seed } = completionDb();
+		seed(taskId, { deletedAt: "2026-11-30T08:00:00.000Z" });
+		const target = await start(db);
+
+		for (const action of ["complete", "uncomplete"]) {
+			const res = await post(target, `/tasks/${taskId}/${action}`, bearer);
+
+			expect(res.statusCode, action).toBe(404);
+			expect(res.json(), action).toEqual({ error: "not_found" });
+		}
+		expect(writes(statements)).toEqual([]);
 	});
 
 	it("REQ-002 the server's validator applies the label name pattern", async () => {

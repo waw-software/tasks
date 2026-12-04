@@ -13,6 +13,7 @@ import type { AppDb } from "../auth/device-store.ts";
 import { labels, taskLabels, tasks } from "../db/schema.ts";
 import { firstOccurrence } from "../quick-add/recurrence.ts";
 import { type AppTx, ensureLabels } from "./labels-store.ts";
+import { nextOccurrence } from "./next-occurrence.ts";
 
 export type { AppTx } from "./labels-store.ts";
 
@@ -64,7 +65,7 @@ class StoreError extends Error {}
 
 // Drizzle puts the query parameters, the title among them, into its error message.
 // Only the driver's error code is kept, so no title reaches a log or a response.
-function hideQuery(error: unknown): never {
+export function hideQuery(error: unknown): never {
 	if (
 		error instanceof StoreError ||
 		(error instanceof Error && error.message === "invalid label name")
@@ -114,28 +115,8 @@ export async function createTask(db: AppDb, input: NewTask): Promise<Task> {
 	return toTask(row);
 }
 
-/** Completing a completed task keeps its first completion time. Resolves null for an unknown id. */
-export async function setTaskCompleted(
-	db: AppDb,
-	id: string,
-	completed: boolean,
-): Promise<Task | null> {
-	const [row] = await db
-		.update(tasks)
-		.set({
-			completedAt: completed
-				? sql`coalesce(${tasks.completedAt}, now())`
-				: null,
-			updatedAt: sql`now()`,
-		})
-		.where(eq(tasks.id, id))
-		.returning()
-		.catch(hideQuery);
-	return row ? toTask(row) : null;
-}
-
 // The routes accept upper-case UUIDs; Postgres returns them in lower case.
-const idKey = (id: string) => id.toLowerCase();
+export const idKey = (id: string) => id.toLowerCase();
 
 /** Locks the top-level task of `taskId` (the task itself, or the parent of a subtask) and returns its row. */
 export async function lockTopLevel(
@@ -159,7 +140,7 @@ export async function lockTopLevel(
 	return top ?? null;
 }
 
-async function lockSubtask(
+export async function lockSubtask(
 	tx: AppTx,
 	id: string,
 	parentId: string,
@@ -178,7 +159,10 @@ async function lockSubtask(
 	return row ?? null;
 }
 
-async function lockChildren(tx: AppTx, parentId: string): Promise<TaskRow[]> {
+export async function lockChildren(
+	tx: AppTx,
+	parentId: string,
+): Promise<TaskRow[]> {
 	return tx
 		.select()
 		.from(tasks)
@@ -248,7 +232,11 @@ export async function subtaskCounts(
 	return result;
 }
 
-async function detailOf(q: AppDb | AppTx, row: TaskRow): Promise<TaskDetail> {
+async function detailOf(
+	q: AppDb | AppTx,
+	row: TaskRow,
+	today: string,
+): Promise<TaskDetail> {
 	if (row.parentId !== null) {
 		return { ...toTask(row), subtaskItems: [], nextDueDate: null };
 	}
@@ -261,6 +249,26 @@ async function detailOf(q: AppDb | AppTx, row: TaskRow): Promise<TaskDetail> {
 			.where(and(eq(tasks.parentId, row.id), isNull(tasks.deletedAt)))
 			.orderBy(tasks.position, tasks.id),
 	]);
+	let nextDueDate: string | null = null;
+	if (row.completedAt === null && row.recurrence && row.dueDate) {
+		// Completing re-links a kept next occurrence (T12), so its date is the next one.
+		const [kept] = row.nextOccurrenceId
+			? await q
+					.select()
+					.from(tasks)
+					.where(
+						and(eq(tasks.id, row.nextOccurrenceId), isNull(tasks.deletedAt)),
+					)
+			: [];
+		nextDueDate =
+			kept?.dueDate ??
+			nextOccurrence(
+				row.recurrence,
+				row.recurrenceAnchor ?? row.dueDate,
+				row.dueDate,
+				today,
+			);
+	}
 	return {
 		...toTask(row, {
 			labels: labelMap.get(row.id) ?? [],
@@ -272,21 +280,21 @@ async function detailOf(q: AppDb | AppTx, row: TaskRow): Promise<TaskDetail> {
 			completedAt: item.completedAt?.toISOString() ?? null,
 			createdAt: item.createdAt.toISOString(),
 		})),
-		nextDueDate: null,
+		nextDueDate,
 	};
 }
 
 export async function getTaskDetail(
 	db: AppDb,
 	id: string,
-	_today: string,
+	today: string,
 ): Promise<TaskDetail | null> {
 	try {
 		const [row] = await db
 			.select()
 			.from(tasks)
 			.where(and(eq(tasks.id, idKey(id)), isNull(tasks.deletedAt)));
-		return row ? await detailOf(db, row) : null;
+		return row ? await detailOf(db, row, today) : null;
 	} catch (error) {
 		return hideQuery(error);
 	}
@@ -310,7 +318,7 @@ function byLabelKey(a: Label, b: Label): number {
 	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-async function linkLabels(
+export async function linkLabels(
 	tx: AppTx,
 	taskId: string,
 	linked: Label[],
@@ -418,7 +426,7 @@ export async function updateTask(
 	db: AppDb,
 	taskId: string,
 	changes: TaskChanges,
-	_today: string,
+	today: string,
 ): Promise<TaskDetail | StoreRefusal> {
 	const id = idKey(taskId);
 	return db
@@ -448,7 +456,7 @@ export async function updateTask(
 					return { refused: "not-found" };
 				}
 				await touchTopLevel(tx, top.id);
-				return detailOf(tx, updated);
+				return detailOf(tx, updated, today);
 			}
 
 			const datesChanged =
@@ -536,7 +544,7 @@ export async function updateTask(
 				await tx.delete(taskLabels).where(eq(taskLabels.taskId, id));
 				await linkLabels(tx, id, linked);
 			}
-			return detailOf(tx, updated);
+			return detailOf(tx, updated, today);
 		})
 		.catch(hideQuery);
 }

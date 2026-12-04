@@ -20,6 +20,11 @@ interface Task {
 	dueTime: string | null;
 	recurrence: string | null;
 	completedAt: string | null;
+	labels: unknown[];
+}
+
+interface CompleteReply extends Task {
+	nextOccurrence: Task | null;
 }
 
 /** Claims a fresh server and returns the owner's access token. */
@@ -56,6 +61,66 @@ function post(
 async function expectTask(response: Response, status: number): Promise<Task> {
 	expect(response.status).toBe(status);
 	return (await response.json()) as Task;
+}
+
+async function expectCompleted(response: Response): Promise<CompleteReply> {
+	expect(response.status).toBe(200);
+	return (await response.json()) as CompleteReply;
+}
+
+/** Creates a task through the API and returns it. */
+async function createTask(
+	origin: string,
+	auth: Record<string, string>,
+	body: Record<string, unknown>,
+): Promise<Task> {
+	return expectTask(await post(origin, "/tasks", auth, body), 201);
+}
+
+/** Completes `id` for the day `date`, as the client does. */
+function completeOn(
+	origin: string,
+	auth: Record<string, string>,
+	id: string,
+	date: string,
+): Promise<Response> {
+	return post(origin, `/tasks/${id}/complete`, auth, { date });
+}
+
+/** Completes a task and each returned next occurrence on its own due date; returns the next due dates. */
+async function completeSeries(
+	origin: string,
+	auth: Record<string, string>,
+	first: Task,
+	steps: number,
+): Promise<CompleteReply[]> {
+	const replies: CompleteReply[] = [];
+	let current: Task = first;
+	for (let step = 0; step < steps; step += 1) {
+		const reply = await expectCompleted(
+			await completeOn(origin, auth, current.id, current.dueDate ?? ""),
+		);
+		replies.push(reply);
+		if (reply.nextOccurrence === null) {
+			break;
+		}
+		current = reply.nextOccurrence;
+	}
+	return replies;
+}
+
+async function queryParams(
+	databaseUrl: string,
+	sql: string,
+	values: unknown[],
+): Promise<unknown[]> {
+	const client = new Client({ connectionString: databaseUrl });
+	await client.connect();
+	try {
+		return (await client.query(sql, values)).rows;
+	} finally {
+		await client.end();
+	}
 }
 
 async function expectCsrfForbidden(response: Response): Promise<void> {
@@ -223,27 +288,324 @@ test("REQ-005 a task with time and recurrence reads back on /today", async () =>
 			),
 		).toEqual([{ due_time: "09:00:00", recurrence: "FREQ=WEEKLY;BYDAY=MO" }]);
 
-		const completed = await expectTask(
-			await post(origin, `/tasks/${created.id}/complete`, auth),
-			200,
+		const completed = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2026-12-01"),
 		);
 		expect(completed).toMatchObject({
 			dueTime: "09:00",
 			recurrence: "FREQ=WEEKLY;BYDAY=MO",
 		});
 		expect(completed.completedAt).toEqual(expect.any(String));
-		// Completing creates no next occurrence.
+		// Completing a recurring task creates the next occurrence: 2026-12-01 is a Tuesday.
 		expect(
 			await queryTasks(
 				databaseUrl,
-				"select (completed_at is not null) as done, due_time::text as due_time, recurrence from tasks",
+				"select (completed_at is not null) as done, due_date::text as due_date, due_time::text as due_time, recurrence from tasks order by done desc",
 			),
 		).toEqual([
 			{
 				done: true,
+				due_date: "2026-12-01",
 				due_time: "09:00:00",
 				recurrence: "FREQ=WEEKLY;BYDAY=MO",
 			},
+			{
+				done: false,
+				due_date: "2026-12-07",
+				due_time: "09:00:00",
+				recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			},
+		]);
+	});
+});
+
+test("REQ-003 AC-13 monthly from 2027-01-31 completes into 2027-02-28, 2027-03-31, 2027-04-30", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const first = await createTask(origin, auth, {
+			title: "Pay rent",
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+		});
+
+		const replies = await completeSeries(origin, auth, first, 3);
+
+		expect(replies.map((reply) => reply.nextOccurrence?.dueDate)).toEqual([
+			"2027-02-28",
+			"2027-03-31",
+			"2027-04-30",
+		]);
+		for (const reply of replies) {
+			expect(reply.nextOccurrence?.recurrence).toBe("FREQ=MONTHLY");
+			expect(reply.nextOccurrence?.labels).toEqual([]);
+		}
+	});
+});
+
+test("REQ-003 AC-13 yearly from 2028-02-29 completes into 2029-02-28, 2030-02-28, 2031-02-28, 2032-02-29", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const first = await createTask(origin, auth, {
+			title: "Leap day",
+			dueDate: "2028-02-29",
+			recurrence: "FREQ=YEARLY",
+		});
+
+		const replies = await completeSeries(origin, auth, first, 4);
+
+		expect(replies.map((reply) => reply.nextOccurrence?.dueDate)).toEqual([
+			"2029-02-28",
+			"2030-02-28",
+			"2031-02-28",
+			"2032-02-29",
+		]);
+		for (const reply of replies) {
+			expect(reply.nextOccurrence?.recurrence).toBe("FREQ=YEARLY");
+			expect(reply.nextOccurrence?.labels).toEqual([]);
+		}
+	});
+});
+
+test("REQ-003 AC-13 two concurrent completes create one next row", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Stretch",
+			dueDate: "2026-12-01",
+			recurrence: "FREQ=DAILY",
+		});
+
+		// A row lock held here makes both completes wait on the database, so they contend for real.
+		const barrier = new Client({ connectionString: databaseUrl });
+		const watcher = new Client({ connectionString: databaseUrl });
+		await barrier.connect();
+		await watcher.connect();
+		let one: Response;
+		let two: Response;
+		try {
+			await barrier.query("begin");
+			await barrier.query("select id from tasks where id = $1 for update", [
+				created.id,
+			]);
+			const pending: [Promise<Response>, Promise<Response>] = [
+				completeOn(origin, auth, created.id, "2026-12-01"),
+				completeOn(origin, auth, created.id, "2026-12-01"),
+			];
+			const deadline = Date.now() + 10_000;
+			for (;;) {
+				const { rows } = await watcher.query(
+					"select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+				);
+				if ((rows[0] as { n: number }).n >= 2) {
+					break;
+				}
+				if (Date.now() > deadline) {
+					await barrier.query("rollback");
+					throw new Error(
+						"the two complete requests did not both wait on the row lock within 10 s",
+					);
+				}
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			await barrier.query("rollback");
+			[one, two] = await Promise.all(pending);
+		} finally {
+			await barrier.end();
+			await watcher.end();
+		}
+
+		const first = await expectCompleted(one);
+		const second = await expectCompleted(two);
+		expect(first.nextOccurrence?.id).toEqual(expect.any(String));
+		expect(second.nextOccurrence?.id).toBe(first.nextOccurrence?.id);
+		expect(
+			await queryTasks(
+				databaseUrl,
+				"select count(*)::int as n from tasks where deleted_at is null",
+			),
+		).toEqual([{ n: 2 }]);
+	});
+});
+
+test("REQ-003 AC-13 uncomplete removes an untouched next row; after a PATCH of the next row's title in SQL it is kept", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Water plants",
+			dueDate: "2026-12-01",
+			recurrence: "FREQ=DAILY",
+		});
+		const uncomplete = `/tasks/${created.id}/uncomplete`;
+
+		const firstReply = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2026-12-01"),
+		);
+		const firstNext = firstReply.nextOccurrence;
+		expect(firstNext?.id).toEqual(expect.any(String));
+
+		const removed = await expectCompleted(await post(origin, uncomplete, auth));
+		expect(removed.nextOccurrence).toBeNull();
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select (deleted_at is not null) as deleted from tasks where id = $1",
+				[firstNext?.id],
+			),
+		).toEqual([{ deleted: true }]);
+
+		const secondReply = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2026-12-01"),
+		);
+		const secondNext = secondReply.nextOccurrence;
+		expect(secondNext?.id).toEqual(expect.any(String));
+		expect(secondNext?.id).not.toBe(firstNext?.id);
+
+		await queryParams(
+			databaseUrl,
+			"update tasks set title = 'Edited', updated_at = now() where id = $1",
+			[secondNext?.id],
+		);
+
+		const kept = await expectCompleted(await post(origin, uncomplete, auth));
+		expect(kept.nextOccurrence?.id).toBe(secondNext?.id);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select (deleted_at is null) as live from tasks where id = $1",
+				[secondNext?.id],
+			),
+		).toEqual([{ live: true }]);
+	});
+});
+
+test("REQ-003 AC-13 the next occurrence copies fields, labels and unchecked subtasks; uncomplete removes them", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Water plants",
+			dueDate: "2027-01-31",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY",
+			priority: 2,
+		});
+		await queryParams(
+			databaseUrl,
+			"update tasks set description = 'Two cans' where id = $1",
+			[created.id],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into labels (id, name, color) values (gen_random_uuid(), 'garden', 'green'), (gen_random_uuid(), 'Home', 'blue')",
+			[],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into task_labels (task_id, label_id) select $1, id from labels",
+			[created.id],
+		);
+		await queryParams(
+			databaseUrl,
+			"insert into tasks (id, title, priority, parent_id, position, completed_at, deleted_at) values (gen_random_uuid(), 'Fill cans', 4, $1, 1, now(), null), (gen_random_uuid(), 'Water', 4, $1, 2, null, null), (gen_random_uuid(), 'Deleted one', 4, $1, 3, null, now())",
+			[created.id],
+		);
+
+		const reply = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2027-01-31"),
+		);
+
+		const next = reply.nextOccurrence as
+			| (Omit<Task, "labels"> & {
+					description: string | null;
+					labels: { name: string }[];
+					subtasks: { done: number; total: number };
+			  })
+			| null;
+		expect(next).toMatchObject({
+			dueDate: "2027-02-28",
+			dueTime: "09:00",
+			priority: 2,
+			description: "Two cans",
+			recurrence: "FREQ=MONTHLY",
+			subtasks: { done: 0, total: 2 },
+		});
+		expect(
+			next?.labels
+				.map((label) => label.name)
+				.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+		).toEqual(["garden", "Home"]);
+		const nextId = next?.id;
+		expect(nextId).toEqual(expect.any(String));
+
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select recurrence_anchor::text as anchor, (completed_at is null) as open from tasks where id = $1",
+				[nextId],
+			),
+		).toEqual([{ anchor: "2027-01-31", open: true }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select title, position, (completed_at is null) as open from tasks where parent_id = $1 and deleted_at is null order by position",
+				[nextId],
+			),
+		).toEqual([
+			{ title: "Fill cans", position: 1, open: true },
+			{ title: "Water", position: 2, open: true },
+		]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select count(*)::int as n from task_labels where task_id = $1",
+				[nextId],
+			),
+		).toEqual([{ n: 2 }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select next_occurrence_id as next from tasks where id = $1",
+				[created.id],
+			),
+		).toEqual([{ next: nextId }]);
+
+		const again = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2027-01-31"),
+		);
+		expect(again.nextOccurrence?.id).toBe(nextId);
+		expect(
+			await queryTasks(
+				databaseUrl,
+				"select count(*)::int as n from tasks where parent_id is null and deleted_at is null",
+			),
+		).toEqual([{ n: 2 }]);
+
+		const reopened = await expectCompleted(
+			await post(origin, `/tasks/${created.id}/uncomplete`, auth),
+		);
+		expect(reopened.nextOccurrence).toBeNull();
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select (deleted_at is not null) as deleted from tasks where id = $1 or parent_id = $1 order by title",
+				[nextId],
+			),
+		).toEqual([{ deleted: true }, { deleted: true }, { deleted: true }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select next_occurrence_id as next from tasks where id = $1",
+				[created.id],
+			),
+		).toEqual([{ next: null }]);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select title, (completed_at is not null) as done from tasks where parent_id = $1 and deleted_at is null order by position",
+				[created.id],
+			),
+		).toEqual([
+			{ title: "Fill cans", done: true },
+			{ title: "Water", done: false },
 		]);
 	});
 });
