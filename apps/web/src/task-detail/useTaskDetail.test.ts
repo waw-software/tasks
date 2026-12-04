@@ -1,11 +1,14 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type {
-	CompletionView,
 	ConnectResult,
 	TaskDetailBridge,
 } from "@waw/api-contract/connect";
-import type { LabelView, TaskDetailView } from "@waw/api-contract/today";
-import { afterEach, expect, test, vi } from "vitest";
+import type {
+	CompletionView,
+	LabelView,
+	TaskDetailView,
+} from "@waw/api-contract/today";
+import { afterEach, expect, type Mock, test, vi } from "vitest";
 import {
 	DETAIL_TODAY,
 	detailWith,
@@ -120,12 +123,13 @@ function mount(
 	bridge: TaskDetailBridge | null,
 	id: string | null = PARENT,
 	callbacks: {
-		onChanged?: () => void;
-		onUnauthorized?: () => Promise<void>;
+		onChanged?: Mock<() => void>;
+		onUnauthorized?: Mock<() => Promise<void>>;
 	} = {},
 ) {
-	const onChanged = callbacks.onChanged ?? vi.fn();
-	const onUnauthorized = callbacks.onUnauthorized ?? vi.fn(async () => {});
+	const onChanged = callbacks.onChanged ?? vi.fn<() => void>();
+	const onUnauthorized =
+		callbacks.onUnauthorized ?? vi.fn<() => Promise<void>>(async () => {});
 	const hook = renderHook(() =>
 		useTaskDetail({
 			bridge,
