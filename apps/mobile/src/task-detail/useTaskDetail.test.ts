@@ -586,6 +586,54 @@ test("REQ-002 a queued later edit that fails is marked unsaved", async () => {
 	expect(hook.result.current.detail?.title).toBe("B");
 });
 
+test("REQ-002 a new edit after a failed save is not marked while it is pending", async () => {
+	const fake = fakeBridge();
+	const pending = deferred<TaskDetailView>();
+	fake.update.queue.push({ ok: false, error: "unreachable" }, pending);
+	const hook = await mount(fake.bridge);
+	await ready(hook);
+	await run(() => hook.result.current.saveTitle("A"));
+	await waitFor(() => expect(hook.result.current.unsaved.title).toBe(true));
+
+	await run(() => {
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved.title).toBe(false);
+	expect(hook.result.current.detail?.title).toBe("B");
+
+	await run(() => {
+		pending.resolve({ ok: true, value: detailWith({ title: "B" }) });
+	});
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved.title).toBe(false);
+});
+
+test("REQ-002 a new description edit after a failed save is not marked while it is pending", async () => {
+	const fake = fakeBridge();
+	const pending = deferred<TaskDetailView>();
+	fake.update.queue.push({ ok: false, error: "unreachable" }, pending);
+	const hook = await mount(fake.bridge);
+	await ready(hook);
+	await run(() => hook.result.current.saveDescription("A"));
+	await waitFor(() =>
+		expect(hook.result.current.unsaved.description).toBe(true),
+	);
+
+	await run(() => {
+		hook.result.current.saveDescription("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved.description).toBe(false);
+	expect(hook.result.current.detail?.description).toBe("B");
+
+	await run(() => {
+		pending.resolve({ ok: true, value: detailWith({ description: "B" }) });
+	});
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved.description).toBe(false);
+});
+
 test("REQ-002 a write that replaces the title clears unsaved; a failed priority save marks nothing", async () => {
 	const fake = fakeBridge();
 	const hook = await mount(fake.bridge);
