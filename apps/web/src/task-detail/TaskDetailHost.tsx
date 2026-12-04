@@ -172,6 +172,15 @@ function dueDraftOf(detail: TaskDetailData): DueDraft {
 	};
 }
 
+// The keys of the due draft that differ from what the task holds.
+function dueChanges(draft: DueDraft, base: DueDraft): TaskPatch {
+	const patch: TaskPatch = {};
+	if (draft.dueDate !== base.dueDate) patch.dueDate = draft.dueDate;
+	if (draft.dueTime !== base.dueTime) patch.dueTime = draft.dueTime;
+	if (draft.recurrence !== base.recurrence) patch.recurrence = draft.recurrence;
+	return patch;
+}
+
 export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	const narrow = useViewportBelow(theme.size.sidebarFrom);
 	const overlay = useViewportBelow(DETAIL_BESIDE_FROM);
@@ -179,6 +188,8 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	const [screen, setScreen] = useState<Screen>(null);
 	const [month, setMonth] = useState<string | null>(null);
 	const [dueDraft, setDueDraft] = useState<DueDraft | null>(null);
+	// What the task holds once the writes sent from the Due sheet and Repeat are in.
+	const [dueBase, setDueBase] = useState<DueDraft | null>(null);
 	const [priorityDraft, setPriorityDraft] = useState<PriorityDraft | null>(
 		null,
 	);
@@ -199,6 +210,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		setScreen(null);
 		setMonth(null);
 		setDueDraft(null);
+		setDueBase(null);
 		setPriorityDraft(null);
 	}, [p.id]);
 
@@ -218,6 +230,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		}
 		if (detail === null) return;
 		setDueDraft(dueDraftOf(detail));
+		setDueBase(dueDraftOf(detail));
 		setMonth((detail.dueDate ?? today).slice(0, 7));
 		setScreen("due");
 	}
@@ -256,12 +269,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 			});
 		}
 		function set(): void {
-			const patch: TaskPatch = {};
-			if (draft.dueDate !== d.dueDate) patch.dueDate = draft.dueDate;
-			if (draft.dueTime !== d.dueTime) patch.dueTime = draft.dueTime;
-			if (draft.recurrence !== d.recurrence)
-				patch.recurrence = draft.recurrence;
-			save(patch);
+			save(dueChanges(draft, dueBase ?? dueDraftOf(d)));
 			setScreen(null);
 		}
 		return (
@@ -316,8 +324,10 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 					today={today}
 					{...(unchanged ? { nextDueDate: d.nextDueDate } : {})}
 					onDone={(rule) => {
-						if (rule !== d.recurrence) state.savePatch({ recurrence: rule });
-						setDueDraft({ ...draft, recurrence: rule });
+						const next = { ...draft, recurrence: rule };
+						save(dueChanges(next, dueBase ?? dueDraftOf(d)));
+						setDueBase(next);
+						setDueDraft(next);
 						setScreen("due");
 					}}
 					onCancel={() => setScreen("due")}
