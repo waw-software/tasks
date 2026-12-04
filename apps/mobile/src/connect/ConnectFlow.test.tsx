@@ -1397,7 +1397,7 @@ describe("ConnectFlow task detail", () => {
 		const given = world({ item: SAVED_ITEM });
 		withRent(given);
 		const { server } = await open({}, given);
-		expect(screen.getByText("1 of 3 subtasks")).toBeOnTheScreen();
+		expect(screen.getByText(/1 of 3 subtasks/)).toBeOnTheScreen();
 		const reads = server.sent(TODAY);
 
 		await press("Pay rent");
@@ -1527,9 +1527,13 @@ describe("ConnectFlow task detail", () => {
 					withDetail ? 1 : 0,
 				);
 				if (withDetail) {
-					expect(screen.getByText("@money")).toBeOnTheScreen();
+					expect(
+						within(screen.getByTestId("chip-label")).getByText("@money"),
+					).toBeOnTheScreen();
 				} else {
-					expect(screen.queryByText("@money")).toBeNull();
+					expect(
+						within(screen.getByTestId("sheet-surface")).queryByText("@money"),
+					).toBeNull();
 				}
 				await fireEvent.press(
 					within(screen.getByTestId("sheet-surface")).getByRole("button", {

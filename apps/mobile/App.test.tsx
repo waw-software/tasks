@@ -326,18 +326,21 @@ describe("App", () => {
 			});
 		});
 
-		const todayWithRent = async ({ date }: { date: string }) => ({
-			ok: true,
-			value: {
-				...mixedData,
-				date,
-				overdue: { tasks: [], count: 0 },
-				today: {
-					tasks: mixedData.today.tasks.filter((t) => t.title === "Pay rent"),
-					count: 1,
+		const todayWithRent = async (query: unknown) => {
+			const { date } = query as { date: string };
+			return {
+				ok: true,
+				value: {
+					...mixedData,
+					date,
+					overdue: { tasks: [], count: 0 },
+					today: {
+						tasks: mixedData.today.tasks.filter((t) => t.title === "Pay rent"),
+						count: 1,
+					},
 				},
-			},
-		});
+			};
+		};
 
 		it("REQ-002 the detail dev links open and close the detail in the connected app", async () => {
 			mockToday.mockImplementation(todayWithRent);
