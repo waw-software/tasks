@@ -10,6 +10,7 @@ import type { TaskDetailBridge } from "@waw/api-contract/connect";
 import type {
 	CompletionView,
 	LabelCountView,
+	LabelView,
 	TaskDetailView,
 	TaskView,
 } from "@waw/api-contract/today";
@@ -42,6 +43,24 @@ const labelRows: LabelCountView[] = [
 	},
 ];
 
+// The label a name stands for, found ignoring case; "bills" is the one the fake createLabel makes.
+const knownLabels: LabelView[] = [
+	...labelRows.map(({ id, name, color }) => ({ id, name, color })),
+	{
+		id: "00000000-0000-4000-8000-0000000000a3",
+		name: "bills",
+		color: "amber",
+	},
+];
+
+function labelViewNamed(name: string): LabelView {
+	const found = knownLabels.find(
+		(l) => l.name.toLowerCase() === name.toLowerCase(),
+	);
+	if (!found) throw new Error(`no label fixture for ${name}`);
+	return found;
+}
+
 const undated = detailWith({
 	dueDate: null,
 	dueTime: null,
@@ -58,10 +77,19 @@ function fakeBridge(detail: TaskDetailView = payRentDetail) {
 		update: jest.fn<
 			ReturnType<TaskDetailBridge["update"]>,
 			Parameters<TaskDetailBridge["update"]>
-		>(async (_id, patch) => ({
-			ok: true,
-			value: { ...detail, ...patch } as TaskDetailView,
-		})),
+		>(async (_id, patch) => {
+			const { labels, ...rest } = patch;
+			return {
+				ok: true,
+				value: {
+					...detail,
+					...rest,
+					...(labels === undefined
+						? {}
+						: { labels: labels.map(labelViewNamed) }),
+				} as TaskDetailView,
+			};
+		}),
 		remove: jest.fn<
 			ReturnType<TaskDetailBridge["remove"]>,
 			Parameters<TaskDetailBridge["remove"]>
@@ -212,6 +240,7 @@ describe("TaskDetailHost", () => {
 		);
 
 		await screen.findByRole("header", { name: "SUBTASKS · 1 OF 3" });
+		expect(button("Labels @money @calls")).toBeOnTheScreen();
 		await fireEvent.press(button("Priority Priority 2"));
 		await fireEvent.press(screen.getByRole("radio", { name: "P3" }));
 		await fireEvent.press(button("Back"));

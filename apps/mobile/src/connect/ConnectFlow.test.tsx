@@ -1505,6 +1505,7 @@ describe("ConnectFlow task detail", () => {
 				await press("Add task");
 
 				expect(server.sent("GET /labels")).toBe(withDetail ? 1 : 0);
+				expect(server.sent(complete)).toBe(1);
 				expect(server.lastBody(complete)).toBe(
 					withDetail ? '{"date":"2026-12-02"}' : undefined,
 				);
@@ -1513,6 +1514,40 @@ describe("ConnectFlow task detail", () => {
 						/^(GET|PATCH|DELETE) \/tasks\/[^/]+$/.test(line),
 					),
 				).toEqual([]);
+
+				await fireEvent.changeText(screen.getByLabelText("New task"), SAMPLE);
+				await waitFor(() =>
+					expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+						SAMPLE,
+					),
+				);
+				await flush();
+				expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+				expect(screen.queryAllByTestId("chip-label")).toHaveLength(
+					withDetail ? 1 : 0,
+				);
+				if (withDetail) {
+					expect(screen.getByText("@money")).toBeOnTheScreen();
+				} else {
+					expect(screen.queryByText("@money")).toBeNull();
+				}
+				await fireEvent.press(
+					within(screen.getByTestId("sheet-surface")).getByRole("button", {
+						name: "Add task",
+					}),
+				);
+				await flush();
+
+				const created = JSON.parse(server.lastBody("POST /tasks") ?? "null");
+				if (withDetail) {
+					expect(created.title).toBe("Pay rent #Home");
+					expect(created.labels).toEqual(["money"]);
+				} else {
+					expect(created.title).toContain("@money");
+					expect(created).not.toHaveProperty("labels");
+					expect(created).not.toHaveProperty("description");
+					expect(created).not.toHaveProperty("parentId");
+				}
 			} finally {
 				jest.useRealTimers();
 			}
