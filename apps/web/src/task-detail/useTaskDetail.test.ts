@@ -336,6 +336,69 @@ test("a 404 makes the detail gone and refreshes Today", async () => {
 	expect(hook.onChanged).toHaveBeenCalled();
 });
 
+test("REQ-002 closing the detail lets queued saves finish and refreshes Today", async () => {
+	const fake = fakeBridge();
+	const first = deferred<TaskDetailView>();
+	const second = deferred<TaskDetailView>();
+	fake.update.queue.push(first, second);
+	const onChanged = vi.fn<() => void>();
+	const hook = renderHook(
+		(props: { id: string | null }) =>
+			useTaskDetail({
+				bridge: fake.bridge,
+				id: props.id,
+				today: () => DETAIL_TODAY,
+				onChanged,
+				onUnauthorized: async () => {},
+			}),
+		{ initialProps: { id: PARENT as string | null } },
+	);
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	act(() => {
+		hook.result.current.saveTitle("A");
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	hook.rerender({ id: null });
+	await act(async () => {
+		first.resolve({ ok: true, value: detailWith({ title: "A" }) });
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(fake.update.fn.mock.calls[1]).toEqual([
+		PARENT,
+		{ title: "B" },
+		"2026-11-22",
+	]);
+	await act(async () => {
+		second.resolve({ ok: true, value: detailWith({ title: "B" }) });
+	});
+	await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+});
+
+test("REQ-002 an older reply does not overwrite a newer edit; a failed later save keeps its value", async () => {
+	const fake = fakeBridge();
+	const first = deferred<TaskDetailView>();
+	const second = deferred<TaskDetailView>();
+	fake.update.queue.push(first, second);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("A");
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		first.resolve({ ok: true, value: detailWith({ title: "A" }) });
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.detail?.title).toBe("B");
+	await act(async () => {
+		second.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.detail?.title).toBe("B");
+});
+
 test("labels load only on request and a created label is added", async () => {
 	const fake = fakeBridge();
 	const reply = galleryLabels.slice(0, 3);
