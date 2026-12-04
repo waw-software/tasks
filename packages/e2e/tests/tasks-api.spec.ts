@@ -15,16 +15,29 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 interface Task {
 	id: string;
 	title: string;
+	description: string | null;
+	parentId: string | null;
 	priority: number;
 	dueDate: string | null;
 	dueTime: string | null;
 	recurrence: string | null;
 	completedAt: string | null;
-	labels: unknown[];
+	labels: { id: string; name: string }[];
 }
 
 interface CompleteReply extends Task {
 	nextOccurrence: Task | null;
+}
+
+interface TaskDetail extends Task {
+	subtasks: { done: number; total: number };
+	subtaskItems: {
+		id: string;
+		title: string;
+		completedAt: string | null;
+		createdAt: string;
+	}[];
+	nextDueDate: string | null;
 }
 
 /** Claims a fresh server and returns the owner's access token. */
@@ -56,6 +69,48 @@ function post(
 					body: JSON.stringify(body),
 				},
 	);
+}
+
+function get(
+	origin: string,
+	path: string,
+	headers: Record<string, string>,
+): Promise<Response> {
+	return fetch(`${origin}${path}`, { method: "GET", headers });
+}
+
+function patch(
+	origin: string,
+	path: string,
+	headers: Record<string, string>,
+	body: unknown,
+): Promise<Response> {
+	return fetch(`${origin}${path}`, {
+		method: "PATCH",
+		headers: { ...headers, "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+function del(
+	origin: string,
+	path: string,
+	headers: Record<string, string>,
+): Promise<Response> {
+	return fetch(`${origin}${path}`, { method: "DELETE", headers });
+}
+
+async function expectDetail(
+	response: Response,
+	status: number,
+): Promise<TaskDetail> {
+	expect(response.status).toBe(status);
+	return (await response.json()) as TaskDetail;
+}
+
+async function expectNotFound(response: Response): Promise<void> {
+	expect(response.status).toBe(404);
+	expect(await response.json()).toEqual({ error: "not_found" });
 }
 
 async function expectTask(response: Response, status: number): Promise<Task> {
@@ -607,6 +662,242 @@ test("REQ-003 AC-13 the next occurrence copies fields, labels and unchecked subt
 			{ title: "Fill cans", done: true },
 			{ title: "Water", done: false },
 		]);
+	});
+});
+
+test("REQ-002 create, read, patch and delete a task with subtasks against the built server", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Plan trip",
+			description: "Book early",
+			labels: ["home"],
+		});
+		const first = await createTask(origin, auth, {
+			title: "Book flights",
+			parentId: created.id,
+		});
+		const second = await createTask(origin, auth, {
+			title: "Book hotel",
+			parentId: created.id,
+		});
+
+		const detail = await expectDetail(
+			await get(origin, `/tasks/${created.id}?date=2026-12-01`, auth),
+			200,
+		);
+		expect(detail.subtaskItems.map((item) => item.id)).toEqual([
+			first.id,
+			second.id,
+		]);
+		expect(detail.subtaskItems.map((item) => item.title)).toEqual([
+			"Book flights",
+			"Book hotel",
+		]);
+		expect(detail.labels[0]?.name).toBe("home");
+		expect(detail.subtasks).toEqual({ done: 0, total: 2 });
+
+		const patched = await expectDetail(
+			await patch(origin, `/tasks/${created.id}?date=2026-12-01`, auth, {
+				title: "Plan the trip",
+				description: "Book very early",
+				labels: [],
+			}),
+			200,
+		);
+		expect(patched).toMatchObject({
+			title: "Plan the trip",
+			description: "Book very early",
+			labels: [],
+		});
+
+		const removed = await del(origin, `/tasks/${created.id}`, auth);
+		expect(removed.status).toBe(204);
+		await expectNotFound(
+			await get(origin, `/tasks/${created.id}?date=2026-12-01`, auth),
+		);
+		await expectNotFound(
+			await get(origin, `/tasks/${first.id}?date=2026-12-01`, auth),
+		);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select count(*)::int as total, count(deleted_at)::int as deleted from tasks where id = any($1)",
+				[[created.id, first.id, second.id]],
+			),
+		).toEqual([{ total: 3, deleted: 3 }]);
+	});
+});
+
+test("REQ-003 AC-13 a PATCH of the due date resets the anchor: monthly due 2027-01-31 patched to 2027-02-15 then completed gives 2027-03-15", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const created = await createTask(origin, auth, {
+			title: "Pay rent",
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+		});
+
+		await expectDetail(
+			await patch(origin, `/tasks/${created.id}?date=2027-01-31`, auth, {
+				dueDate: "2027-02-15",
+			}),
+			200,
+		);
+		expect(
+			await queryParams(
+				databaseUrl,
+				"select recurrence_anchor::text as anchor from tasks where id = $1",
+				[created.id],
+			),
+		).toEqual([{ anchor: "2027-02-15" }]);
+
+		const reply = await expectCompleted(
+			await completeOn(origin, auth, created.id, "2027-02-15"),
+		);
+		expect(reply.nextOccurrence?.dueDate).toBe("2027-03-15");
+	});
+});
+
+test("REQ-003 AC-13 uncomplete racing a PATCH of a subtask of the next occurrence finishes both without deadlock", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl, server }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+		const barrier = new Client({ connectionString: databaseUrl });
+		const watcher = new Client({ connectionString: databaseUrl });
+		await barrier.connect();
+		await watcher.connect();
+		const { rows: pidRows } = await barrier.query(
+			"select pg_backend_pid() as pid",
+		);
+		const barrierPid = (pidRows[0] as { pid: number }).pid;
+		let patchFirst = 0;
+		let uncompleteFirst = 0;
+		try {
+			for (let round = 1; round <= 20; round += 1) {
+				const created = await createTask(origin, auth, {
+					title: `Stretch ${round}`,
+					dueDate: "2026-12-01",
+					recurrence: "FREQ=DAILY",
+				});
+				await createTask(origin, auth, {
+					title: "Warm up",
+					parentId: created.id,
+				});
+				const completed = await expectCompleted(
+					await completeOn(origin, auth, created.id, "2026-12-01"),
+				);
+				const nextId = completed.nextOccurrence?.id ?? "";
+				expect(nextId).toEqual(expect.any(String));
+				const nextDetail = await expectDetail(
+					await get(origin, `/tasks/${nextId}?date=2026-12-02`, auth),
+					200,
+				);
+				const subtaskId = nextDetail.subtaskItems[0]?.id ?? "";
+				expect(subtaskId).toEqual(expect.any(String));
+
+				// A row lock on the next row makes both requests wait on the database, so they contend for real.
+				await barrier.query("begin");
+				await barrier.query("select id from tasks where id = $1 for update", [
+					nextId,
+				]);
+				const pending: [Promise<Response>, Promise<Response>] = [
+					post(origin, `/tasks/${created.id}/uncomplete`, auth),
+					patch(origin, `/tasks/${subtaskId}`, auth, {
+						title: `Edited ${round}`,
+					}),
+				];
+				const deadline = Date.now() + 10_000;
+				for (;;) {
+					const { rows } = await watcher.query(
+						"select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database() and pid <> $1 and query ilike '%\"tasks\"%'",
+						[barrierPid],
+					);
+					if ((rows[0] as { n: number }).n >= 2) {
+						break;
+					}
+					if (Date.now() > deadline) {
+						await barrier.query("rollback");
+						throw new Error(
+							`round ${round}: the uncomplete and the PATCH did not both wait on the row lock within 10 s`,
+						);
+					}
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+				await barrier.query("rollback");
+				const [uncompleteResponse, patchResponse] = await Promise.all(pending);
+
+				const reopened = await expectCompleted(uncompleteResponse);
+				const state = await queryParams(
+					databaseUrl,
+					"select (select (deleted_at is null) from tasks where id = $1) as next_live, (select (deleted_at is null) from tasks where id = $2) as sub_live, (select title from tasks where id = $2) as sub_title, (select next_occurrence_id from tasks where id = $3) as link",
+					[nextId, subtaskId, created.id],
+				);
+				if (patchResponse.status === 200) {
+					patchFirst += 1;
+					expect(state).toEqual([
+						{
+							next_live: true,
+							sub_live: true,
+							sub_title: `Edited ${round}`,
+							link: nextId,
+						},
+					]);
+					expect(reopened.nextOccurrence?.id).toBe(nextId);
+				} else {
+					uncompleteFirst += 1;
+					await expectNotFound(patchResponse);
+					expect(state).toEqual([
+						{
+							next_live: false,
+							sub_live: false,
+							sub_title: "Warm up",
+							link: null,
+						},
+					]);
+					expect(reopened.nextOccurrence).toBeNull();
+				}
+			}
+		} finally {
+			await barrier.end();
+			await watcher.end();
+		}
+
+		test.info().annotations.push({
+			type: "rounds",
+			description: `PATCH won (200): ${patchFirst}; uncomplete won (404): ${uncompleteFirst}`,
+		});
+		const output = server.output();
+		expect(output.includes("40P01")).toBe(false);
+		expect(output.includes("deadlock detected")).toBe(false);
+		expect(output.includes('"statusCode":500')).toBe(false);
+	});
+});
+
+test("REQ-002 12 concurrent POST /tasks with labels ['money'] create one label", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = { authorization: `Bearer ${await claim(origin, setupCode)}` };
+
+		const responses = await Promise.all(
+			Array.from({ length: 12 }, (_, index) =>
+				post(origin, "/tasks", auth, {
+					title: `Budget ${index}`,
+					labels: ["money"],
+				}),
+			),
+		);
+
+		const tasks: Task[] = [];
+		for (const response of responses) {
+			tasks.push(await expectTask(response, 201));
+		}
+		expect(
+			await queryTasks(
+				databaseUrl,
+				"select count(*)::int as n from labels where lower(name) = 'money'",
+			),
+		).toEqual([{ n: 1 }]);
+		const labelIds = new Set(tasks.map((task) => task.labels[0]?.id));
+		expect(labelIds.size).toBe(1);
 	});
 });
 
