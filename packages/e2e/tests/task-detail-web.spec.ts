@@ -205,6 +205,8 @@ test("REQ-003 AC-13 at 1440 open Pay rent from Today, see the panel, complete it
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const token = await claim(origin, setupCode);
 		await seedPayRent(origin, token);
+		// A second open task keeps Today out of the all-done state, so the toggle shows.
+		await createTask(origin, token, { title: "Water plants", dueDate: TODAY });
 		await signIn(page, origin, token, DESKTOP);
 		await expect(todayHeading(page)).toBeVisible();
 
@@ -332,13 +334,13 @@ test("REQ-002 AC-10 AC-11 edit panel: P2, a calendar day, 10:00, Repeat every we
 		const panel = panelOf(page, "Pay rent");
 		await expect(panel).toBeVisible();
 
-		const patches: { path: string; keys: string[] }[] = [];
+		const patches: { path: string; body: Record<string, unknown> }[] = [];
 		page.on("request", (request) => {
 			const path = new URL(request.url()).pathname;
 			if (request.method() === "PATCH" && path === `/tasks/${id}`) {
 				patches.push({
 					path,
-					keys: Object.keys(request.postDataJSON() as object).sort(),
+					body: request.postDataJSON() as Record<string, unknown>,
 				});
 			}
 		});
@@ -382,19 +384,36 @@ test("REQ-002 AC-10 AC-11 edit panel: P2, a calendar day, 10:00, Repeat every we
 		await expect(panel.getByRole("button", { name: /^Labels/ })).toContainText(
 			"@errands",
 		);
-		expect(patches).toEqual([
-			{
-				path: `/tasks/${id}`,
-				keys: ["dueDate", "dueTime", "labels", "priority", "recurrence"],
-			},
+		expect(patches).toHaveLength(1);
+		const body = patches[0]?.body ?? {};
+		expect(Object.keys(body).sort()).toEqual([
+			"dueDate",
+			"dueTime",
+			"labels",
+			"priority",
+			"recurrence",
 		]);
+		expect(body.priority).toBe(2);
+		expect(body.dueDate).toBe("2026-11-23");
+		expect(body.dueTime).toBe("10:00");
+		expect(body.recurrence).toBe("FREQ=WEEKLY;BYDAY=MO");
+		expect(body.labels).toEqual(expect.arrayContaining(["money", "errands"]));
 
 		// Mon 23 Nov is tomorrow: the row leaves the Today list for the TOMORROW preview,
-		// which shows the title and "P2" only, so the new time and labels are asserted in
-		// the panel above.
+		// which shows the title and "P2" only.
 		await expect(group(page, "today")).toHaveCount(0);
 		await expect(group(page, "tomorrow")).toContainText("Pay rent");
 		await expect(group(page, "tomorrow")).toContainText("P2");
+
+		// On the day itself the row shows the new priority, time and labels.
+		await page.clock.setFixedTime(new Date("2026-11-23T12:00:00Z"));
+		await page.reload();
+		await expect(todayHeading(page)).toBeVisible();
+		const row = todayRow(page, "Pay rent");
+		await expect(row).toContainText("P2");
+		await expect(row).toContainText("10:00");
+		await expect(row).toContainText("@money");
+		await expect(row).toContainText("@errands");
 	});
 });
 
@@ -497,10 +516,24 @@ test("at 390 a full screen with the date sheet and the Repeat and Priority and l
 			.click();
 		await expect(repeatHeading).toHaveCount(0);
 		await expect(dueSheet).toBeVisible();
-		await dueSheet
-			.getByRole("button", { name: "Close sheet", exact: true })
-			.click();
+
+		// Pick "Every day" and press Done: the sheet is shown again with the new rule.
+		await dueSheet.getByRole("button", { name: /^Repeat/ }).click();
+		await expect(repeatHeading).toBeVisible();
+		await page.getByRole("radio", { name: /^Every day/ }).check();
+		await page.getByRole("button", { name: "Done", exact: true }).click();
+		await expect(repeatHeading).toHaveCount(0);
+		await expect(dueSheet).toBeVisible();
+		await expect(
+			dueSheet.getByRole("button", { name: /^Repeat/ }),
+		).toContainText("Every day");
+
+		// "Set for …" saves the date and closes the sheet; the detail shows the rule.
+		await dueSheet.getByRole("button", { name: /^Set for/ }).click();
 		await expect(dueSheet).toHaveCount(0);
+		await expect(detail.getByRole("button", { name: /^Due/ })).toContainText(
+			"Every day",
+		);
 
 		await detail.getByRole("button", { name: /^Priority/ }).click();
 		await expect(
