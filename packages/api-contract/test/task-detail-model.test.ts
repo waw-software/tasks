@@ -410,6 +410,7 @@ describe("customRule and parseCustom", () => {
 		[{ n: 2, unit: "weeks" }, "FREQ=WEEKLY;INTERVAL=2"],
 		[{ n: 6, unit: "months" }, "FREQ=MONTHLY;INTERVAL=6"],
 		[{ n: 2, unit: "years" }, "FREQ=YEARLY;INTERVAL=2"],
+		[{ n: 10, unit: "days" }, "FREQ=DAILY;INTERVAL=10"],
 		[{ n: 999, unit: "days" }, "FREQ=DAILY;INTERVAL=999"],
 		[{ n: 1, unit: "weeks", weekday: "MO" }, "FREQ=WEEKLY;BYDAY=MO"],
 		[{ n: 1, unit: "weeks", weekday: "TU" }, "FREQ=WEEKLY;BYDAY=TU"],
