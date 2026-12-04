@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { loggerOptions } from "../src/auth/device-auth.js";
 import type { AppDb } from "../src/auth/device-store.js";
-import { tasks } from "../src/db/schema.js";
+import { taskLabels, tasks } from "../src/db/schema.js";
 import { publicAddressTrustProxy } from "../src/public-url.js";
 import { WARM_APP_TIMEOUT, warmApp } from "./support/warm-app.js";
 
@@ -34,6 +34,8 @@ function taskRow(
 		completedAt,
 		createdAt: new Date("2026-11-26T10:00:00.000Z"),
 		updatedAt: new Date("2026-11-26T10:00:00.000Z"),
+		description: "Notes",
+		parentId: null,
 	};
 }
 
@@ -58,8 +60,9 @@ const groupRows: Record<number, unknown[]> = {
 };
 
 /**
- * A database that counts device lookups and task selects. One Today query runs five
- * task selects, the count first.
+ * A database that counts device lookups and task selects. One Today query runs six
+ * task selects (the count, the four groups, the subtask counts of the listed rows) and
+ * one select of their labels, which comes from task_labels.
  */
 function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 	const counts = { lookups: 0, taskSelects: 0 };
@@ -82,18 +85,25 @@ function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 	const taskQuery = (position: number) => ({
 		where: () =>
 			Object.assign(position === 0 ? answer([countRow]) : Promise.resolve([]), {
+				groupBy: () => answer([]),
 				orderBy: () => ({
 					limit: () => answer(groupRows[position] ?? []),
 				}),
 			}),
 	});
+	const labelQuery = {
+		innerJoin: () => ({
+			where: () => ({ orderBy: () => answer([]) }),
+		}),
+	};
 	const db = {
 		select: () => ({
 			from: (table: Table) => {
 				// By name: the autoloaded route has its own copy of the schema module.
+				if (getTableName(table) === getTableName(taskLabels)) return labelQuery;
 				if (getTableName(table) !== getTableName(tasks)) return deviceQuery;
 				counts.taskSelects += 1;
-				return taskQuery((counts.taskSelects - 1) % 5);
+				return taskQuery((counts.taskSelects - 1) % 6);
 			},
 		}),
 	};
@@ -268,7 +278,6 @@ describe("GET /today", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
-						description: null,
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
@@ -287,7 +296,6 @@ describe("GET /today", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
-						description: null,
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
@@ -306,7 +314,6 @@ describe("GET /today", () => {
 						recurrence: null,
 						completedAt: "2026-11-29T09:30:00.000Z",
 						createdAt: "2026-11-26T10:00:00.000Z",
-						description: null,
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
@@ -325,7 +332,6 @@ describe("GET /today", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
-						description: null,
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
@@ -345,6 +351,7 @@ describe("GET /today", () => {
 
 			expect(res.statusCode).toBe(200);
 			expect(res.json()).toEqual(expected);
+			expect(res.json().today.tasks[0]).not.toHaveProperty("description");
 		}
 	});
 

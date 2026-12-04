@@ -1,7 +1,5 @@
 import { TaskIdParamsSchema } from "@waw/api-contract";
-import type { SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { PgDialect } from "drizzle-orm/pg-core";
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
@@ -15,7 +13,6 @@ import {
 	deleteTask,
 	getTaskDetail,
 	type NewTaskFull,
-	setTaskCompleted,
 	type TaskChanges,
 	updateTask,
 } from "../src/tasks/task-store.js";
@@ -57,10 +54,6 @@ function fakeDb(result: () => Promise<unknown[]>) {
 		}),
 	} as unknown as AppDb;
 	return { db, inserted, updates, conditions };
-}
-
-function render(fragment: unknown) {
-	return new PgDialect().sqlToQuery(fragment as SQL);
 }
 
 type Statement = { text: string; params: unknown[] };
@@ -367,51 +360,6 @@ describe("task store", () => {
 		expect(plain.recurrence).toBeNull();
 	});
 
-	it("REQ-004 setTaskCompleted on an unknown id returns null", async () => {
-		const { db, updates, conditions } = fakeDb(async () => []);
-
-		expect(await setTaskCompleted(db, taskId, true)).toBeNull();
-		expect(updates).toHaveLength(1);
-		expect(conditions.map(render)).toEqual([
-			{ sql: '"tasks"."id" = $1', params: [taskId], typings: ["uuid"] },
-		]);
-	});
-
-	it("REQ-004 setTaskCompleted keeps the first completion and reopening clears it", async () => {
-		const completing = fakeDb(async () => [
-			{ ...row, completedAt: new Date("2026-11-29T11:00:00.000Z") },
-		]);
-
-		const completed = await setTaskCompleted(completing.db, taskId, true);
-
-		expect(render(completing.updates[0]?.completedAt)).toEqual({
-			sql: 'coalesce("tasks"."completed_at", now())',
-			params: [],
-		});
-		expect(render(completing.updates[0]?.updatedAt)).toEqual({
-			sql: "now()",
-			params: [],
-		});
-		expect(completing.conditions.map(render)).toEqual([
-			{ sql: '"tasks"."id" = $1', params: [taskId], typings: ["uuid"] },
-		]);
-		expect(completed?.completedAt).toBe("2026-11-29T11:00:00.000Z");
-
-		const reopening = fakeDb(async () => [row]);
-
-		const reopened = await setTaskCompleted(reopening.db, taskId, false);
-
-		expect(reopening.updates[0]?.completedAt).toBeNull();
-		expect(render(reopening.updates[0]?.updatedAt)).toEqual({
-			sql: "now()",
-			params: [],
-		});
-		expect(reopening.conditions.map(render)).toEqual([
-			{ sql: '"tasks"."id" = $1', params: [taskId], typings: ["uuid"] },
-		]);
-		expect(reopened?.completedAt).toBeNull();
-	});
-
 	it("a failing query throws a message without parameters", async () => {
 		const { db } = fakeDb(async () => {
 			throw Object.assign(
@@ -429,9 +377,6 @@ describe("task store", () => {
 				priority: 1,
 			}),
 		).rejects.toThrow(/^task query failed \(23514\)$/);
-		await expect(setTaskCompleted(db, taskId, true)).rejects.toThrow(
-			/^task query failed \(23514\)$/,
-		);
 	});
 
 	it("TaskIdParamsSchema refuses a urn:uuid: id and accepts a plain uuid", async () => {
@@ -997,5 +942,67 @@ describe("task store, task detail", () => {
 		const deleted = sqlDb(deletedTask(taskRow({ id: P, deletedAt: DELETED })));
 
 		expect(await getTaskDetail(deleted.db, P, "2026-12-04")).toBeNull();
+	});
+
+	it("REQ-003 AC-13 getTaskDetail fills nextDueDate from the anchor", async () => {
+		const anchored = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({
+						id: P,
+						dueDate: "2027-01-31",
+						recurrence: "FREQ=MONTHLY",
+						recurrenceAnchor: "2027-01-31",
+					}),
+				},
+			}),
+		);
+
+		const detail = await getTaskDetail(anchored.db, P, "2027-02-10");
+
+		expect(detail?.nextDueDate).toBe("2027-02-28");
+
+		const legacy = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({
+						id: P,
+						dueDate: "2026-11-01",
+						recurrence: "FREQ=MONTHLY",
+						recurrenceAnchor: null,
+					}),
+				},
+			}),
+		);
+
+		const m6 = await getTaskDetail(legacy.db, P, "2026-11-22");
+
+		expect(m6?.nextDueDate).toBe("2026-12-01");
+	});
+
+	it("REQ-003 AC-13 getTaskDetail nextDueDate is null for a plain, a completed and a subtask row", async () => {
+		const recurring = {
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+		};
+		const rows = {
+			[P]: taskRow({ id: P, dueDate: "2027-01-31" }),
+			[G]: taskRow({
+				id: G,
+				...recurring,
+				completedAt: "2027-02-01T08:00:00.000Z",
+			}),
+			[S]: taskRow({ id: S, parentId: P }),
+		};
+
+		for (const id of [P, G, S]) {
+			const { db } = sqlDb(world({ rows }));
+
+			const detail = await getTaskDetail(db, id, "2027-02-10");
+
+			expect(detail?.id, id).toBe(id);
+			expect(detail?.nextDueDate, id).toBeNull();
+		}
 	});
 });
