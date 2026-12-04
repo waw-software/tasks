@@ -171,7 +171,8 @@ describe("today query", () => {
 		await queryToday(db, D, tz);
 
 		expect(
-			calls.slice(1).map((call, index) => ({
+			// Calls 1 to 4 are the group queries; the labels and subtask-count selects follow.
+			calls.slice(1, 5).map((call, index) => ({
 				fields: call.fields,
 				// The third group query is the completed one: the AC-16 case checks its where.
 				...(index === 2 ? {} : { where: render(call.where) }),

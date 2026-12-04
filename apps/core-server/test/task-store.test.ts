@@ -978,6 +978,24 @@ describe("task store, task detail", () => {
 		const m6 = await getTaskDetail(legacy.db, P, "2026-11-22");
 
 		expect(m6?.nextDueDate).toBe("2026-12-01");
+
+		// Ignoring today gives 2027-03-31; anchoring on the due date gives 2027-04-28.
+		const later = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({
+						id: P,
+						dueDate: "2027-02-28",
+						recurrence: "FREQ=MONTHLY",
+						recurrenceAnchor: "2027-01-31",
+					}),
+				},
+			}),
+		);
+
+		const caught = await getTaskDetail(later.db, P, "2027-04-01");
+
+		expect(caught?.nextDueDate).toBe("2027-04-30");
 	});
 
 	it("REQ-003 AC-13 getTaskDetail nextDueDate is null for a plain, a completed and a subtask row", async () => {

@@ -965,6 +965,26 @@ describe("task write routes", () => {
 		expect(res.json().nextOccurrence.id).not.toBe(taskId);
 	});
 
+	it("REQ-003 AC-13 complete uses the request date and the anchor", async () => {
+		const { db, seed } = completionDb();
+		seed(taskId, {
+			dueDate: "2027-02-28",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+		});
+
+		const res = await post(
+			await start(db),
+			`/tasks/${taskId}/complete`,
+			bearer,
+			{ date: "2027-04-01" },
+		);
+
+		expect(res.statusCode).toBe(200);
+		// Ignoring the date gives 2027-03-31; anchoring on the due date gives 2027-04-28.
+		expect(res.json().nextOccurrence.dueDate).toBe("2027-04-30");
+	});
+
 	it("complete and uncomplete with no body still work (M6 client)", async () => {
 		const { db, seed } = completionDb();
 		seed(taskId);
