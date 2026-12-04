@@ -454,6 +454,11 @@ describe("task calls with the active credential", () => {
 		expect(server.requests.at(-1)?.line).toBe(COMPLETE_LINE);
 		expect(server.calls.at(-1)?.body).toBe('{"date":"2026-11-29"}');
 
+		await connection.tasks.setCompleted(ID, true);
+
+		expect(server.requests.at(-1)?.line).toBe(COMPLETE_LINE);
+		expect(server.calls.at(-1)?.body).toBeUndefined();
+
 		await connection.tasks.setCompleted(ID, false);
 
 		expect(server.requests.at(-1)?.line).toBe(UNCOMPLETE_LINE);

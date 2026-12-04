@@ -585,9 +585,14 @@ describe("registerTasksHandlers", () => {
 			parentId: TASK_ID,
 		};
 
-		await invoke("waw:tasks:create", { ...input });
+		const sent = { ...input };
+		await invoke("waw:tasks:create", sent);
 
 		expect(log).toStrictEqual([["create", input]]);
+		const forwarded = log[0]?.[1] as { labels: string[] };
+		expect(forwarded).not.toBe(sent);
+		expect(forwarded.labels).toStrictEqual(sent.labels);
+		expect(forwarded.labels).not.toBe(sent.labels);
 
 		const twenty = {
 			title: "x",

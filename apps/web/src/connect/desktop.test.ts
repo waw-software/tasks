@@ -220,13 +220,16 @@ describe("desktop tasks adapter", () => {
 		const adapter = createDesktopTasksAdapter(bridge);
 
 		await adapter.setCompleted(taskId, true, "2026-11-22");
+		await adapter.setCompleted(taskId, true);
 		await adapter.setCompleted(taskId, false);
 
 		expect(bridge.setCompleted.mock.calls).toStrictEqual([
 			[taskId, true, "2026-11-22"],
+			[taskId, true],
 			[taskId, false],
 		]);
 		expect(bridge.setCompleted.mock.calls[1]).toHaveLength(2);
+		expect(bridge.setCompleted.mock.calls[2]).toHaveLength(2);
 	});
 
 	it("REQ-005 a refused cancelParse resolves undefined", async () => {

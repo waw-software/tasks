@@ -181,15 +181,17 @@ describe("createBrowserTodayPort", () => {
 
 describe("createBrowserTodayPort setCompleted date", () => {
 	it("REQ-003 AC-13 setCompleted with a date posts {date} with the cookie", async () => {
-		const { calls, fetcher } = fakeFetcher({ status: 200, body: done });
-
-		await createBrowserTodayPort(origin, fetcher).setCompleted(
-			id,
-			true,
-			"2026-11-22",
+		const { calls, fetcher } = fakeFetcher(
+			{ status: 200, body: done },
+			{ status: 200, body: done },
 		);
+		const port = createBrowserTodayPort(origin, fetcher);
+
+		await port.setCompleted(id, true, "2026-11-22");
+		await port.setCompleted(id, true);
 
 		expect(calls.map((call) => call.url)).toEqual([
+			`https://tasks.example.com/tasks/${id}/complete`,
 			`https://tasks.example.com/tasks/${id}/complete`,
 		]);
 		expectCookieRequest(calls[0]?.init, "POST");
@@ -197,6 +199,9 @@ describe("createBrowserTodayPort setCompleted date", () => {
 		expect(new Headers(calls[0]?.init.headers).get("content-type")).toBe(
 			"application/json",
 		);
+		expectCookieRequest(calls[1]?.init, "POST");
+		expect(calls[1]?.init.body).toBeUndefined();
+		expect(new Headers(calls[1]?.init.headers).has("content-type")).toBe(false);
 	});
 });
 

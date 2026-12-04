@@ -77,13 +77,14 @@ function loggingTaskDetail() {
 		return Promise.resolve({ ok: true, value: method } as T);
 	}
 	const taskDetail: TaskDetailBridge = {
-		get: (id, date) => answer("get", id, date),
-		update: (id, patch, date) => answer("update", id, patch, date),
-		remove: (id) => answer("remove", id),
-		complete: (id, completed, date) => answer("complete", id, completed, date),
-		addSubtask: (parentId, title) => answer("addSubtask", parentId, title),
-		labels: () => answer("labels"),
-		createLabel: (name) => answer("createLabel", name),
+		// Each method logs every argument it receives, so an extra one fails a test.
+		get: (...args: unknown[]) => answer("get", ...args),
+		update: (...args: unknown[]) => answer("update", ...args),
+		remove: (...args: unknown[]) => answer("remove", ...args),
+		complete: (...args: unknown[]) => answer("complete", ...args),
+		addSubtask: (...args: unknown[]) => answer("addSubtask", ...args),
+		labels: (...args: unknown[]) => answer("labels", ...args),
+		createLabel: (...args: unknown[]) => answer("createLabel", ...args),
 	};
 	return { taskDetail, log };
 }
@@ -117,10 +118,14 @@ function inspected<T extends object>(target: T) {
 }
 
 /** The task detail handlers over a fake that records every call. */
-function registered(trusted: boolean) {
+function registered(trusted: boolean | (() => boolean)) {
 	const { handlers, ipc, invoke, invokeAs } = fakeIpc();
 	const { taskDetail, log } = loggingTaskDetail();
-	registerTaskDetailHandlers(ipc, taskDetail, () => trusted);
+	registerTaskDetailHandlers(
+		ipc,
+		taskDetail,
+		typeof trusted === "function" ? trusted : () => trusted,
+	);
 	return { handlers, log, invoke, invokeAs };
 }
 
@@ -185,6 +190,23 @@ describe("registerTaskDetailHandlers", () => {
 	});
 
 	it.each(CHANNELS)(
+		"REQ-002 trust is asked first on a wrong argument count: %s",
+		async (channel, args) => {
+			const isTrusted = vi.fn(() => false);
+			const { invoke, log } = registered(isTrusted);
+			const wrong = [
+				...(args.length > 0 ? [args.slice(0, -1)] : []),
+				[...args, "extra"],
+			];
+
+			for (const [index, wrongArgs] of wrong.entries()) {
+				await expectRefused(invoke(channel, ...wrongArgs), log);
+				expect(isTrusted).toHaveBeenCalledTimes(index + 1);
+			}
+		},
+	);
+
+	it.each(CHANNELS)(
 		"REQ-002 a wrong argument count refused: %s",
 		async (channel, args) => {
 			const { invoke, log } = registered(true);
@@ -237,6 +259,12 @@ describe("registerTaskDetailHandlers", () => {
 		["dueDate 2026-02-30", { dueDate: "2026-02-30" }],
 		["title empty", { title: "" }],
 		["title of 4,097 units", { title: "a".repeat(4097) }],
+		["description 123", { description: 123 }],
+		["description {}", { description: {} }],
+		["labels with a number", { labels: ["ok", 1] }],
+		["labels with a space", { labels: ["ok", "has space"] }],
+		["labels with @", { labels: ["ok", "@money"] }],
+		["labels with null", { labels: ["ok", null] }],
 	];
 
 	it.each(REFUSED_PATCHES)(
@@ -409,15 +437,20 @@ describe("registerTaskDetailHandlers", () => {
 				value: method,
 			});
 		}
-		const [, , updateCall] = log;
-		expect(log.map(([method]) => method)).toStrictEqual(
-			calls.map(([, , method]) => method),
-		);
-		expect(updateCall).toStrictEqual([
-			"update",
-			TASK_ID,
-			{ title: "Buy milk", labels: ["money", "home"] },
-			DATE,
+		const [, updateCall] = log;
+		expect(log).toStrictEqual([
+			["get", TASK_ID, DATE],
+			[
+				"update",
+				TASK_ID,
+				{ title: "Buy milk", labels: ["money", "home"] },
+				DATE,
+			],
+			["remove", TASK_ID],
+			["complete", TASK_ID, false, DATE],
+			["addSubtask", TASK_ID, "Buy oat milk"],
+			["labels"],
+			["createLabel", "money"],
 		]);
 		const sent = (updateCall?.[2] ?? {}) as typeof patch;
 		expect(sent).not.toBe(patch);
