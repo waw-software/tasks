@@ -50,7 +50,9 @@ test("the screen has a Back button and the Repeat heading", async () => {
 	expect(screen.getByRole("button", { name: "Back" })).toBeOnTheScreen();
 	expect(screen.getByRole("header", { name: "Repeat" })).toBeOnTheScreen();
 	expect(screen.getByRole("header", { name: "REPEAT" })).toBeOnTheScreen();
-	expect(screen.getByRole("radiogroup", { name: "REPEAT" })).toBeOnTheScreen();
+	expect(screen.getByLabelText("REPEAT").props.accessibilityRole).toBe(
+		"radiogroup",
+	);
 	expect(screen.queryByText(/remind/i)).toBeNull();
 });
 
@@ -90,7 +92,7 @@ test("Custom every 2 weeks gives FREQ=WEEKLY;INTERVAL=2", async () => {
 	await every("2");
 	await choose("weeks");
 	expect(screen.getByText("on Sunday")).toBeOnTheScreen();
-	expect(screen.queryByRole("radiogroup", { name: "On" })).toBeNull();
+	expect(screen.queryByLabelText("On")).toBeNull();
 	await done();
 	expect(onDone).toHaveBeenCalledWith("FREQ=WEEKLY;INTERVAL=2");
 });

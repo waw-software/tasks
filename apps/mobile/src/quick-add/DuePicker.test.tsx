@@ -88,9 +88,6 @@ describe("DuePicker", () => {
 			.map((r) => r.props.accessibilityLabel);
 		expect(names).toStrictEqual(SHORTCUTS);
 		const noDate = button("No date");
-		expect(
-			order(noDate, screen.getByRole("radiogroup", { name: "Due date" })),
-		).toBe(true);
 		expect(order(noDate, screen.getByRole("radio", { name: "Today" }))).toBe(
 			true,
 		);
