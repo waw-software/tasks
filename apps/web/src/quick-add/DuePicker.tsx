@@ -6,6 +6,8 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useId } from "react";
+import { MonthCalendar } from "../task-detail/MonthCalendar.tsx";
+import "../task-detail/task-detail.css";
 import { SegmentedChoice } from "../ui/SegmentedChoice.tsx";
 
 export type ParsedManual = {
@@ -20,6 +22,8 @@ export type DuePickerProps = {
 	parsed: ParsedManual;
 	showTime: boolean;
 	onManualChange(manual: ManualFields): void;
+	calendar?: { month: string; onMonthChange(month: string): void };
+	repeat?: { text: string; onOpen(): void };
 };
 
 const shortcuts: readonly { value: ManualDateChoice; label: string }[] = [
@@ -49,12 +53,33 @@ const timeInputStyle: React.CSSProperties = {
 	background: theme.color.bg,
 };
 
+// The row uses the state classes of task-detail.css, which read these variables.
+const repeatRowStyle = {
+	"--waw-bg": theme.color.bg,
+	"--waw-ink": theme.color.ink,
+	"--waw-bg-hover": theme.color.surface,
+	"--waw-bg-active": theme.color.divider,
+	"--waw-focus": theme.color["accent-text"],
+	"--waw-focus-width": `${theme.size.focusRing}px`,
+	"--waw-focus-offset": `${theme.space.focusOffset}px`,
+	display: "flex",
+	alignItems: "center",
+	justifyContent: "space-between",
+	minHeight: theme.size.touchTarget,
+	boxSizing: "border-box",
+	padding: `0 ${theme.space.inputInline}px`,
+	borderRadius: theme.radius.button,
+	textAlign: "start",
+} as React.CSSProperties;
+
 export function DuePicker({
 	today,
 	manual,
 	parsed,
 	showTime,
 	onManualChange,
+	calendar,
+	repeat,
 }: DuePickerProps): React.JSX.Element {
 	const timeId = useId();
 	const date =
@@ -112,6 +137,15 @@ export function DuePicker({
 			<p role="status" style={metaStyle}>
 				{date === null ? "No date" : `Due ${dueDayLabel(date, today)}`}
 			</p>
+			{calendar === undefined ? null : (
+				<MonthCalendar
+					month={calendar.month}
+					selected={date}
+					today={today}
+					onSelect={(day) => onManualChange({ ...manual, dueDate: day })}
+					onMonthChange={calendar.onMonthChange}
+				/>
+			)}
 			{showTime ? (
 				<div
 					style={{
@@ -140,6 +174,33 @@ export function DuePicker({
 					/>
 				</div>
 			) : null}
+			{repeat === undefined ? null : (
+				<button
+					type="button"
+					className="waw-task-detail-row"
+					onClick={repeat.onOpen}
+					style={repeatRowStyle}
+				>
+					<span>Repeat</span>
+					<span style={{ color: theme.color.muted }}>
+						{repeat.text}
+						<svg
+							aria-hidden="true"
+							width={theme.size.navIcon}
+							height={theme.size.navIcon}
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth={2}
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							style={{ verticalAlign: "middle" }}
+						>
+							<path d="M9 6l6 6-6 6" />
+						</svg>
+					</span>
+				</button>
+			)}
 		</div>
 	);
 }
