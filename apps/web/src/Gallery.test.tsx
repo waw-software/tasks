@@ -5,11 +5,25 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import App from "./App.tsx";
 import Gallery from "./Gallery.tsx";
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
+});
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
+	window.location.hash = "";
 	cleanup();
 });
 
@@ -408,4 +422,97 @@ test("REQ-004 AC-20 presentation: wide navigation shows the sidebar", () => {
 
 	press("Add task");
 	expect(screen.getByText("Selected: Add task")).toBeDefined();
+});
+
+const realLocation = window.location;
+
+// jsdom serves the tests over http, where App signs in to its server. This is the
+// same location as the Electron file build reads it; all but the protocol is real.
+function openAsFileBuild() {
+	vi.stubGlobal(
+		"location",
+		new Proxy({} as Location, {
+			get: (_, key) =>
+				key === "protocol" ? "file:" : Reflect.get(realLocation, key),
+			set: (_, key, value) => Reflect.set(realLocation, key, value),
+		}),
+	);
+}
+
+function openGalleryRoute(hash: string, width: number, gallery = true) {
+	const fetchStub = vi.fn(() => new Promise<Response>(() => {}));
+	vi.stubGlobal("fetch", fetchStub);
+	openAsFileBuild();
+	stubViewport(width);
+	vi.stubEnv("DEV", false);
+	vi.stubEnv("VITE_WAW_GALLERY", gallery ? "1" : undefined);
+	window.location.hash = hash;
+	render(<App />);
+	return fetchStub;
+}
+
+const TODAY_LINE = "Sun 22 Nov · 5 tasks left";
+
+test("REQ-002 AC-08 gallery task-detail at 1440: Today with the panel beside it", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(screen.getByText(TODAY_LINE)).toBeDefined();
+	expect(heading(2, "Pay rent")).toBeDefined();
+	expect(screen.getByText("SUBTASKS · 1 OF 3")).toBeDefined();
+	expect(screen.getByText("Repeats monthly · next on Tue 1 Dec")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Close panel" })).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+	expect(document.querySelector('[data-part="detail-scrim"]')).toBeNull();
+	expect(document.querySelector("dialog[open]")).toBeNull();
+});
+
+test("gallery task-detail at 900 shows the panel over Today on a scrim", () => {
+	openGalleryRoute("#/gallery/task-detail", 900);
+
+	expect(document.querySelector('[data-part="detail-scrim"]')).not.toBeNull();
+	expect(heading(2, "Pay rent")).toBeDefined();
+	expect(screen.getByText(TODAY_LINE)).toBeDefined();
+});
+
+test("gallery task-detail at 390 is the full screen", () => {
+	openGalleryRoute("#/gallery/task-detail", 390);
+
+	expect(heading(1, "Pay rent")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+	expect(screen.queryByRole("heading", { name: "WAW Tasks" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
+});
+
+test("REQ-002 gallery delete-task shows the confirm naming the subtasks", () => {
+	openGalleryRoute("#/gallery/delete-task", 1440);
+
+	const dialog = within(
+		screen.getByRole("dialog", { name: "Delete “Pay rent”?" }),
+	);
+	expect(dialog.getByText("Its 3 subtasks are deleted with it.")).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Cancel" })).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Delete" })).toBeDefined();
+});
+
+test("the task-detail and delete-task routes open only in a gallery build", () => {
+	for (const hash of ["#/gallery/task-detail", "#/gallery/delete-task"]) {
+		const fetchOff = openGalleryRoute(hash, 1440, false);
+		expect(screen.queryByRole("heading", { name: "Pay rent" })).toBeNull();
+		expect(
+			screen.queryByRole("dialog", { name: "Delete “Pay rent”?" }),
+		).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, 1440);
+		if (hash === "#/gallery/task-detail") {
+			expect(screen.getByRole("heading", { name: "Pay rent" })).toBeDefined();
+		} else {
+			expect(
+				screen.getByRole("dialog", { name: "Delete “Pay rent”?" }),
+			).toBeDefined();
+		}
+		cleanup();
+	}
 });
