@@ -51,6 +51,14 @@ export type QuickAddSheetProps = {
 	onPickerChange?: (picker: QuickAddPicker | null) => void;
 	/** Present only with the capability task-detail. */
 	detail?: QuickAddDetailProps;
+	/** What the parser understood of the current text (null each when none or stale); with `detail`. */
+	parsed?: QuickAddParsed;
+};
+
+export type QuickAddParsed = {
+	dueDate: string | null;
+	dueTime: string | null;
+	recurrence: string | null;
 };
 
 export function QuickAddSheet({
@@ -73,6 +81,7 @@ export function QuickAddSheet({
 	picker: controlledPicker,
 	onPickerChange,
 	detail,
+	parsed,
 }: QuickAddSheetProps): React.JSX.Element {
 	const [ownPicker, setOwnPicker] = useState<QuickAddPicker | null>(null);
 	const picker = controlledPicker === undefined ? ownPicker : controlledPicker;
@@ -95,8 +104,28 @@ export function QuickAddSheet({
 		(chip) => chip.kind === "date" || chip.kind === "recurrence",
 	);
 	const effectiveDate =
-		manualDate ?? (manual.dueDate === "none" || !parsedDate ? null : today);
-	const month = monthPick ?? (manualDate ?? today).slice(0, 7);
+		manualDate ??
+		(manual.dueDate === "none"
+			? null
+			: parsed !== undefined
+				? parsed.dueDate
+				: parsedDate
+					? today
+					: null);
+	const month = monthPick ?? (effectiveDate ?? today).slice(0, 7);
+	const manualRule =
+		manual.recurrence === undefined || manual.recurrence === "none"
+			? null
+			: manual.recurrence;
+	const repeatRule =
+		manualRule ??
+		(manual.recurrence === "none" || manual.dueDate === "none"
+			? null
+			: (parsed?.recurrence ?? null));
+	const repeatTime =
+		manual.dueTime === "none"
+			? null
+			: (manual.dueTime ?? parsed?.dueTime ?? null);
 	const parsedRepeat = chips.find((chip) => chip.kind === "recurrence")?.text;
 	const repeatText =
 		manual.recurrence === "none"
@@ -317,13 +346,8 @@ export function QuickAddSheet({
 						>
 							<RepeatScreen
 								dueDate={effectiveDate}
-								dueTime={null}
-								rule={
-									manual.recurrence === undefined ||
-									manual.recurrence === "none"
-										? null
-										: manual.recurrence
-								}
+								dueTime={repeatTime}
+								rule={repeatRule}
 								today={today}
 								onDone={(rule) => {
 									onManualChange({ ...manual, recurrence: rule ?? "none" });

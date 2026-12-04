@@ -442,6 +442,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		segments = highlightSegments(text, kept, shown);
 	}
 
+	const fresh = quickAdd && view !== null && view.text === text ? view : null;
 	const sheet: QuickAddSheetProps = {
 		open: state.open,
 		text,
@@ -471,7 +472,14 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		onPickerChange: machine.onPickerChange,
 		...(options.detail === undefined
 			? {}
-			: { detail: { labels: state.labels } }),
+			: {
+					detail: { labels: state.labels },
+					parsed: {
+						dueDate: fresh?.dueDate ?? null,
+						dueTime: fresh?.dueTime ?? null,
+						recurrence: fresh?.recurrence?.rule ?? null,
+					},
+				}),
 		...(state.error === null ? {} : { error: state.error }),
 	};
 	return {
