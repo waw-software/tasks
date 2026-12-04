@@ -1,6 +1,7 @@
 import {
 	type HighlightSegment,
 	highlightSegments,
+	type LabelCountView,
 	type ManualFields,
 	type ParseView,
 	type QuickAddChip,
@@ -20,7 +21,10 @@ import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
 import OverlaysGallery from "./OverlaysGallery";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
+import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
+import { PriorityLabelsScreen } from "./task-detail/PriorityLabelsScreen";
+import { RepeatScreen } from "./task-detail/RepeatScreen";
 import { TaskDetailScreen } from "./task-detail/TaskDetailScreen";
 import {
 	DETAIL_TODAY,
@@ -191,7 +195,10 @@ export type GallerySection =
 	| "quick-add"
 	| "quick-add-plain"
 	| "task-detail"
-	| "delete-task";
+	| "delete-task"
+	| "due-picker"
+	| "repeat-picker"
+	| "priority-labels";
 
 const titles: Record<GallerySection, string> = {
 	components: "Component gallery",
@@ -208,6 +215,9 @@ const titles: Record<GallerySection, string> = {
 	"quick-add-plain": "New task",
 	"task-detail": "Task",
 	"delete-task": "Task",
+	"due-picker": "Due date",
+	"repeat-picker": "Repeat",
+	"priority-labels": "Priority and labels",
 };
 
 const todayData: Record<"today" | "today-done" | "today-empty", TodayData> = {
@@ -305,6 +315,71 @@ function TaskDetailGallery({
 	);
 }
 
+const labelColors: readonly LabelColor[] = ["green", "blue", "amber", "violet"];
+
+const initialLabels: LabelCountView[] = [
+	{
+		id: "00000000-0000-4000-8000-0000000000a1",
+		name: "money",
+		color: "green",
+		openTasks: 6,
+	},
+	{
+		id: "00000000-0000-4000-8000-0000000000a2",
+		name: "calls",
+		color: "blue",
+		openTasks: 3,
+	},
+	{
+		id: "00000000-0000-4000-8000-0000000000a3",
+		name: "waiting",
+		color: "amber",
+		openTasks: 2,
+	},
+	{
+		id: "00000000-0000-4000-8000-0000000000a4",
+		name: "errands",
+		color: "violet",
+		openTasks: 4,
+	},
+];
+
+function PriorityLabelsGallery({ onBack }: { onBack: () => void }) {
+	const [priority, setPriority] = useState<1 | 2 | 3 | 4>(1);
+	const [labelList, setLabelList] = useState(initialLabels);
+	const [selected, setSelected] = useState<string[]>(["money"]);
+	return (
+		<PriorityLabelsScreen
+			priority={priority}
+			onPriorityChange={setPriority}
+			labels={labelList}
+			selected={selected}
+			pending={false}
+			onToggle={(name) =>
+				setSelected((current) =>
+					current.includes(name)
+						? current.filter((item) => item !== name)
+						: [...current, name],
+				)
+			}
+			onCreate={(name) => {
+				setLabelList((current) => [
+					...current,
+					{
+						id: `00000000-0000-4000-8000-0000000000c${current.length}`,
+						name,
+						color: labelColors[current.length % labelColors.length] ?? "green",
+						openTasks: 0,
+					},
+				]);
+				setSelected((current) => [...current, name]);
+			}}
+			onDone={onBack}
+			onBack={onBack}
+		/>
+	);
+}
+
 export default function Gallery({
 	section = "components",
 	onBack,
@@ -342,6 +417,42 @@ export default function Gallery({
 		return (
 			<TaskDetailGallery confirm={section === "delete-task"} onBack={onBack} />
 		);
+	}
+
+	if (section === "due-picker") {
+		return (
+			<>
+				<TodayGallery data={mixedData} />
+				<DateSheet
+					open
+					today="2026-11-22"
+					dueDate="2026-11-23"
+					dueTime="10:00"
+					ruleText="Never"
+					onRepeat={() => {}}
+					onSet={() => {}}
+					onClose={onBack}
+				/>
+			</>
+		);
+	}
+
+	if (section === "repeat-picker") {
+		return (
+			<RepeatScreen
+				dueDate="2026-11-01"
+				dueTime="09:00"
+				rule="FREQ=MONTHLY;BYMONTHDAY=1"
+				today="2026-11-22"
+				nextDueDate="2026-12-01"
+				onDone={() => {}}
+				onCancel={onBack}
+			/>
+		);
+	}
+
+	if (section === "priority-labels") {
+		return <PriorityLabelsGallery onBack={onBack} />;
 	}
 
 	if (section === "quick-add" || section === "quick-add-plain") {
