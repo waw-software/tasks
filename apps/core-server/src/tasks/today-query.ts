@@ -1,4 +1,8 @@
-import { TODAY_GROUP_LIMITS, type TodayResponse } from "@waw/api-contract";
+import {
+	TODAY_GROUP_LIMITS,
+	type TodayResponse,
+	type TodayTask,
+} from "@waw/api-contract";
 import {
 	and,
 	desc,
@@ -19,7 +23,7 @@ import {
 	localDayBounds,
 	parseCalendarDate,
 } from "./local-day.ts";
-import { toTask } from "./task-store.ts";
+import { labelsOf, subtaskCounts, type TaskRow, toTask } from "./task-store.ts";
 
 // Drizzle puts the query parameters into its error message.
 // Only the driver's error code is kept, so none reaches a log or a response.
@@ -44,8 +48,20 @@ export async function queryToday(
 	const nextDate = addDays(date, 1);
 	const { start, end } = localDayBounds(date, tz);
 
-	const overdue = and(isNull(tasks.completedAt), lt(tasks.dueDate, date));
-	const today = and(isNull(tasks.completedAt), eq(tasks.dueDate, date));
+	const topLevel = isNull(tasks.parentId);
+	const live = isNull(tasks.deletedAt);
+	const overdue = and(
+		isNull(tasks.completedAt),
+		lt(tasks.dueDate, date),
+		topLevel,
+		live,
+	);
+	const today = and(
+		isNull(tasks.completedAt),
+		eq(tasks.dueDate, date),
+		topLevel,
+		live,
+	);
 	const completed = and(
 		isNotNull(tasks.completedAt),
 		or(
@@ -56,8 +72,15 @@ export async function queryToday(
 				lt(tasks.completedAt, end),
 			),
 		),
+		topLevel,
+		live,
 	);
-	const tomorrow = and(isNull(tasks.completedAt), eq(tasks.dueDate, nextDate));
+	const tomorrow = and(
+		isNull(tasks.completedAt),
+		eq(tasks.dueDate, nextDate),
+		topLevel,
+		live,
+	);
 
 	const [countRows, overdueRows, todayRows, completedRows, tomorrowRows] =
 		await Promise.all([
@@ -106,21 +129,29 @@ export async function queryToday(
 	if (!counts) {
 		throw new Error("today query failed");
 	}
+	const ids = [
+		...overdueRows,
+		...todayRows,
+		...completedRows,
+		...tomorrowRows,
+	].map((row) => row.id);
+	const [labelMap, subtaskMap] = await Promise.all([
+		labelsOf(db, ids),
+		subtaskCounts(db, ids),
+	]).catch(hideQuery);
+	const toRow = (row: TaskRow): TodayTask => {
+		const { description: _description, ...task } = toTask(row, {
+			labels: labelMap.get(row.id) ?? [],
+			subtasks: subtaskMap.get(row.id) ?? { done: 0, total: 0 },
+		});
+		return task;
+	};
 	return {
 		date,
-		overdue: {
-			tasks: overdueRows.map((row) => toTask(row)),
-			count: counts.overdue,
-		},
-		today: { tasks: todayRows.map((row) => toTask(row)), count: counts.today },
-		completed: {
-			tasks: completedRows.map((row) => toTask(row)),
-			count: counts.completed,
-		},
-		tomorrow: {
-			tasks: tomorrowRows.map((row) => toTask(row)),
-			count: counts.tomorrow,
-		},
+		overdue: { tasks: overdueRows.map(toRow), count: counts.overdue },
+		today: { tasks: todayRows.map(toRow), count: counts.today },
+		completed: { tasks: completedRows.map(toRow), count: counts.completed },
+		tomorrow: { tasks: tomorrowRows.map(toRow), count: counts.tomorrow },
 		progress: {
 			done: counts.completed,
 			total: counts.completed + counts.overdue + counts.today,
