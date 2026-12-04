@@ -208,8 +208,6 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		if (status === "gone") onClose.current();
 	}, [status]);
 
-	if (p.id === null) return <>{p.list}</>;
-
 	const today = p.today();
 
 	function openDue(): void {
@@ -510,7 +508,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		content = detailPanel(detail, "panel");
 	}
 
-	if (narrow) return <>{content}</>;
+	if (narrow) return <>{p.id === null ? p.list : content}</>;
 
 	// An Escape the panel or the edit view handled must not reach the overlay.
 	const panel = (
@@ -527,24 +525,21 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		</div>
 	);
 
-	if (overlay) {
-		return (
-			<>
-				{p.list}
-				<DetailOverlay
-					onClose={() => {
-						if (mode === "edit") setMode("view");
-						else p.onClose();
-					}}
-				>
-					{panel}
-				</DetailOverlay>
-			</>
+	// The list keeps one position whether or not a task is open, so it stays mounted.
+	let beside: React.ReactNode = null;
+	if (p.id !== null && overlay) {
+		beside = (
+			<DetailOverlay
+				onClose={() => {
+					if (mode === "edit") setMode("view");
+					else p.onClose();
+				}}
+			>
+				{panel}
+			</DetailOverlay>
 		);
-	}
-	return (
-		<div style={{ display: "flex", alignItems: "flex-start" }}>
-			<div style={{ flex: 1, minWidth: 0 }}>{p.list}</div>
+	} else if (p.id !== null) {
+		beside = (
 			<div
 				style={{
 					position: "sticky",
@@ -555,6 +550,12 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 			>
 				{panel}
 			</div>
+		);
+	}
+	return (
+		<div style={{ display: "flex", alignItems: "flex-start" }}>
+			<div style={{ flex: 1, minWidth: 0 }}>{p.list}</div>
+			{beside}
 		</div>
 	);
 }
