@@ -448,6 +448,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 				next={state.next}
 				{...(state.error === undefined ? {} : { error: state.error })}
 				pending={state.pending}
+				unsaved={state.unsaved}
 				onClose={p.onClose}
 				onTitleSave={state.saveTitle}
 				onDescriptionSave={state.saveDescription}

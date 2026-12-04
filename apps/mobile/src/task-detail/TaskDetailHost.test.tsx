@@ -441,4 +441,28 @@ describe("TaskDetailHost", () => {
 		});
 		expect(monthly).toBe(false);
 	});
+
+	it("REQ-002 after a failed title save, Return on the same title sends the PATCH again", async () => {
+		const bridge = fakeBridge();
+		bridge.update.mockResolvedValueOnce({ ok: false, error: "unreachable" });
+		await mount({ bridge });
+		await loaded();
+
+		await fireEvent.press(button("Pay rent"));
+		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay the rent");
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		await screen.findByText(
+			"Couldn't save. Check the connection and try again.",
+		);
+
+		await fireEvent.press(button("Pay the rent"));
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+
+		await waitFor(() => expect(bridge.update).toHaveBeenCalledTimes(2));
+		expect(bridge.update).toHaveBeenLastCalledWith(
+			ID,
+			{ title: "Pay the rent" },
+			"2026-11-22",
+		);
+	});
 });

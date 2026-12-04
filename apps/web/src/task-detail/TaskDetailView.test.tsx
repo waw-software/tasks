@@ -42,7 +42,7 @@ function renderDetail(over: Partial<TaskDetailViewProps> = {}) {
 		onSubtaskDelete: vi.fn(),
 		onDelete: vi.fn(),
 	};
-	render(
+	const element = (extra: Partial<TaskDetailViewProps>) => (
 		<TaskDetailView
 			detail={payRentDetail}
 			today={DETAIL_TODAY}
@@ -50,9 +50,14 @@ function renderDetail(over: Partial<TaskDetailViewProps> = {}) {
 			next={null}
 			{...callbacks}
 			{...over}
-		/>,
+			{...extra}
+		/>
 	);
-	return callbacks;
+	const { rerender } = render(element({}));
+	return {
+		...callbacks,
+		rerender: (extra: Partial<TaskDetailViewProps>) => rerender(element(extra)),
+	};
 }
 
 function button(name: string) {
@@ -438,4 +443,60 @@ test("error shows as an alert at the top", () => {
 	expect(
 		alert.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
 	).toBeTruthy();
+});
+
+test("REQ-002 after a failed save, Enter on the same title sends onTitleSave again; once saved it sends nothing", () => {
+	const { onTitleSave, rerender } = renderDetail({
+		detail: detailWith({ title: "Pay the rent" }),
+		unsaved: { title: true, description: false },
+	});
+
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.keyDown(textbox("Title"), { key: "Enter" });
+	expect(onTitleSave).toHaveBeenCalledTimes(1);
+	expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
+
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.blur(textbox("Title"));
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
+	expect(onTitleSave).toHaveBeenLastCalledWith("Pay the rent");
+
+	rerender({ unsaved: { title: false, description: false } });
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.keyDown(textbox("Title"), { key: "Enter" });
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.blur(textbox("Title"));
+	expect(onTitleSave).toHaveBeenCalledTimes(2);
+});
+
+test("REQ-002 after a failed save, the same description is sent again; once saved it sends nothing", () => {
+	const text = "Transfer to the landlord's account and keep the confirmation.";
+	const { onDescriptionSave, rerender } = renderDetail({
+		unsaved: { title: false, description: true },
+	});
+
+	fireEvent.click(button(text));
+	fireEvent.keyDown(textbox("Description"), { key: "Enter" });
+	expect(onDescriptionSave).toHaveBeenCalledTimes(1);
+	expect(onDescriptionSave).toHaveBeenLastCalledWith(text);
+
+	fireEvent.click(button(text));
+	fireEvent.blur(textbox("Description"));
+	expect(onDescriptionSave).toHaveBeenCalledTimes(2);
+	expect(onDescriptionSave).toHaveBeenLastCalledWith(text);
+
+	rerender({ unsaved: { title: false, description: false } });
+	fireEvent.click(button(text));
+	fireEvent.keyDown(textbox("Description"), { key: "Enter" });
+	expect(onDescriptionSave).toHaveBeenCalledTimes(2);
+
+	rerender({
+		detail: detailWith({ description: null }),
+		unsaved: { title: false, description: true },
+	});
+	fireEvent.click(button("Add a description"));
+	fireEvent.blur(textbox("Description"));
+	expect(onDescriptionSave).toHaveBeenCalledTimes(3);
+	expect(onDescriptionSave).toHaveBeenLastCalledWith(null);
 });

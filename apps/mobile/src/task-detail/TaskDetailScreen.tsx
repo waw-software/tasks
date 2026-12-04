@@ -23,6 +23,7 @@ import { LabelChip } from "../ui/LabelChip";
 import { TabBarIcon } from "../ui/TabBarIcons";
 import { DeleteTaskConfirm } from "./DeleteTaskConfirm";
 import { SubtaskList } from "./SubtaskList";
+import type { TaskDetailUnsaved } from "./useTaskDetail";
 
 export type TaskDetailScreenProps = {
 	detail: TaskDetailView;
@@ -42,6 +43,7 @@ export type TaskDetailScreenProps = {
 	next: TaskView | null;
 	error?: string;
 	pending?: boolean;
+	unsaved?: TaskDetailUnsaved;
 };
 
 export function TaskDetailScreen(p: TaskDetailScreenProps): React.JSX.Element {
@@ -79,11 +81,13 @@ export function TaskDetailScreen(p: TaskDetailScreenProps): React.JSX.Element {
 				<TitleLine
 					title={detail.title}
 					completed={detail.completedAt !== null}
+					unsaved={p.unsaved?.title === true}
 					onSave={p.onTitleSave}
 					onToggle={p.onToggleCompleted}
 				/>
 				<DescriptionField
 					description={detail.description}
+					unsaved={p.unsaved?.description === true}
 					onSave={p.onDescriptionSave}
 				/>
 				<View style={styles.card}>
@@ -191,11 +195,18 @@ function MoreMenu({ onDeleteTask }: { onDeleteTask(): void }) {
 type TitleLineProps = {
 	title: string;
 	completed: boolean;
+	unsaved: boolean;
 	onSave(title: string): void;
 	onToggle(completed: boolean): void;
 };
 
-function TitleLine({ title, completed, onSave, onToggle }: TitleLineProps) {
+function TitleLine({
+	title,
+	completed,
+	unsaved,
+	onSave,
+	onToggle,
+}: TitleLineProps) {
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(title);
 	const [error, setError] = useState<string | null>(null);
@@ -218,7 +229,7 @@ function TitleLine({ title, completed, onSave, onToggle }: TitleLineProps) {
 			);
 			return;
 		}
-		if (check.title !== title) onSave(check.title);
+		if (check.title !== title || unsaved) onSave(check.title);
 		close();
 	}
 
@@ -277,6 +288,7 @@ function TitleLine({ title, completed, onSave, onToggle }: TitleLineProps) {
 
 type DescriptionFieldProps = {
 	description: string | null;
+	unsaved: boolean;
 	onSave(description: string | null): void;
 };
 
@@ -286,7 +298,11 @@ const DESCRIPTION_ERROR_TEXT = {
 	malformed: "The description has characters that cannot be saved.",
 } as const;
 
-function DescriptionField({ description, onSave }: DescriptionFieldProps) {
+function DescriptionField({
+	description,
+	unsaved,
+	onSave,
+}: DescriptionFieldProps) {
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(description ?? "");
 	const [error, setError] = useState<string | null>(null);
@@ -305,7 +321,7 @@ function DescriptionField({ description, onSave }: DescriptionFieldProps) {
 			setError(DESCRIPTION_ERROR_TEXT[check.error]);
 			return;
 		}
-		if (check.description !== description) onSave(check.description);
+		if (check.description !== description || unsaved) onSave(check.description);
 		close();
 	}
 

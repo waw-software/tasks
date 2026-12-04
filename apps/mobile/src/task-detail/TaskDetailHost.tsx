@@ -298,6 +298,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 				next={state.next}
 				{...(state.error === undefined ? {} : { error: state.error })}
 				pending={state.pending}
+				unsaved={state.unsaved}
 			/>
 			<DateSheet
 				open={screen === "due"}

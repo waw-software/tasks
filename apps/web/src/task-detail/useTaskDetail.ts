@@ -25,10 +25,16 @@ export type UseTaskDetailOptions = {
 	onUnauthorized(): Promise<void>;
 };
 
+// A field whose last save failed: the shown value is not the saved one.
+export type TaskDetailUnsaved = { title: boolean; description: boolean };
+
+const SAVED: TaskDetailUnsaved = { title: false, description: false };
+
 export type TaskDetailState = {
 	detail: TaskDetailView | null;
 	status: TaskDetailStatus;
 	error?: string;
+	unsaved: TaskDetailUnsaved;
 	next: TaskView | null;
 	pending: boolean;
 	saveTitle(title: string): void;
@@ -67,6 +73,29 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const seqs = useRef(0);
 	// Optimistic edits of saves still queued or in flight.
 	const optimistic = useRef<{ seq: number; patch: Edit }[]>([]);
+	const [unsaved, setUnsaved] = useState<TaskDetailUnsaved>(SAVED);
+
+	const pendingEdit = useCallback((field: "title" | "description"): boolean => {
+		return optimistic.current.some((e) => field in e.patch);
+	}, []);
+
+	// The edits still queued, laid over a reply.
+	const queuedEdits = useCallback((): Edit => {
+		const merged: Edit = {};
+		for (const e of optimistic.current) Object.assign(merged, e.patch);
+		return merged;
+	}, []);
+
+	// A reply replaced the shown values: a field with no edit queued is in step with the server.
+	const confirmed = useCallback((): void => {
+		setUnsaved((u) => {
+			const title = u.title && pendingEdit("title");
+			const description = u.description && pendingEdit("description");
+			return u.title === title && u.description === description
+				? u
+				: { title, description };
+		});
+	}, [pendingEdit]);
 
 	// A failed call. `gen` is the generation the call was made in: only the
 	// open task's panel state changes for it; Today is told about a 404 always.
@@ -92,6 +121,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 		setDetail(null);
 		setNext(null);
 		setError(undefined);
+		setUnsaved(SAVED);
 		setStatus("loading");
 		if (bridge === null || id === null) {
 			return () => {
@@ -157,19 +187,35 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 						const merged: Edit = {};
 						for (const e of later) Object.assign(merged, e.patch);
 						setDetail({ ...result.value, ...merged });
+						confirmed();
 					}
 					succeeded(gen);
 				} else {
+					if (current(gen) && edit !== undefined) {
+						const titleFailed = "title" in edit && !pendingEdit("title");
+						const descriptionFailed =
+							"description" in edit && !pendingEdit("description");
+						setUnsaved((u) =>
+							(u.title || !titleFailed) && (u.description || !descriptionFailed)
+								? u
+								: {
+										title: u.title || titleFailed,
+										description: u.description || descriptionFailed,
+									},
+						);
+					}
 					fail(result.error, false, gen);
 				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, confirmed, pendingEdit],
 	);
 
 	const saveTitle = useCallback(
 		(title: string): void => {
 			setDetail((d) => (d === null ? d : { ...d, title }));
+			// A new edit is shown: its own reply sets or keeps the mark.
+			setUnsaved((u) => (u.title ? { ...u, title: false } : u));
 			patchTask({ title }, { title });
 		},
 		[patchTask],
@@ -178,6 +224,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveDescription = useCallback(
 		(description: string | null): void => {
 			setDetail((d) => (d === null ? d : { ...d, description }));
+			setUnsaved((u) => (u.description ? { ...u, description: false } : u));
 			patchTask({ description }, { description });
 		},
 		[patchTask],
@@ -199,8 +246,12 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				);
 				if (result.ok) {
 					if (current(gen)) {
-						setDetail((d) => (d === null ? d : { ...d, ...result.value.task }));
+						const merged = queuedEdits();
+						setDetail((d) =>
+							d === null ? d : { ...d, ...result.value.task, ...merged },
+						);
 						setNext(completed ? result.value.next : null);
+						confirmed();
 					}
 					succeeded(gen);
 				} else {
@@ -208,7 +259,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, queuedEdits, confirmed],
 	);
 
 	// A subtask write: after an ok reply the parent is fetched again.
@@ -230,11 +281,15 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				if (!current(gen)) return;
 				const parent = await bridge.get(id, latest.current.today());
 				if (!current(gen)) return;
-				if (parent.ok) setDetail(parent.value);
-				else fail(parent.error, false, gen);
+				if (parent.ok) {
+					setDetail({ ...parent.value, ...queuedEdits() });
+					confirmed();
+				} else {
+					fail(parent.error, false, gen);
+				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, queuedEdits, confirmed],
 	);
 
 	const addSubtask = useCallback(
@@ -313,6 +368,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 			detail,
 			status,
 			...(error === undefined ? {} : { error }),
+			unsaved,
 			next,
 			pending,
 			saveTitle,
@@ -332,6 +388,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 			detail,
 			status,
 			error,
+			unsaved,
 			next,
 			pending,
 			saveTitle,

@@ -43,11 +43,23 @@ export type TaskDetailState = {
 	labels: LabelCountView[];
 	loadLabels(): void;
 	createLabel(name: string): Promise<LabelView | null>;
+	unsaved: TaskDetailUnsaved;
 };
 
 type Step = (gen: number) => Promise<void>;
 // The fields shown at once, before the save is answered.
 type Edit = { title?: string; description?: string | null };
+
+// Fields whose last save failed and whose shown value no later save replaced.
+export type TaskDetailUnsaved = { title: boolean; description: boolean };
+const SAVED: TaskDetailUnsaved = { title: false, description: false };
+
+// The queued edits laid over a reply, the later one winning.
+function mergeEdits(edits: { patch: Edit }[]): Edit {
+	const merged: Edit = {};
+	for (const e of edits) Object.assign(merged, e.patch);
+	return merged;
+}
 
 export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const { bridge, id } = o;
@@ -57,6 +69,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const [next, setNext] = useState<TaskView | null>(null);
 	const [pending, setPending] = useState(false);
 	const [labels, setLabels] = useState<LabelCountView[]>([]);
+	const [unsaved, setUnsaved] = useState<TaskDetailUnsaved>(SAVED);
 
 	const latest = useRef(o);
 	latest.current = o;
@@ -89,6 +102,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 		generation.current += 1;
 		const gen = generation.current;
 		optimistic.current = [];
+		setUnsaved(SAVED);
 		setDetail(null);
 		setNext(null);
 		setError(undefined);
@@ -137,6 +151,22 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 		return generation.current === gen;
 	}, []);
 
+	const pendingEdit = useCallback((field: "title" | "description"): boolean => {
+		return optimistic.current.some((e) => field in e.patch);
+	}, []);
+
+	// A save went through or a reply replaced the shown values: a field with no edit
+	// still queued is no longer unsaved.
+	const confirmed = useCallback((): void => {
+		setUnsaved((u) => {
+			const title = u.title && pendingEdit("title");
+			const description = u.description && pendingEdit("description");
+			return u.title === title && u.description === description
+				? u
+				: { title, description };
+		});
+	}, [pendingEdit]);
+
 	const patchTask = useCallback(
 		(taskPatch: TaskPatch, edit?: Edit): void => {
 			seqs.current += 1;
@@ -154,22 +184,35 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				optimistic.current = optimistic.current.filter((e) => e.seq !== seq);
 				if (result.ok) {
 					if (current(gen)) {
-						const merged: Edit = {};
-						for (const e of later) Object.assign(merged, e.patch);
-						setDetail({ ...result.value, ...merged });
+						setDetail({ ...result.value, ...mergeEdits(later) });
+						confirmed();
 					}
 					succeeded(gen);
 				} else {
+					if (current(gen) && edit !== undefined) {
+						setUnsaved((u) => {
+							const title =
+								u.title || ("title" in edit && !pendingEdit("title"));
+							const description =
+								u.description ||
+								("description" in edit && !pendingEdit("description"));
+							return title === u.title && description === u.description
+								? u
+								: { title, description };
+						});
+					}
 					fail(result.error, false, gen);
 				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, confirmed, pendingEdit],
 	);
 
 	const saveTitle = useCallback(
 		(title: string): void => {
 			setDetail((d) => (d === null ? d : { ...d, title }));
+			// A new edit is shown: its own reply sets or keeps the mark.
+			setUnsaved((u) => (u.title ? { ...u, title: false } : u));
 			patchTask({ title }, { title });
 		},
 		[patchTask],
@@ -178,6 +221,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 	const saveDescription = useCallback(
 		(description: string | null): void => {
 			setDetail((d) => (d === null ? d : { ...d, description }));
+			setUnsaved((u) => (u.description ? { ...u, description: false } : u));
 			patchTask({ description }, { description });
 		},
 		[patchTask],
@@ -199,8 +243,12 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				);
 				if (result.ok) {
 					if (current(gen)) {
-						setDetail((d) => (d === null ? d : { ...d, ...result.value.task }));
+						const merged = mergeEdits(optimistic.current);
+						setDetail((d) =>
+							d === null ? d : { ...d, ...result.value.task, ...merged },
+						);
 						setNext(completed ? result.value.next : null);
+						confirmed();
 					}
 					succeeded(gen);
 				} else {
@@ -208,7 +256,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, confirmed],
 	);
 
 	// A subtask write: after an ok reply the parent is fetched again.
@@ -230,11 +278,15 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 				if (!current(gen)) return;
 				const parent = await bridge.get(id, latest.current.today());
 				if (!current(gen)) return;
-				if (parent.ok) setDetail(parent.value);
-				else fail(parent.error, false, gen);
+				if (parent.ok) {
+					setDetail({ ...parent.value, ...mergeEdits(optimistic.current) });
+					confirmed();
+				} else {
+					fail(parent.error, false, gen);
+				}
 			});
 		},
-		[bridge, id, enqueue, fail, succeeded, current],
+		[bridge, id, enqueue, fail, succeeded, current, confirmed],
 	);
 
 	const addSubtask = useCallback(
@@ -331,6 +383,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 			labels,
 			loadLabels,
 			createLabel,
+			unsaved,
 		}),
 		[
 			detail,
@@ -350,6 +403,7 @@ export function useTaskDetail(o: UseTaskDetailOptions): TaskDetailState {
 			labels,
 			loadLabels,
 			createLabel,
+			unsaved,
 		],
 	);
 }

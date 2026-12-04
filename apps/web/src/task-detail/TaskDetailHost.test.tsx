@@ -301,3 +301,30 @@ test("the overlay closes on Escape unless the event was handled", () => {
 	});
 	expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+test("REQ-002 after a failed title save, Enter on the same title sends the PATCH again", async () => {
+	const bridge = fakeBridge();
+	bridge.update.mockResolvedValueOnce({ ok: false, error: "unreachable" });
+	renderHost(1440, { bridge });
+	await panel();
+
+	fireEvent.click(button("Pay rent"));
+	fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+		target: { value: "Pay the rent" },
+	});
+	fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), {
+		key: "Enter",
+	});
+	await screen.findByText("Couldn't save. Check the connection and try again.");
+
+	fireEvent.click(button("Pay the rent"));
+	fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), {
+		key: "Enter",
+	});
+	await waitFor(() => expect(bridge.update).toHaveBeenCalledTimes(2));
+	expect(bridge.update).toHaveBeenLastCalledWith(
+		payRentDetail.id,
+		{ title: "Pay the rent" },
+		DETAIL_TODAY,
+	);
+});

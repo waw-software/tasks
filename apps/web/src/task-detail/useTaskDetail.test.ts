@@ -438,3 +438,374 @@ test("labels load only on request and a created label is added", async () => {
 	});
 	expect(failed).toBeNull();
 });
+
+const NONE = { title: false, description: false };
+
+test("REQ-002 a failed title save marks the title unsaved; a later success clears it", async () => {
+	const fake = fakeBridge();
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	expect(hook.result.current.unsaved).toEqual(NONE);
+
+	act(() => {
+		hook.result.current.saveTitle("Pay the rent");
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.unsaved).toEqual({
+		title: true,
+		description: false,
+	});
+
+	act(() => {
+		hook.result.current.saveTitle("Pay the rent");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(fake.update.fn.mock.calls[1]).toEqual([
+		PARENT,
+		{ title: "Pay the rent" },
+		DETAIL_TODAY,
+	]);
+	await waitFor(() => expect(hook.result.current.unsaved).toEqual(NONE));
+	expect(hook.result.current.error).toBeUndefined();
+});
+
+test("REQ-002 a failed description save marks the description unsaved; a later success clears it", async () => {
+	const fake = fakeBridge();
+	fake.update.queue.push(
+		{ ok: false, error: "unreachable" },
+		{ ok: true, value: detailWith({ description: "New text" }) },
+	);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	expect(hook.result.current.unsaved).toEqual(NONE);
+
+	act(() => {
+		hook.result.current.saveDescription("New text");
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.unsaved).toEqual({
+		title: false,
+		description: true,
+	});
+
+	act(() => {
+		hook.result.current.saveDescription("New text");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(fake.update.fn.mock.calls[1]).toEqual([
+		PARENT,
+		{ description: "New text" },
+		DETAIL_TODAY,
+	]);
+	await waitFor(() => expect(hook.result.current.unsaved).toEqual(NONE));
+	expect(hook.result.current.error).toBeUndefined();
+});
+
+test("REQ-002 an older failure under a queued edit of the same field leaves it unmarked; a later failure marks it", async () => {
+	const fake = fakeBridge();
+	const first = deferred<TaskDetailView>();
+	const second = deferred<TaskDetailView>();
+	fake.update.queue.push(first, second);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("A");
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		first.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+
+	await act(async () => {
+		second.resolve({ ok: true, value: detailWith({ title: "B" }) });
+	});
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	act(() => {
+		hook.result.current.saveTitle("C");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+});
+
+test("REQ-002 a queued later edit that fails is marked unsaved", async () => {
+	const fake = fakeBridge();
+	const first = deferred<TaskDetailView>();
+	const second = deferred<TaskDetailView>();
+	fake.update.queue.push(first, second);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("A");
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		first.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+	expect(hook.result.current.detail?.title).toBe("B");
+
+	await act(async () => {
+		second.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+	expect(hook.result.current.detail?.title).toBe("B");
+});
+
+test("REQ-002 a new edit after a failed save is not marked while it is pending", async () => {
+	const fake = fakeBridge();
+	const reply = deferred<TaskDetailView>();
+	fake.update.queue.push({ ok: false, error: "unreachable" }, reply);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("A");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+
+	act(() => {
+		hook.result.current.saveTitle("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+	expect(hook.result.current.detail?.title).toBe("B");
+
+	await act(async () => {
+		reply.resolve({ ok: true, value: detailWith({ title: "B" }) });
+	});
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved?.title).toBe(false);
+});
+
+test("REQ-002 a new description edit after a failed save is not marked while it is pending", async () => {
+	const fake = fakeBridge();
+	const reply = deferred<TaskDetailView>();
+	fake.update.queue.push({ ok: false, error: "unreachable" }, reply);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveDescription("A");
+	});
+	await waitFor(() =>
+		expect(hook.result.current.unsaved?.description).toBe(true),
+	);
+
+	act(() => {
+		hook.result.current.saveDescription("B");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(2));
+	expect(hook.result.current.unsaved?.description).toBe(false);
+	expect(hook.result.current.detail?.description).toBe("B");
+
+	await act(async () => {
+		reply.resolve({ ok: true, value: detailWith({ description: "B" }) });
+	});
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved?.description).toBe(false);
+});
+
+test("REQ-002 a write that replaces the title clears unsaved; a failed priority save marks nothing", async () => {
+	const fake = fakeBridge();
+	const hook = mount(fake.bridge);
+	await ready(hook);
+
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	act(() => {
+		hook.result.current.savePatch({ priority: 1 });
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.unsaved).toEqual(NONE);
+
+	async function failTitle() {
+		fake.update.queue.push({ ok: false, error: "unreachable" });
+		act(() => {
+			hook.result.current.saveTitle("X");
+		});
+		await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+		await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	}
+
+	await failTitle();
+	act(() => {
+		hook.result.current.savePatch({ priority: 1 });
+	});
+	await waitFor(() => expect(hook.result.current.unsaved).toEqual(NONE));
+	expect(hook.result.current.detail?.title).toBe("Pay rent");
+
+	await failTitle();
+	act(() => {
+		hook.result.current.toggleCompleted(true);
+	});
+	await waitFor(() => expect(hook.result.current.unsaved).toEqual(NONE));
+	expect(hook.result.current.detail?.title).toBe("Pay rent");
+
+	await failTitle();
+	act(() => {
+		hook.result.current.addSubtask("Call");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved).toEqual(NONE));
+	expect(hook.result.current.detail?.title).toBe("Pay rent");
+});
+
+test("REQ-002 a subtask write whose reload fails keeps the title unsaved", async () => {
+	const fake = fakeBridge();
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	act(() => {
+		hook.result.current.saveTitle("X");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+
+	fake.get.queue.push({ ok: false, error: "unreachable" });
+	act(() => {
+		hook.result.current.addSubtask("Call");
+	});
+	await waitFor(() => expect(fake.get.fn).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved?.title).toBe(true);
+	expect(hook.result.current.detail?.title).toBe("X");
+});
+
+test("REQ-002 a title edit queued behind a completion survives its reply and is marked when its save fails", async () => {
+	const fake = fakeBridge();
+	const completion = deferred<CompletionView>();
+	const save = deferred<TaskDetailView>();
+	fake.complete.queue.push(completion);
+	fake.update.queue.push(save);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.toggleCompleted(true);
+		hook.result.current.saveTitle("Queued");
+	});
+	await waitFor(() => expect(fake.complete.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		completion.resolve({
+			ok: true,
+			value: {
+				task: { ...payRentDetail, completedAt: COMPLETED_AT },
+				next: null,
+			},
+		});
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	expect(hook.result.current.detail?.title).toBe("Queued");
+
+	await act(async () => {
+		save.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.detail?.title).toBe("Queued");
+	expect(hook.result.current.unsaved?.title).toBe(true);
+});
+
+test("REQ-002 a title edit queued behind a subtask write survives the reload", async () => {
+	const fake = fakeBridge();
+	const added = deferred<typeof payRentDetail>();
+	const save = deferred<TaskDetailView>();
+	fake.addSubtask.queue.push(added);
+	fake.update.queue.push(save);
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.addSubtask("Call");
+		hook.result.current.saveTitle("Queued");
+	});
+	await waitFor(() => expect(fake.addSubtask.fn).toHaveBeenCalledTimes(1));
+	await act(async () => {
+		added.resolve({
+			ok: true,
+			value: { ...payRentDetail, id: SUB, title: "Call", parentId: PARENT },
+		});
+	});
+	await waitFor(() => expect(fake.get.fn).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	expect(hook.result.current.detail?.title).toBe("Queued");
+
+	await act(async () => {
+		save.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.error).toBe(SAVE_ERROR_TEXT));
+	expect(hook.result.current.detail?.title).toBe("Queued");
+	expect(hook.result.current.unsaved?.title).toBe(true);
+});
+
+test("REQ-002 an unauthorized title save marks the title unsaved", async () => {
+	const fake = fakeBridge();
+	fake.update.queue.push({ ok: false, error: "unauthorized" });
+	const hook = mount(fake.bridge);
+	await ready(hook);
+	act(() => {
+		hook.result.current.saveTitle("New");
+	});
+	await waitFor(() => expect(hook.onUnauthorized).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+	expect(hook.result.current.error).toBeUndefined();
+});
+
+test("REQ-002 a failed save of a closed task does not mark the next one", async () => {
+	const OTHER = "00000000-0000-4000-8000-0000000000c1";
+	const fake = fakeBridge();
+	const save = deferred<TaskDetailView>();
+	fake.update.queue.push(save);
+	const hook = renderHook(
+		(props: { id: string | null }) =>
+			useTaskDetail({
+				bridge: fake.bridge,
+				id: props.id,
+				today: () => DETAIL_TODAY,
+				onChanged: vi.fn<() => void>(),
+				onUnauthorized: async () => {},
+			}),
+		{ initialProps: { id: PARENT as string | null } },
+	);
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	act(() => {
+		hook.result.current.saveTitle("A");
+	});
+	await waitFor(() => expect(fake.update.fn).toHaveBeenCalledTimes(1));
+	hook.rerender({ id: OTHER });
+	await waitFor(() => expect(fake.get.fn).toHaveBeenCalledTimes(2));
+	await act(async () => {
+		save.resolve({ ok: false, error: "unreachable" });
+	});
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	await waitFor(() => expect(hook.result.current.pending).toBe(false));
+	expect(hook.result.current.unsaved).toEqual(NONE);
+});
+
+test("REQ-002 opening another task clears the unsaved marks", async () => {
+	const OTHER = "00000000-0000-4000-8000-0000000000c1";
+	const fake = fakeBridge();
+	fake.update.queue.push({ ok: false, error: "unreachable" });
+	const hook = renderHook(
+		(props: { id: string | null }) =>
+			useTaskDetail({
+				bridge: fake.bridge,
+				id: props.id,
+				today: () => DETAIL_TODAY,
+				onChanged: vi.fn<() => void>(),
+				onUnauthorized: async () => {},
+			}),
+		{ initialProps: { id: PARENT as string | null } },
+	);
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	act(() => {
+		hook.result.current.saveTitle("X");
+	});
+	await waitFor(() => expect(hook.result.current.unsaved?.title).toBe(true));
+
+	hook.rerender({ id: OTHER });
+	await waitFor(() => expect(fake.get.fn).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(hook.result.current.status).toBe("ready"));
+	expect(hook.result.current.unsaved).toEqual(NONE);
+});
