@@ -1,9 +1,23 @@
 import type { TaskDetailView, TaskView } from "@waw/api-contract/today";
-import { dueText, priorityText, repeatFooter } from "@waw/api-contract/today";
+import {
+	checkTaskDescription,
+	checkTaskTitle,
+	dueText,
+	priorityText,
+	repeatFooter,
+} from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import {
+	Pressable,
+	ScrollView,
+	StyleSheet,
+	Text,
+	TextInput,
+	View,
+} from "react-native";
 import { fontFamilies } from "../fonts";
+import { TITLE_ERROR_TEXT } from "../quick-add/useQuickAdd";
 import { Checkbox } from "../ui/Checkbox";
 import { LabelChip } from "../ui/LabelChip";
 import { TabBarIcon } from "../ui/TabBarIcons";
@@ -181,7 +195,33 @@ type TitleLineProps = {
 	onToggle(completed: boolean): void;
 };
 
-function TitleLine({ title, completed, onToggle }: TitleLineProps) {
+function TitleLine({ title, completed, onSave, onToggle }: TitleLineProps) {
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState(title);
+	const [error, setError] = useState<string | null>(null);
+	const live = useRef(false);
+
+	function close() {
+		live.current = false;
+		setEditing(false);
+		setError(null);
+	}
+
+	function commit() {
+		if (!live.current) return;
+		const check = checkTaskTitle(draft);
+		if (!check.ok) {
+			setError(
+				check.error === "blank"
+					? "Title can't be empty."
+					: TITLE_ERROR_TEXT[check.error],
+			);
+			return;
+		}
+		if (check.title !== title) onSave(check.title);
+		close();
+	}
+
 	return (
 		<View style={styles.titleLine}>
 			<Checkbox
@@ -190,18 +230,46 @@ function TitleLine({ title, completed, onToggle }: TitleLineProps) {
 				onCheckedChange={onToggle}
 			/>
 			<View style={styles.spacer}>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel={title}
-					style={styles.titleButton}
-				>
-					<Text
-						accessibilityRole="header"
-						style={[styles.title, completed && styles.struck]}
+				{editing ? (
+					<>
+						<TextInput
+							accessibilityLabel="Title"
+							autoFocus
+							value={draft}
+							onChangeText={setDraft}
+							submitBehavior="submit"
+							returnKeyType="done"
+							onSubmitEditing={commit}
+							onBlur={commit}
+							onAccessibilityEscape={close}
+							style={[styles.field, styles.title]}
+						/>
+						{error !== null && (
+							<Text accessibilityRole="alert" style={styles.fieldError}>
+								{error}
+							</Text>
+						)}
+					</>
+				) : (
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={title}
+						onPress={() => {
+							setDraft(title);
+							setError(null);
+							live.current = true;
+							setEditing(true);
+						}}
+						style={styles.titleButton}
 					>
-						{title}
-					</Text>
-				</Pressable>
+						<Text
+							accessibilityRole="header"
+							style={[styles.title, completed && styles.struck]}
+						>
+							{title}
+						</Text>
+					</Pressable>
+				)}
 			</View>
 		</View>
 	);
@@ -212,11 +280,67 @@ type DescriptionFieldProps = {
 	onSave(description: string | null): void;
 };
 
-function DescriptionField({ description }: DescriptionFieldProps) {
+const DESCRIPTION_ERROR_TEXT = {
+	"too-long": "The description is too long. Use at most 10,000 characters.",
+	"control-character": "The description has characters that cannot be saved.",
+	malformed: "The description has characters that cannot be saved.",
+} as const;
+
+function DescriptionField({ description, onSave }: DescriptionFieldProps) {
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState(description ?? "");
+	const [error, setError] = useState<string | null>(null);
+	const live = useRef(false);
+
+	function close() {
+		live.current = false;
+		setEditing(false);
+		setError(null);
+	}
+
+	function commit() {
+		if (!live.current) return;
+		const check = checkTaskDescription(draft);
+		if (!check.ok) {
+			setError(DESCRIPTION_ERROR_TEXT[check.error]);
+			return;
+		}
+		if (check.description !== description) onSave(check.description);
+		close();
+	}
+
+	if (editing) {
+		return (
+			<View style={styles.descriptionEdit}>
+				<TextInput
+					accessibilityLabel="Description"
+					autoFocus
+					multiline
+					value={draft}
+					onChangeText={setDraft}
+					onBlur={commit}
+					onAccessibilityEscape={close}
+					style={[styles.field, styles.descriptionInput]}
+				/>
+				{error !== null && (
+					<Text accessibilityRole="alert" style={styles.fieldError}>
+						{error}
+					</Text>
+				)}
+			</View>
+		);
+	}
+
 	return (
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={description ?? "Add a description"}
+			onPress={() => {
+				setDraft(description ?? "");
+				setError(null);
+				live.current = true;
+				setEditing(true);
+			}}
 			style={styles.description}
 		>
 			<Text style={styles.descriptionText}>
@@ -330,6 +454,27 @@ const styles = StyleSheet.create({
 	},
 	struck: { textDecorationLine: "line-through" },
 	description: { minHeight: 44, paddingLeft: 44, justifyContent: "center" },
+	descriptionEdit: { paddingLeft: 44, gap: 4 },
+	descriptionInput: {
+		minHeight: 88,
+		textAlignVertical: "top",
+		paddingVertical: 10,
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMax,
+	},
+	field: {
+		minHeight: theme.size.touchTarget,
+		paddingHorizontal: theme.space.inputInline,
+		borderWidth: theme.size.controlBorder,
+		borderRadius: theme.radius.input,
+		borderColor: theme.color["border-strong"],
+		color: theme.color.ink,
+	},
+	fieldError: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.meta,
+		color: theme.color["accent-text"],
+	},
 	descriptionText: {
 		fontFamily: fontFamilies.bodyRegular,
 		fontSize: theme.type.bodyMax,
