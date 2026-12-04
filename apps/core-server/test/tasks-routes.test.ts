@@ -1321,6 +1321,8 @@ describe("task write routes", () => {
 		["description ''", { description: "" }, "description"],
 		["labels", { labels: ["money"] }, "labels"],
 		["dueDate", { dueDate: "2026-12-01" }, "dueDate"],
+		["dueTime", { dueTime: "09:00" }, "dueTime"],
+		["recurrence", { recurrence: "FREQ=DAILY" }, "recurrence"],
 	])("REQ-002 a subtask with %s is 400", async (_name, extra, key) => {
 		const { db, statements, seed } = completionDb();
 		seed(taskId);

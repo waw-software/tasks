@@ -109,6 +109,14 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 			if (!checked.ok) {
 				return reply.code(400).send(badRequest(TITLE_MESSAGES[checked.error]));
 			}
+			if (parentId !== undefined) {
+				const present = SUBTASK_KEYS.find((key) => key in request.body);
+				if (present !== undefined) {
+					return reply
+						.code(400)
+						.send(badRequest(`body/${present} is not allowed on a subtask`));
+				}
+			}
 			if (dueDate !== undefined && !isCalendarDate(dueDate)) {
 				return reply
 					.code(400)
@@ -136,14 +144,6 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 				return reply
 					.code(400)
 					.send(badRequest(DESCRIPTION_MESSAGES[description.error]));
-			}
-			if (parentId !== undefined) {
-				const present = SUBTASK_KEYS.find((key) => key in request.body);
-				if (present !== undefined) {
-					return reply
-						.code(400)
-						.send(badRequest(`body/${present} is not allowed on a subtask`));
-				}
 			}
 			const result = await createTaskFull(db, {
 				title: checked.title,

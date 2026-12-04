@@ -656,6 +656,28 @@ describe("task detail routes", () => {
 		expect(writes(statements)).toEqual([]);
 	});
 
+	it.each(["dueDate", "dueTime", "recurrence"])(
+		"PATCH %s '' is 400 and writes nothing",
+		async (key) => {
+			const { db, seed, statements } = detailDb();
+			seed(taskId);
+
+			const res = await send(
+				await start(db),
+				"PATCH",
+				`/tasks/${taskId}?date=${DATE}`,
+				bearer,
+				{ [key]: "" },
+			);
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toStrictEqual(
+				badRequest(`body/${key} must not be empty`),
+			);
+			expect(writes(statements)).toEqual([]);
+		},
+	);
+
 	it("PATCH raw type mismatch (priority '1') is 400", async () => {
 		const { db, seed, statements } = detailDb();
 		seed(taskId);

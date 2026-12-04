@@ -77,7 +77,12 @@ export const bodyErrors: preHandlerAsyncHookHandler = async (
 	}
 };
 
-export type FieldType = "string" | "number" | "string-or-null" | "label-names";
+export type FieldType =
+	| "string"
+	| "number"
+	| "string-or-null"
+	| "nonempty-string-or-null"
+	| "label-names";
 
 // ajv coerces types (123 → "123", true → 1) and strips unknown keys; the raw JSON types
 // are checked first. A body that is not an object is left to the schema.
@@ -123,6 +128,11 @@ function typeMessage(
 			return typeof value === "string" || value === null
 				? null
 				: `body/${name} must be string or null`;
+		case "nonempty-string-or-null":
+			if (value === "") return `body/${name} must not be empty`;
+			return typeof value === "string" || value === null
+				? null
+				: `body/${name} must be string or null`;
 		case "label-names": {
 			if (!Array.isArray(value)) return `body/${name} must be array`;
 			for (const [index, item] of value.entries()) {
@@ -152,9 +162,9 @@ export const POST_FIELDS = [
 export const PATCH_FIELDS = [
 	["title", "string"],
 	["description", "string-or-null"],
-	["dueDate", "string-or-null"],
-	["dueTime", "string-or-null"],
-	["recurrence", "string-or-null"],
+	["dueDate", "nonempty-string-or-null"],
+	["dueTime", "nonempty-string-or-null"],
+	["recurrence", "nonempty-string-or-null"],
 	["priority", "number"],
 	["labels", "label-names"],
 ] as const;
