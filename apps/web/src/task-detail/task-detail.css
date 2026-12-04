@@ -56,6 +56,15 @@
 	outline-offset: var(--waw-focus-offset);
 }
 
+/* Only while open: any other display would show a closed dialog. */
+.waw-detail-overlay[open] {
+	display: flex;
+}
+
+.waw-detail-overlay::backdrop {
+	background: var(--waw-scrim);
+}
+
 .waw-task-detail-menu {
 	position: absolute;
 	top: 100%;
