@@ -8,7 +8,6 @@ import * as schema from "../src/db/schema.js";
 import { tasks } from "../src/db/schema.js";
 import { firstOccurrence } from "../src/quick-add/recurrence.js";
 import {
-	createTask,
 	createTaskFull,
 	deleteTask,
 	getTaskDetail,
@@ -18,43 +17,6 @@ import {
 } from "../src/tasks/task-store.js";
 
 const taskId = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e15";
-
-const row = {
-	id: taskId,
-	title: "Buy milk",
-	priority: 2,
-	dueDate: "2026-11-30",
-	completedAt: null,
-	createdAt: new Date("2026-11-29T10:00:00.000Z"),
-	updatedAt: new Date("2026-11-29T10:00:00.000Z"),
-};
-
-/** A database that records what is written and which rows are targeted; every query returns `result`. */
-function fakeDb(result: () => Promise<unknown[]>) {
-	const inserted: unknown[] = [];
-	const updates: Record<string, unknown>[] = [];
-	const conditions: unknown[] = [];
-	const db = {
-		insert: () => ({
-			values: (values: unknown) => {
-				inserted.push(values);
-				return { returning: result };
-			},
-		}),
-		update: () => ({
-			set: (values: Record<string, unknown>) => {
-				updates.push(values);
-				return {
-					where: (condition: unknown) => {
-						conditions.push(condition);
-						return { returning: result };
-					},
-				};
-			},
-		}),
-	} as unknown as AppDb;
-	return { db, inserted, updates, conditions };
-}
 
 type Statement = { text: string; params: unknown[] };
 type Rows = Record<string, unknown>[];
@@ -262,29 +224,35 @@ async function update(
 }
 
 describe("task store", () => {
-	it("REQ-004 createTask stores title, due date and priority 4 by default", async () => {
-		const { db, inserted } = fakeDb(async () => [row]);
+	it("REQ-004 createTaskFull stores title, due date and priority 4 by default", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				inserted: taskRow({
+					title: "Buy milk",
+					dueDate: "2026-11-30",
+					priority: 2,
+				}),
+			}),
+		);
 
-		const task = await createTask(db, {
+		const task = await createTaskFull(db, {
+			...subtaskDefaults,
 			title: "Buy milk",
 			dueDate: "2026-11-30",
-			dueTime: null,
-			recurrence: null,
 			priority: 2,
 		});
 
-		expect(inserted).toStrictEqual([
-			{
-				id: expect.stringMatching(
-					/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-				),
-				title: "Buy milk",
-				dueDate: "2026-11-30",
-				dueTime: null,
-				recurrence: null,
-				priority: 2,
-			},
-		]);
+		const insert = tasksInsert(statements);
+		expect(insert && insertOf(insert)).toMatchObject({
+			id: expect.stringMatching(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+			),
+			title: "Buy milk",
+			due_date: "2026-11-30",
+			due_time: null,
+			recurrence: null,
+			priority: 2,
+		});
 		expect(task).toStrictEqual({
 			id: taskId,
 			title: "Buy milk",
@@ -303,12 +271,21 @@ describe("task store", () => {
 		expect(tasks.priority.notNull).toBe(true);
 	});
 
-	it("REQ-005 createTask stores dueTime and recurrence", async () => {
-		const timed = fakeDb(async () => [
-			{ ...row, dueTime: "09:00:00", recurrence: "FREQ=DAILY" },
-		]);
+	it("REQ-005 createTaskFull stores dueTime and recurrence", async () => {
+		const timed = sqlDb(
+			world({
+				inserted: taskRow({
+					title: "Buy milk",
+					dueDate: "2026-11-30",
+					priority: 2,
+					dueTime: "09:00:00",
+					recurrence: "FREQ=DAILY",
+				}),
+			}),
+		);
 
-		const task = await createTask(timed.db, {
+		const task = await createTaskFull(timed.db, {
+			...subtaskDefaults,
 			title: "Buy milk",
 			dueDate: "2026-11-30",
 			dueTime: "09:00",
@@ -316,19 +293,15 @@ describe("task store", () => {
 			priority: 2,
 		});
 
-		expect(timed.inserted).toStrictEqual([
-			{
-				id: expect.stringMatching(
-					/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-				),
-				title: "Buy milk",
-				dueDate: "2026-11-30",
-				dueTime: "09:00",
-				recurrence: "FREQ=DAILY",
-				recurrenceAnchor: "2026-11-30",
-				priority: 2,
-			},
-		]);
+		const timedInsert = tasksInsert(timed.statements);
+		expect(timedInsert && insertOf(timedInsert)).toMatchObject({
+			title: "Buy milk",
+			due_date: "2026-11-30",
+			due_time: "09:00",
+			recurrence: "FREQ=DAILY",
+			recurrence_anchor: "2026-11-30",
+			priority: 2,
+		});
 		expect(task).toStrictEqual({
 			id: taskId,
 			title: "Buy milk",
@@ -344,36 +317,42 @@ describe("task store", () => {
 			subtasks: { done: 0, total: 0 },
 		});
 
-		const untimed = fakeDb(async () => [
-			{ ...row, dueTime: null, recurrence: null },
-		]);
+		const untimed = sqlDb(
+			world({
+				inserted: taskRow({
+					title: "Buy milk",
+					dueDate: "2026-11-30",
+					priority: 2,
+				}),
+			}),
+		);
 
-		const plain = await createTask(untimed.db, {
+		const plain = await createTaskFull(untimed.db, {
+			...subtaskDefaults,
 			title: "Buy milk",
 			dueDate: "2026-11-30",
-			dueTime: null,
-			recurrence: null,
 			priority: 2,
 		});
 
-		expect(plain.dueTime).toBeNull();
-		expect(plain.recurrence).toBeNull();
+		expect("refused" in plain).toBe(false);
+		expect(plain).toMatchObject({ dueTime: null, recurrence: null });
 	});
 
 	it("a failing query throws a message without parameters", async () => {
-		const { db } = fakeDb(async () => {
-			throw Object.assign(
-				new Error('Failed query: insert into "tasks"\nparams: Secret plan'),
-				{ cause: { code: "23514" } },
-			);
+		const { db } = sqlDb((s) => {
+			if (/^insert into "tasks"/.test(s.text)) {
+				throw Object.assign(
+					new Error('Failed query: insert into "tasks"\nparams: Secret plan'),
+					{ code: "23514" },
+				);
+			}
+			return [];
 		});
 
 		await expect(
-			createTask(db, {
+			createTaskFull(db, {
+				...subtaskDefaults,
 				title: "Secret plan",
-				dueDate: null,
-				dueTime: null,
-				recurrence: null,
 				priority: 1,
 			}),
 		).rejects.toThrow(/^task query failed \(23514\)$/);
@@ -578,21 +557,23 @@ describe("task store, task detail", () => {
 		});
 	});
 
-	it("a BYDAY rule with no date on the pattern before 9999-12-31 throws and writes nothing", async () => {
+	it("REQ-003 a BYDAY rule with no date before 9999-12-31 is refused and writes nothing", async () => {
 		expect(firstOccurrence("FREQ=WEEKLY;BYDAY=MO", "9999-12-31")).toBeNull();
 		const { db, statements } = sqlDb(
 			world({ rows: { [taskId]: taskRow({ dueDate: "9999-12-31" }) } }),
 		);
 
-		await expect(
-			updateTask(
-				db,
-				taskId,
-				{ recurrence: "FREQ=WEEKLY;BYDAY=MO" },
-				"2026-12-01",
-			),
-		).rejects.toThrow("recurrence has no date on or after the due date");
+		const result = await updateTask(
+			db,
+			taskId,
+			{ recurrence: "FREQ=WEEKLY;BYDAY=MO" },
+			"2026-12-01",
+		);
 
+		expect(result).toEqual({
+			refused: "rule-has-no-date",
+			field: "recurrence",
+		});
 		expect(writes(statements)).toEqual([]);
 		expect(statements.map((s) => s.text)).toContain("rollback");
 	});
@@ -657,30 +638,7 @@ describe("task store, task detail", () => {
 		expect(writes(second.statements)).toEqual([]);
 	});
 
-	it("REQ-003 AC-13 createTask and createTaskFull with recurrence set recurrence_anchor = dueDate", async () => {
-		const chain = fakeDb(async () => [
-			{
-				...row,
-				dueDate: "2026-12-01",
-				dueTime: null,
-				recurrence: "FREQ=DAILY",
-				recurrenceAnchor: "2026-12-01",
-			},
-		]);
-
-		await createTask(chain.db, {
-			title: "Buy milk",
-			dueDate: "2026-12-01",
-			dueTime: null,
-			recurrence: "FREQ=DAILY",
-			priority: 2,
-		});
-
-		expect(chain.inserted[0]).toMatchObject({
-			recurrence: "FREQ=DAILY",
-			recurrenceAnchor: "2026-12-01",
-		});
-
+	it("REQ-003 AC-13 createTaskFull with recurrence sets recurrence_anchor = dueDate", async () => {
 		const full = sqlDb(
 			world({
 				inserted: taskRow({
@@ -1028,6 +986,29 @@ describe("task store, task detail", () => {
 		const withDeleted = await getTaskDetail(gone.db, P, "2027-02-10");
 
 		expect(withDeleted?.nextDueDate).toBe("2027-02-28");
+	});
+
+	it("REQ-003 AC-13 getTaskDetail nextDueDate is null when the kept next occurrence has no due date", async () => {
+		const N = "44444444-4444-4444-8444-444444444444";
+		const open = taskRow({
+			id: P,
+			dueDate: "2027-01-31",
+			recurrence: "FREQ=MONTHLY",
+			recurrenceAnchor: "2027-01-31",
+			nextOccurrenceId: N,
+		});
+		const { db } = sqlDb(
+			world({
+				rows: {
+					[P]: open,
+					[N]: taskRow({ id: N, dueDate: null }),
+				},
+			}),
+		);
+
+		const detail = await getTaskDetail(db, P, "2027-02-10");
+
+		expect(detail?.nextDueDate).toBeNull();
 	});
 
 	it("REQ-003 AC-13 getTaskDetail nextDueDate is null for a plain, a completed and a subtask row", async () => {

@@ -23,6 +23,15 @@ const COMPLETED = new Date("2026-11-29T11:00:00.000Z");
 const uuid =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const bearer = { authorization: `Bearer ${deviceToken}` };
+const labelOne = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+/** Fastify's own validation error, which every route 400 of the task routes follows. */
+const invalid = (message: string) => ({
+	statusCode: 400,
+	code: "FST_ERR_VALIDATION",
+	error: "Bad Request",
+	message,
+});
 
 type Row = Record<string, unknown> & { completedAt: Date | null };
 
@@ -41,7 +50,10 @@ function fakeDb() {
 			return Promise.resolve([{ id: deviceId }]);
 		},
 	};
+	// A write goes through db.transaction: the same recording writer is its transaction.
+	const transaction = (fn: (tx: unknown) => unknown) => fn(writer);
 	const writer = {
+		transaction,
 		select: () => query,
 		insert: () => ({
 			values: (values: Record<string, unknown>) => {
@@ -171,15 +183,24 @@ const NOW = "2026-11-29T11:00:00.000Z";
  * A real drizzle database over a fake pg client that knows one device token and a small world
  * of task rows: it answers selects by their text, applies updates to the rows and stores inserts.
  */
-function completionDb() {
+function completionDb(labelRows: Record<string, unknown>[] = []) {
 	const counts = { lookups: 0 };
 	const statements: Statement[] = [];
 	const completions: ("set" | "clear")[] = [];
 	const rows: TaskRows = {};
+	let labelSelects = 0;
 	const respond = ({ text, params }: Statement): Record<string, unknown>[] => {
 		if (/^select .*from "device_tokens"/s.test(text)) {
 			counts.lookups += 1;
 			return [{ id: deviceId }];
+		}
+		if (/^select .*from "labels"/s.test(text)) {
+			if (/count\(/.test(text)) {
+				return [{ count: 0 }];
+			}
+			// The first look finds no label; the look after the insert finds `labelRows`.
+			labelSelects += 1;
+			return labelSelects === 1 ? [] : labelRows;
 		}
 		if (/^select .*from "tasks"/s.test(text)) {
 			if (/group by|order by .*position|"parent_id" = \$1/s.test(text)) {
@@ -271,6 +292,30 @@ describe("task write routes", () => {
 		});
 	}
 
+	function send(
+		target: FastifyInstance,
+		method: "GET" | "PATCH" | "DELETE",
+		url: string,
+		headers: Record<string, string>,
+		payload?: string | object,
+	) {
+		return target.inject({
+			method,
+			url,
+			remoteAddress: "127.0.0.1",
+			headers: { host, ...headers },
+			...(payload === undefined ? {} : { payload }),
+		});
+	}
+
+	/** The last row a create inserted into tasks, as { column: value } with camel-case keys. */
+	function createdRow(statements: Statement[]) {
+		const insert = statements
+			.filter((s) => /^insert into "tasks"/.test(s.text))
+			.at(-1);
+		return insert ? insertOf(insert) : undefined;
+	}
+
 	it("REQ-004 POST /tasks 201 with priority 4 and dueDate null by default, title trimmed", async () => {
 		const { db, inserted } = fakeDb();
 		const target = await start(db);
@@ -302,6 +347,9 @@ describe("task write routes", () => {
 			dueTime: null,
 			recurrence: null,
 			priority: 4,
+			description: null,
+			parentId: null,
+			recurrenceAnchor: null,
 		});
 
 		const planned = await post(target, "/tasks", bearer, {
@@ -462,11 +510,14 @@ describe("task write routes", () => {
 
 		expect(res.statusCode).toBe(201);
 		expect(Object.keys(inserted[0] ?? {}).sort()).toEqual([
+			"description",
 			"dueDate",
 			"dueTime",
 			"id",
+			"parentId",
 			"priority",
 			"recurrence",
+			"recurrenceAnchor",
 			"title",
 		]);
 		expect(inserted[0]?.id).not.toBe(sentId);
@@ -474,17 +525,26 @@ describe("task write routes", () => {
 		expect(res.json().completedAt).toBeNull();
 	});
 
-	it("REQ-004 a 5 KB body is 413", async () => {
+	it("REQ-004 a 60 KB body is 201, 65 KB+ is 413", async () => {
 		const { db, counts, inserted, updates } = fakeDb();
 		const target = await start(db);
 		const headers = { ...bearer, "content-type": "application/json" };
+		// 10,000 é written as é escapes: 60 KB on the wire, 10,000 characters decoded.
+		const escaped = `{"title":"Long","description":"${"\\u00e9".repeat(10_000)}"}`;
+		const oversized = `{"title":"Long","description":"${"a".repeat(65_536)}"}`;
 
-		const create = await post(
-			target,
-			"/tasks",
-			headers,
-			JSON.stringify({ title: "a".repeat(5000) }),
-		);
+		expect(Buffer.byteLength(escaped)).toBeGreaterThan(60_000);
+		expect(Buffer.byteLength(escaped)).toBeLessThan(65_536);
+		expect(Buffer.byteLength(oversized)).toBeGreaterThan(65_536);
+
+		const accepted = await post(target, "/tasks", headers, escaped);
+
+		expect(accepted.statusCode).toBe(201);
+		expect(accepted.json().description).toBe("é".repeat(10_000));
+		expect(inserted[0]?.description).toBe("é".repeat(10_000));
+		const lookups = counts.lookups;
+
+		const create = await post(target, "/tasks", headers, oversized);
 
 		expect(create.statusCode).toBe(413);
 		for (const action of ["complete", "uncomplete"]) {
@@ -497,8 +557,9 @@ describe("task write routes", () => {
 
 			expect(res.statusCode, action).toBe(413);
 		}
-		expect(counts.lookups).toBe(0);
-		expect(inserted).toEqual([]);
+		// The refused bodies reach neither the token lookup nor the store.
+		expect(counts.lookups).toBe(lookups);
+		expect(inserted).toHaveLength(1);
 		expect(updates).toEqual([]);
 	});
 
@@ -883,6 +944,9 @@ describe("task write routes", () => {
 			dueTime: null,
 			recurrence: null,
 			priority: 4,
+			description: null,
+			parentId: null,
+			recurrenceAnchor: null,
 		});
 	});
 
@@ -1183,6 +1247,316 @@ describe("task write routes", () => {
 				message: expect.stringMatching(message),
 			});
 			expect(inserted).toHaveLength(0);
+		},
+	);
+
+	it("REQ-002 POST /tasks with description, labels, parentId", async () => {
+		const { db, statements, seed } = completionDb([
+			{ id: labelOne, name: "Money", color: "green" },
+		]);
+		const target = await start(db);
+
+		const top = await post(target, "/tasks", bearer, {
+			title: "Buy milk",
+			description: "Notes",
+			labels: ["money"],
+		});
+
+		expect(top.statusCode).toBe(201);
+		expect(top.json()).toMatchObject({
+			description: "Notes",
+			parentId: null,
+			labels: [{ id: labelOne, name: "Money", color: "green" }],
+		});
+		expect(createdRow(statements)).toMatchObject({
+			description: "Notes",
+			parentId: null,
+		});
+		const link = statements.find((s) =>
+			/^insert into "task_labels"/.test(s.text),
+		);
+		expect(link?.params).toEqual([top.json().id, labelOne]);
+
+		seed(taskId);
+		const sub = await post(target, "/tasks", bearer, {
+			title: "Pack",
+			parentId: taskId,
+		});
+
+		expect(sub.statusCode).toBe(201);
+		expect(sub.json()).toMatchObject({
+			title: "Pack",
+			parentId: taskId,
+			description: null,
+			labels: [],
+		});
+		expect(createdRow(statements)).toMatchObject({
+			title: "Pack",
+			parentId: taskId,
+			position: 1,
+		});
+	});
+
+	it("REQ-002 AC-09 parentId of a subtask is 400", async () => {
+		const { db, statements, seed } = completionDb();
+		seed(taskId);
+		seed(unknownId, { parentId: taskId });
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Pack",
+			parentId: unknownId,
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual(
+			invalid("body/parentId must not name a subtask"),
+		);
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it.each([
+		["priority 1", { priority: 1 }, "priority"],
+		["priority 4", { priority: 4 }, "priority"],
+		["description", { description: "Notes" }, "description"],
+		["description ''", { description: "" }, "description"],
+		["labels", { labels: ["money"] }, "labels"],
+		["dueDate", { dueDate: "2026-12-01" }, "dueDate"],
+	])("REQ-002 a subtask with %s is 400", async (_name, extra, key) => {
+		const { db, statements, seed } = completionDb();
+		seed(taskId);
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Pack",
+			parentId: taskId,
+			...extra,
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual(
+			invalid(`body/${key} is not allowed on a subtask`),
+		);
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("REQ-002 parentId of a deleted task is 400", async () => {
+		const { db, statements, seed } = completionDb();
+		seed(taskId, { deletedAt: "2026-11-30T08:00:00.000Z" });
+		const target = await start(db);
+
+		for (const parentId of [taskId, unknownId]) {
+			const res = await post(target, "/tasks", bearer, {
+				title: "Pack",
+				parentId,
+			});
+
+			expect(res.statusCode, parentId).toBe(400);
+			expect(res.json(), parentId).toEqual(
+				invalid("body/parentId must name an existing task"),
+			);
+		}
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("REQ-002 21 labels is 400", async () => {
+		const { db, statements } = completionDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Plan",
+			labels: Array.from({ length: 21 }, (_, i) => `label${i}`),
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual(
+			invalid("body/labels must NOT have more than 20 items"),
+		);
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it.each([
+		[
+			"a name with a space",
+			{ labels: ["has space"] },
+			"body/labels/0 must be 1 to 64 letters, digits, _ or -",
+		],
+		[
+			"a 65-character name",
+			{ labels: ["a".repeat(65)] },
+			"body/labels/0 must be 1 to 64 letters, digits, _ or -",
+		],
+		[
+			"the second name bad",
+			{ labels: ["money", "no!"] },
+			"body/labels/1 must be 1 to 64 letters, digits, _ or -",
+		],
+		[
+			"a string instead of an array",
+			{ labels: "money" },
+			"body/labels must be array",
+		],
+	])(
+		"REQ-002 a bad label name is 400 with body/labels/0: %s",
+		async (_name, extra, message) => {
+			const { db, statements } = completionDb();
+
+			const res = await post(await start(db), "/tasks", bearer, {
+				title: "Plan",
+				...extra,
+			});
+
+			expect(res.statusCode).toBe(400);
+			expect(res.json()).toEqual(invalid(message));
+			expect(writes(statements)).toEqual([]);
+		},
+	);
+
+	it("REQ-003 recurrence without dueDate is 400", async () => {
+		const { db, inserted } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Standup",
+			recurrence: "FREQ=DAILY",
+		});
+
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual(
+			invalid("body/recurrence must not be set without body/dueDate"),
+		);
+		expect(inserted).toHaveLength(0);
+	});
+
+	it.each([
+		["PATCH /tasks/:id", "PATCH", { title: "x" }, 200],
+		["DELETE /tasks/:id", "DELETE", undefined, 204],
+	] as const)(
+		"REQ-007 %s accepts a device token or the session cookie with the server Origin only",
+		async (_name, method, body, status) => {
+			const { db, counts, seed } = completionDb();
+			seed(taskId);
+			const target = await start(db);
+			const call = (headers: Record<string, string>) =>
+				send(target, method, `/tasks/${taskId}`, headers, body);
+
+			const anonymous = await call({});
+
+			expect(anonymous.statusCode).toBe(401);
+			expect(anonymous.json()).toEqual({ error: "unauthorized" });
+			expect(anonymous.headers["www-authenticate"]).toBe("Bearer");
+
+			const sessionAsBearer = await call({
+				authorization: `Bearer ${sessionToken}`,
+			});
+
+			expect(sessionAsBearer.statusCode).toBe(401);
+
+			for (const [headers, error] of [
+				[{ cookie }, "csrf_forbidden"],
+				[{ cookie, origin: "http://127.0.0.1:3001" }, "csrf_forbidden"],
+				[
+					{
+						cookie,
+						host: "tasks.example.com",
+						origin: "http://tasks.example.com",
+					},
+					"https_required",
+				],
+			] as [Record<string, string>, string][]) {
+				const res = await call(headers);
+
+				expect(res.statusCode, error).toBe(403);
+				expect(res.json()).toEqual({ error });
+			}
+			expect(counts.lookups).toBe(0);
+
+			const byCookie = await call({ cookie, origin: serverOrigin });
+
+			expect(byCookie.statusCode).toBe(status);
+			expect(byCookie.headers["set-cookie"]).toBeUndefined();
+
+			// A DELETE removed the task: the next call finds it again.
+			seed(taskId);
+			const byDeviceToken = await call(bearer);
+
+			expect(byDeviceToken.statusCode).toBe(status);
+		},
+	);
+
+	it("REQ-007 GET /tasks/:id accepts a device token or the session cookie; a cookie needs no Origin", async () => {
+		const { db, counts, seed } = completionDb();
+		seed(taskId);
+		const target = await start(db);
+		const url = `/tasks/${taskId}?date=2026-12-01`;
+
+		const anonymous = await send(target, "GET", url, {});
+
+		expect(anonymous.statusCode).toBe(401);
+		expect(anonymous.json()).toEqual({ error: "unauthorized" });
+		expect(anonymous.headers["www-authenticate"]).toBe("Bearer");
+
+		const sessionAsBearer = await send(target, "GET", url, {
+			authorization: `Bearer ${sessionToken}`,
+		});
+
+		expect(sessionAsBearer.statusCode).toBe(401);
+
+		const offLoopback = await send(target, "GET", url, {
+			cookie,
+			host: "tasks.example.com",
+		});
+
+		expect(offLoopback.statusCode).toBe(403);
+		expect(offLoopback.json()).toEqual({ error: "https_required" });
+		expect(counts.lookups).toBe(0);
+
+		const byCookie = await send(target, "GET", url, { cookie });
+
+		expect(byCookie.statusCode).toBe(200);
+		expect(byCookie.json().id).toBe(taskId);
+		expect(byCookie.headers["set-cookie"]).toBeUndefined();
+
+		const byDeviceToken = await send(target, "GET", url, bearer);
+
+		expect(byDeviceToken.statusCode).toBe(200);
+	});
+
+	it.each([
+		["POST /tasks", "POST", "/tasks"],
+		["PATCH /tasks/:id", "PATCH", `/tasks/${taskId}`],
+		["DELETE /tasks/:id", "DELETE", `/tasks/${taskId}`],
+		["POST /tasks/:id/complete", "POST", `/tasks/${taskId}/complete`],
+		["POST /tasks/:id/uncomplete", "POST", `/tasks/${taskId}/uncomplete`],
+	] as const)(
+		"REQ-007 text/plain is 415 and malformed JSON is 400: %s",
+		async (_name, method, url) => {
+			const { db, counts, statements, seed } = completionDb();
+			seed(taskId);
+			const target = await start(db);
+			const call = (contentType: string, payload: string) =>
+				target.inject({
+					method,
+					url,
+					remoteAddress: "127.0.0.1",
+					headers: { host, ...bearer, "content-type": contentType },
+					payload,
+				});
+
+			const plain = await call("text/plain", "title=x");
+
+			expect(plain.statusCode).toBe(415);
+			expect(plain.json()).toMatchObject({
+				statusCode: 415,
+				code: "FST_ERR_CTP_INVALID_MEDIA_TYPE",
+			});
+
+			const malformed = await call("application/json", '{"title":');
+
+			expect(malformed.statusCode).toBe(400);
+			expect(malformed.json()).toMatchObject({
+				statusCode: 400,
+				code: "FST_ERR_CTP_INVALID_JSON_BODY",
+			});
+			// The parser answers before the preHandler that authenticates.
+			expect(counts.lookups).toBe(0);
+			expect(writes(statements)).toEqual([]);
 		},
 	);
 });
