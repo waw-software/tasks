@@ -10,6 +10,7 @@ import {
 	dueText,
 	labelPickerRows,
 	monthGrid,
+	nextDueDate,
 	nextOccurrenceLine,
 	parseCustom,
 	priorityText,
@@ -728,6 +729,40 @@ describe("nextOccurrenceLine", () => {
 	});
 });
 
+describe("nextDueDate", () => {
+	it("REQ-003 nextDueDate: monthly on the 1st due 2026-11-01, today 2026-11-22 gives 2026-12-01", () => {
+		expect(nextDueDate("FREQ=MONTHLY;BYMONTHDAY=1", "2026-11-01", TODAY)).toBe(
+			"2026-12-01",
+		);
+	});
+
+	it.each([
+		["FREQ=DAILY", "2026-11-22", "2026-11-22", "2026-11-23"],
+		["FREQ=WEEKLY;INTERVAL=2", "2026-11-22", "2026-11-22", "2026-12-06"],
+		[
+			"FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+			"2026-11-27",
+			"2026-11-22",
+			"2026-11-30",
+		],
+		["FREQ=WEEKLY;BYDAY=MO", "2026-11-02", "2026-11-22", "2026-11-23"],
+		["FREQ=MONTHLY", "2026-01-31", "2026-01-31", "2026-02-28"],
+		["FREQ=YEARLY", "2028-02-29", "2028-02-29", "2029-02-28"],
+		["FREQ=DAILY;INTERVAL=3", "2026-11-01", "2026-11-22", "2026-11-25"],
+	])(
+		"nextDueDate table: %s due %s today %s gives %s",
+		(rule, due, today, expected) => {
+			expect(nextDueDate(rule, due, today)).toBe(expected);
+		},
+	);
+
+	it("nextDueDate gives null for a rule outside the subset, a bad date, and past 9999-12-31", () => {
+		expect(nextDueDate("FREQ=HOURLY", "2026-11-22", TODAY)).toBeNull();
+		expect(nextDueDate("FREQ=DAILY", "2026-02-30", TODAY)).toBeNull();
+		expect(nextDueDate("FREQ=DAILY", "9999-12-31", "9999-12-31")).toBeNull();
+	});
+});
+
 describe("labelPickerRows", () => {
 	const labels: LabelCountView[] = [
 		{ id: "l1", name: "calls", color: "blue", openTasks: 3 },
@@ -845,6 +880,7 @@ describe("@waw/api-contract/today", () => {
 			expect(entry.deleteConfirm).toBeTypeOf("function");
 			expect(entry.repeatOptions).toBeTypeOf("function");
 			expect(entry.nextOccurrenceLine).toBeTypeOf("function");
+			expect(entry.nextDueDate).toBeTypeOf("function");
 		} finally {
 			vi.doUnmock("typebox");
 			vi.doUnmock("typebox/value");
