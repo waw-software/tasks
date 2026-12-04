@@ -1,12 +1,13 @@
-import type { TasksBridge } from "@waw/api-contract/connect";
+import type { TaskDetailBridge, TasksBridge } from "@waw/api-contract/connect";
 import { localToday, type TodaySnapshot } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { QuickAddDialog } from "../quick-add/QuickAddDialog.tsx";
 import {
 	type QuickAddRequests,
 	useQuickAdd,
 } from "../quick-add/useQuickAdd.ts";
+import { TaskDetailHost } from "../task-detail/TaskDetailHost.tsx";
 import { TodayView } from "./TodayView.tsx";
 import { useToday } from "./useToday.ts";
 
@@ -20,6 +21,8 @@ export type TodayScreenProps = {
 		requests: QuickAddRequests;
 		shortcutHint?: boolean;
 	};
+	/** With it, a row opens the task detail. */
+	detail?: { bridge: TaskDetailBridge; today(): string };
 };
 
 type QuickAddHostProps = {
@@ -77,9 +80,16 @@ export function TodayScreen({
 	tasks,
 	onUnauthorized,
 	quickAdd,
+	detail,
 }: TodayScreenProps): React.JSX.Element {
-	const { snapshot, refresh, toggle } = useToday(tasks);
+	const detailToday = detail?.today;
+	const todayOptions = useMemo(
+		() => (detailToday ? { completionDate: detailToday } : undefined),
+		[detailToday],
+	);
+	const { snapshot, refresh, toggle } = useToday(tasks, todayOptions);
 	const [showCompleted, setShowCompleted] = useState(false);
+	const [openId, setOpenId] = useState<string | null>(null);
 	// The unauthorized snapshot whose recheck ended with this screen still here.
 	const [stale, setStale] = useState<TodaySnapshot | null>(null);
 	const latest = useRef(onUnauthorized);
@@ -108,6 +118,17 @@ export function TodayScreen({
 		};
 	}, [snapshot]);
 
+	const todayView = (
+		<TodayView
+			snapshot={stale === snapshot ? RECHECKED : snapshot}
+			showCompleted={showCompleted}
+			onShowCompleted={setShowCompleted}
+			onToggle={toggle}
+			onRetry={refresh}
+			{...(detail ? { onOpen: setOpenId, openId } : {})}
+		/>
+	);
+
 	return (
 		<>
 			{quickAdd !== undefined ? (
@@ -122,13 +143,19 @@ export function TodayScreen({
 					onUnauthorized={onUnauthorized}
 				/>
 			) : null}
-			<TodayView
-				snapshot={stale === snapshot ? RECHECKED : snapshot}
-				showCompleted={showCompleted}
-				onShowCompleted={setShowCompleted}
-				onToggle={toggle}
-				onRetry={refresh}
-			/>
+			{detail ? (
+				<TaskDetailHost
+					bridge={detail.bridge}
+					id={openId}
+					today={detail.today}
+					list={todayView}
+					onClose={() => setOpenId(null)}
+					onChanged={refresh}
+					onUnauthorized={onUnauthorized}
+				/>
+			) : (
+				todayView
+			)}
 		</>
 	);
 }
