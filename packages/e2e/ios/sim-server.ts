@@ -14,6 +14,10 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
+import {
+	type RequestRecorder,
+	startRequestRecorder,
+} from "../src/request-recorder.ts";
 import { type ServerProcess, spawnServer } from "../tests/support/server.ts";
 import { setupCodeFrom } from "../tests/support/setup.ts";
 import {
@@ -32,8 +36,13 @@ import {
 	localDate,
 	parseCommand,
 	parseCountLine,
+	REQUESTS_OFF,
+	requestLine,
+	requestsDoneLine,
 	seededLine,
 	storedLine,
+	type TaskRecord,
+	taskLine,
 	tasksLine,
 } from "./sim-seed.ts";
 
@@ -356,9 +365,15 @@ interface Harness {
 	token: string;
 	database: Client;
 	server: RunningServer | undefined;
+	/** Only in "up-no-task-detail": it holds `port` and forwards to the server. */
+	recorder?: RequestRecorder | undefined;
 }
 
 async function stopServer(harness: Harness): Promise<void> {
+	const recorder = harness.recorder;
+	harness.recorder = undefined;
+	// The recorder first: it forwards to the server.
+	await recorder?.close();
 	const running = harness.server;
 	if (running === undefined) return;
 	harness.server = undefined;
@@ -366,10 +381,14 @@ async function stopServer(harness: Harness): Promise<void> {
 	running.pump();
 }
 
-async function restart(
-	harness: Harness,
-	state: "up" | "up-old" | "up-no-today" | "up-no-quick-add",
-): Promise<void> {
+type State =
+	| "up"
+	| "up-old"
+	| "up-no-today"
+	| "up-no-quick-add"
+	| "up-no-task-detail";
+
+async function restart(harness: Harness, state: State): Promise<void> {
 	try {
 		await stopServer(harness);
 	} catch (error) {
@@ -381,14 +400,32 @@ async function restart(
 		"up-old": { capabilities: [] },
 		"up-no-today": { capabilities: ["connect"] },
 		"up-no-quick-add": { capabilities: ["connect", "today"] },
+		"up-no-task-detail": {
+			capabilities: ["connect", "today", "quick-add"],
+		},
 	}[state];
 	try {
-		harness.server = await startServer(
-			harness.databaseUrl,
-			harness.port,
-			capabilities,
-		);
+		if (state === "up-no-task-detail") {
+			// The app's port belongs to the recorder; the server takes any free one.
+			harness.server = await startServer(harness.databaseUrl, 0, capabilities);
+			harness.origin = await harness.server.process.listening();
+			harness.recorder = await startRequestRecorder(harness.origin, {
+				port: harness.port,
+			});
+		} else {
+			harness.server = await startServer(
+				harness.databaseUrl,
+				harness.port,
+				capabilities,
+			);
+			harness.origin = await harness.server.process.listening();
+		}
 	} catch (error) {
+		try {
+			await stopServer(harness);
+		} catch {
+			// The start error is the one to report.
+		}
 		println(failureLine("the server did not start", error));
 		return;
 	}
@@ -448,11 +485,27 @@ async function postTasks(
 				title,
 				dueDate,
 				priority,
+				...(task.dueTime === undefined ? {} : { dueTime: task.dueTime }),
+				...(task.recurrence === undefined
+					? {}
+					: { recurrence: task.recurrence }),
+				...(task.description === undefined
+					? {}
+					: { description: task.description }),
+				...(task.labels === undefined ? {} : { labels: task.labels }),
 			});
 			if (!response.ok) return refused("/tasks", response.status);
 			const { id } = (await response.json()) as { id: string };
 			ids.push(id);
 			if (task.completed) completed.push(id);
+			for (const subtask of task.subtasks ?? []) {
+				const child = await post(harness, "/tasks", {
+					title: subtask,
+					parentId: id,
+				});
+				if (!child.ok) return refused("/tasks", child.status);
+				await child.arrayBuffer();
+			}
 		}
 		for (const id of completed) {
 			const response = await post(harness, `/tasks/${id}/complete`);
@@ -504,6 +557,38 @@ async function seed(harness: Harness, fixture: FixtureName): Promise<void> {
 	println(seededLine(fixture, fixtureTasks(fixture, today), today));
 }
 
+/** The newest live top-level task with the title, with its label names and live subtasks; null when there is none. */
+async function findTask(
+	database: Client,
+	title: string,
+): Promise<TaskRecord | null> {
+	const { rows } = await database.query<
+		Omit<TaskRecord, "labels" | "subtasks" | "rows"> & {
+			id: string;
+			rows: number;
+		}
+	>(
+		`select id, title, to_char(due_date, 'YYYY-MM-DD') as "dueDate", to_char(due_time, 'HH24:MI') as "dueTime", recurrence, priority, completed_at is not null as completed, description, (select count(*)::int from tasks where deleted_at is null and parent_id is null and title = $1) as rows from tasks where deleted_at is null and parent_id is null and title = $1 order by created_at desc, id desc limit 1`,
+		[title],
+	);
+	const [row] = rows;
+	if (row === undefined) return null;
+	const labels = await database.query<{ name: string }>(
+		"select l.name from task_labels tl join labels l on l.id = tl.label_id where tl.task_id = $1 order by l.name",
+		[row.id],
+	);
+	const subtasks = await database.query<{ title: string; done: boolean }>(
+		"select title, completed_at is not null as done from tasks where parent_id = $1 and deleted_at is null order by position",
+		[row.id],
+	);
+	const { id: _id, ...fields } = row;
+	return {
+		...fields,
+		labels: labels.rows.map((label) => label.name),
+		subtasks: subtasks.rows,
+	};
+}
+
 async function runCommand(harness: Harness, command: Command): Promise<void> {
 	switch (command.kind) {
 		case "error":
@@ -524,11 +609,30 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		case "up-old":
 		case "up-no-today":
 		case "up-no-quick-add":
+		case "up-no-task-detail":
 			await restart(harness, command.kind);
 			return;
 		case "parse-count":
 			harness.server?.pump();
 			println(parseCountLine(parseRequests));
+			return;
+		case "requests": {
+			if (harness.recorder === undefined) {
+				println(REQUESTS_OFF);
+				return;
+			}
+			const requests = harness.recorder.requests();
+			for (const request of requests) println(requestLine(request));
+			println(requestsDoneLine(requests.length));
+			return;
+		}
+		case "requests-clear":
+			if (harness.recorder === undefined) {
+				println(REQUESTS_OFF);
+				return;
+			}
+			harness.recorder.clear();
+			println("requests cleared");
 			return;
 	}
 	// The other commands use the database.
@@ -538,6 +642,8 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		} else if (command.kind === "reset") {
 			await harness.database.query("TRUNCATE task_labels, labels, tasks");
 			println("reset tasks=0");
+		} else if (command.kind === "task") {
+			println(taskLine(await findTask(harness.database, command.title)));
 		} else if (command.kind === "tasks") {
 			const { a, b } = await counts(
 				harness.database,

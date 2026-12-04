@@ -38,13 +38,16 @@ Write a command to the control file, then wait for its line:
 
 | command                                                                                                                                     | result line                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-old` (`[]`), `down` (keeps the database)                | `state <name>`                                                                                                           |
-| `reset` (`TRUNCATE tasks`)                                                                                                                  | `reset tasks=0`                                                                                                          |
-| `seed mixed\|all-done\|done-before-due\|empty` (refuses a non-empty table)                                                                  | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
+| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-no-task-detail` (`["connect","today","quick-add"]`, behind the request recorder), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                           |
+| `reset` (`TRUNCATE task_labels, labels, tasks`)                                                                                             | `reset tasks=0`                                                                                                          |
+| `seed mixed\|all-done\|done-before-due\|empty\|detail` (refuses a non-empty table; `detail` adds time, rule, description, label and subtasks through the API) | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`) |
 | `tasks`                                                                                                                                     | `tasks open=<n> completed=<n>`                                                                                           |
 | `devices`                                                                                                                                   | `devices active=<n> revoked=<n>`                                                                                         |
 | `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound) | `parse-count n=<n>`                                                                                                      |
 | `last-task` (the newest task)                                                                                                               | `last-task title="…" dueDate=… dueTime=… recurrence=… priority=<n>` or `last-task none`                                  |
+| `task <title>` (the newest live top-level task with that title, its label names, live subtasks and the count of live top-level rows with the title) | `task {"title":…,"dueDate":…,"dueTime":…,"recurrence":…,"priority":<n>,"completed":<bool>,"description":…,"labels":[…],"subtasks":[{"title":…,"done":<bool>}],"rows":<n>}` or `task none` |
+| `requests` (in `up-no-task-detail` only: the `/tasks*`, `/labels*` and `/parse` requests since the state started or the last `requests-clear`; names only, no value) | `request <METHOD> <path> keys=<names\|none> at=<yes\|no\|->` per request, then `requests n=<n>`; `requests off` in another state |
+| `requests-clear` (in `up-no-task-detail` only) | `requests cleared`; `requests off` in another state |
 | `exit` (or SIGINT, SIGTERM, SIGHUP)                                                                                                         | `state exit`, then `stopped` after the cleanup                                                                           |
 
 ## Mobile journey
@@ -70,8 +73,12 @@ The actions are defined in [dev-routes.ts](../../../apps/mobile/src/dev/dev-rout
 `today-complete-first`, `today-show-completed`, `today-reopen-first` and `today-refresh` are
 added by P14. The quick-add actions are `quick-add-open`, `quick-add-type-sample` (types
 "Pay rent every 1st at 9:00 p1 #Home @money", one character per 120 ms), `quick-add-tomorrow`,
-`quick-add-p2` and `quick-add-submit`. In the steps, `reset`, `seed …`, `tasks`, `up`,
-`up-no-today`, `up-no-quick-add`, `parse-count` and `last-task` are control commands; the other
+`quick-add-p2` and `quick-add-submit`. The task-detail and quick-add carry-over actions are
+`detail-open-first`, `detail-back`, `detail-subtask-add`, `detail-subtask-check-first`,
+`detail-set-p2`, `detail-label-new`, `detail-repeat-monthly`, `detail-complete`,
+`detail-delete-confirm`, `quick-add-set-label` and `quick-add-open-date`. In the steps, `reset`,
+`seed …`, `tasks`, `task …`, `up`, `up-no-today`, `up-no-quick-add`, `up-no-task-detail`,
+`parse-count`, `last-task`, `requests` and `requests-clear` are control commands; the other
 names are actions.
 
 - J1: `reset`, `seed mixed`; launch the app (`xcrun simctl openurl <udid> exp://127.0.0.1:8081`)
@@ -103,7 +110,8 @@ with `xcrun simctl io $U screenshot $OUT/<name>.png`. Run an action with
   at least 8 s; screenshot `q2-highlights`; `parse-count` → `n` of at least 1.
 - Q3: `quick-add-tomorrow`; `quick-add-p2` (`q3-manual`: chips Tomorrow, Every month on the 1st,
   09:00, Priority 2); `quick-add-submit`; screenshot within 4 s (`q3-added`: "Added “Pay rent
-  #Home @money”."); `last-task` → `title="Pay rent #Home @money"`, `dueDate=<tomorrow>`,
+  #Home @money”."); `last-task` → `title="Pay rent #Home @money"` (with the capability `task-detail`:
+  `title="Pay rent #Home"`, and the label `money` is saved), `dueDate=<tomorrow>`,
   `dueTime=09:00`, `recurrence=FREQ=MONTHLY;BYMONTHDAY=1`, `priority=2`; the harness shows
   `server: POST /tasks -> 201`.
 - Q4: `up-no-quick-add` → `state up-no-quick-add`; terminate and relaunch the app (`check-again`
@@ -112,6 +120,34 @@ with `xcrun simctl io $U screenshot $OUT/<name>.png`. Run an action with
   `quick-add-type-sample`; wait 8 s (`q4-plain`: no highlights or chips); `quick-add-submit`;
   `parse-count` → still `N`; `last-task` → `title="Pay rent every 1st at 9:00 p1 #Home @money"`,
   `dueDate=null`, `dueTime=null`, `recurrence=null`, `priority=4`.
+- Cleanup: as in "End of the journey" below.
+
+## Task-detail journey
+
+Set `U`, `C`, `OUT` and the actions as in the quick-add journey. After each command, wait for its
+line in the harness output. `A=exp://127.0.0.1:8081/--/dev/do` and `xcrun simctl openurl $U
+$A/<action>` run an action. Steps in order; screenshot names in parentheses.
+
+- D1: `echo reset > $C`; `echo "seed detail" > $C`; terminate and relaunch the app;
+  `connect-local` (`d1-today`).
+- D2: `detail-open-first` (`d2-detail`); then
+  `pnpm --filter @waw/e2e visual --out out/visual/m7-p15 --screen task-detail.ios --ios-device $U`.
+- D3: `detail-subtask-add`, `detail-subtask-check-first` (`d3-subtasks`); `detail-back`
+  (`d3-progress`).
+- D4: `detail-open-first`, `detail-set-p2`, `detail-label-new` (`d4-priority-labels`);
+  `echo "task Pay rent" > $C`.
+- D5: `detail-complete` (`d5-next`); `echo "task Pay rent" > $C`.
+- D7: `detail-back`; `detail-open-first` (`d7-open`); `detail-delete-confirm` (`d7-deleted`);
+  `echo "task <that title>" > $C`.
+- Q5: `quick-add-open`, `quick-add-type-sample`; wait at least 8 s (`q5-labels`); visual with
+  `--screen quick-add-labels.ios`; `quick-add-submit`; `echo "task Pay rent #Home" > $C`.
+- Q6: `quick-add-open`, `quick-add-type-sample`, `quick-add-set-label`, `quick-add-open-date`
+  (`q6-calendar`), `quick-add-submit`; `echo "task Pay rent #Home" > $C`.
+- D6/Q7: `echo reset > $C`; `echo "seed detail" > $C`; `echo up-no-task-detail > $C`; terminate and
+  relaunch the app (`q7-update`); `continue-limited`; `echo requests-clear > $C`;
+  `detail-open-first` (`q7-u1`); `today-complete-first`; `quick-add-open`,
+  `quick-add-type-sample`; wait 8 s (`q7-u2-u4-u7`); `quick-add-open-date` (`q7-u5-u6`);
+  `quick-add-submit`; `echo requests > $C`.
 - Cleanup: as in "End of the journey" below.
 
 ### End of the journey
