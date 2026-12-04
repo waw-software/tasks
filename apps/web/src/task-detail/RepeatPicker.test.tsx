@@ -52,15 +52,17 @@ function pick(selectName: string, optionText: string) {
 
 test("REQ-003 Every month on the 22nd is offered for 2026-11-22", () => {
 	const { onDone } = renderPicker();
-	expect(
-		screen.getAllByRole("radio").map((r) => r.closest("label")?.textContent),
-	).toEqual([
+	const radios = screen.getAllByRole("radio");
+	expect(radios).toHaveLength(5);
+	[
 		"Never",
 		"Every day",
 		"Every week on Sunday",
 		"Every month on the 22nd",
 		"Custom",
-	]);
+	].forEach((name, i) => {
+		expect(radio(name)).toBe(radios[i]);
+	});
 	expect(radio("Never").checked).toBe(true);
 	choose("Every month on the 22nd");
 	done();

@@ -73,6 +73,8 @@ test("21st label is disabled", () => {
 	expect(boxes[20]?.disabled).toBe(true);
 	expect(newLabel().disabled).toBe(true);
 	expect(screen.getByText("Up to 20 labels.")).toBeTruthy();
+	type("fresh");
+	expect(newLabel().disabled).toBe(true);
 });
 
 test("an invalid name shows the rule", () => {

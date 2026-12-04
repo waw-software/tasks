@@ -576,7 +576,13 @@ test("gallery priority-labels at 390", () => {
 	expect(
 		screen.getByRole<HTMLInputElement>("radio", { name: "P1" }).checked,
 	).toBe(true);
-	expect(checkedNames("checkbox")).toEqual(["@money6 tasks"]);
+	const checked = screen
+		.getAllByRole<HTMLInputElement>("checkbox")
+		.filter((c) => c.checked);
+	expect(checked).toHaveLength(1);
+	expect(checked[0]).toBe(
+		screen.getByRole("checkbox", { name: /@money.*6 tasks/ }),
+	);
 	expect(
 		screen.getByRole("searchbox", { name: "Find or create a label" }),
 	).toBeDefined();

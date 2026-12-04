@@ -40,6 +40,11 @@ test("Next month shows December 2026", () => {
 	expect(months).toStrictEqual(["2026-12"]);
 	expect(screen.getByText("December 2026")).toBeTruthy();
 	expect(day("Tue 1 Dec 2026")).toBeTruthy();
+	expect(
+		screen.getAllByRole("button", {
+			name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} Dec 2026$/,
+		}),
+	).toHaveLength(31);
 	cleanup();
 	months = [];
 	render(<Harness month="2026-11" />);

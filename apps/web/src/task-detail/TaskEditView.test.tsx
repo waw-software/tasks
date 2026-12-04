@@ -147,16 +147,17 @@ test("the Repeat row reads Every week on Monday and its picker sets the rule", (
 
 test("REQ-003 the repeat line uses the saved next date only for the saved rule and date", () => {
 	renderEdit({
-		detail: detailWith({ ...weeklyReportDetail, nextDueDate: "2026-12-07" }),
+		detail: detailWith({ ...weeklyReportDetail, nextDueDate: "2026-12-14" }),
 	});
 
 	fireEvent.click(button(/^Repeat/));
-	expect(screen.getByText(`${NEXT_LINE}Mon 7 Dec, 10:00.`)).toBeDefined();
+	expect(screen.getByText(`${NEXT_LINE}Mon 14 Dec, 10:00.`)).toBeDefined();
 	fireEvent.click(button("Back"));
 
-	fireEvent.click(button("Tue 24 Nov 2026"));
+	fireEvent.click(button("Next month"));
+	fireEvent.click(button("Tue 1 Dec 2026"));
 	fireEvent.click(button(/^Repeat/));
-	expect(screen.getByText(`${NEXT_LINE}Mon 30 Nov, 10:00.`)).toBeDefined();
+	expect(screen.getByText(`${NEXT_LINE}Mon 7 Dec, 10:00.`)).toBeDefined();
 });
 
 test("label chips toggle and send names", () => {
