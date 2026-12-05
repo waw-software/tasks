@@ -544,7 +544,45 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 							<Icon d="M15 5l-7 7 7 7" />
 						</button>
 					) : null}
-					<div style={{ flex: 1 }} />
+					{p.breadcrumb ? (
+						<button
+							type="button"
+							className="waw-task-detail-text-button"
+							onClick={p.breadcrumb.onPress}
+							style={{
+								...bareButton,
+								display: "flex",
+								flex: 1,
+								minWidth: 0,
+								alignItems: "center",
+								gap: theme.space.sidebarChipGap,
+								minHeight: theme.size.touchTarget,
+								// The marker lines up with the face of the title's checkbox.
+								marginInlineStart: full
+									? 0
+									: (theme.size.touchTarget - theme.size.checkbox) / 2,
+								fontFamily: bodyFont,
+								fontSize: theme.type.bodyMin,
+								color: theme.color.ink,
+							}}
+						>
+							{p.breadcrumb.color === null ? null : (
+								<ProjectMarker color={p.breadcrumb.color} />
+							)}
+							<span
+								style={{
+									minWidth: 0,
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+									whiteSpace: "nowrap",
+								}}
+							>
+								{p.breadcrumb.text}
+							</span>
+						</button>
+					) : (
+						<div style={{ flex: 1 }} />
+					)}
 					<MoreMenu
 						onDelete={() => setConfirmOpen(true)}
 						{...(p.breadcrumb ? { onMove: p.breadcrumb.onPress } : {})}
@@ -561,31 +599,6 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 						</button>
 					)}
 				</div>
-				{p.breadcrumb ? (
-					<button
-						type="button"
-						className="waw-task-detail-text-button"
-						onClick={p.breadcrumb.onPress}
-						style={{
-							...bareButton,
-							alignSelf: "flex-start",
-							display: "flex",
-							alignItems: "center",
-							gap: theme.space.sidebarChipGap,
-							minHeight: theme.size.touchTarget,
-							paddingInlineStart: theme.size.touchTarget,
-							flexShrink: 0,
-							fontFamily: bodyFont,
-							fontSize: theme.type.meta,
-							color: theme.color["ink-2"],
-						}}
-					>
-						{p.breadcrumb.color === null ? null : (
-							<ProjectMarker color={p.breadcrumb.color} />
-						)}
-						{p.breadcrumb.text}
-					</button>
-				) : null}
 				<TitleLine
 					title={detail.title}
 					completed={detail.completedAt !== null}
