@@ -36,15 +36,12 @@ export function listScheduleText(task: TaskView, today: string): string {
 		: dueDayLabel(task.dueDate, today);
 }
 
+/** The server's count of what deleting the section removes: its live top-level tasks, open and completed. */
 export function sectionDeleteCount(
 	view: ProjectTasksView,
 	sectionId: string,
 ): number {
-	const inSection = (task: TaskView) => task.sectionId === sectionId;
-	return (
-		view.tasks.filter(inSection).length +
-		view.completed.tasks.filter(inSection).length
-	);
+	return view.sections.find((section) => section.id === sectionId)?.tasks ?? 0;
 }
 
 export type ProjectViewState =
