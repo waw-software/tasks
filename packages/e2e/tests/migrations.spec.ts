@@ -159,7 +159,7 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(6);
+			expect(await journalCount(client)).toBe(7);
 			expect(await tableExists(client, "public.tasks")).toBe(true);
 			const deviceTokens = await client.query(
 				"SELECT token_hash FROM public.device_tokens",
@@ -232,7 +232,7 @@ test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(6);
+			expect(await journalCount(client)).toBe(7);
 			const kept = await client.query(
 				"SELECT title, priority, due_date::text AS due_date, due_time, recurrence FROM public.tasks",
 			);
@@ -320,7 +320,7 @@ test("REQ-011 AC-38 0005_task_detail applies on a database at 0004 and keeps its
 					today: { tasks: Record<string, unknown>[] };
 				};
 
-				expect(await journalCount(client)).toBe(6);
+				expect(await journalCount(client)).toBe(7);
 				const rows = await client.query(
 					"SELECT title, description, parent_id, position, deleted_at, next_occurrence_id, recurrence, recurrence_anchor FROM public.tasks ORDER BY title",
 				);
@@ -388,6 +388,185 @@ test("REQ-011 AC-38 0005_task_detail applies on a database at 0004 and keeps its
 				]),
 				"a task that is its own parent",
 			).rejects.toMatchObject({ code: "23514" });
+		});
+	});
+});
+
+test("REQ-011 AC-38 0006_projects keeps the tasks of 0005 and gives them null project and section", async () => {
+	await withDatabase(async (url) => {
+		await withClient(url, async (client) => {
+			await migrateTo(client, "0005_task_detail");
+			expect(await journalCount(client)).toBe(6);
+			const parentId = "00000000-0000-4000-8000-000000000011";
+			const childId = "00000000-0000-4000-8000-000000000012";
+			const taggedId = "00000000-0000-4000-8000-000000000013";
+			const labelId = "00000000-0000-4000-8000-000000000021";
+			await client.query(
+				"INSERT INTO public.tasks (id, title, due_date) VALUES ($1, 'Parent', '2026-12-01')",
+				[parentId],
+			);
+			await client.query(
+				"INSERT INTO public.tasks (id, title, parent_id) VALUES ($1, 'Child', $2)",
+				[childId, parentId],
+			);
+			await client.query(
+				"INSERT INTO public.tasks (id, title, due_date) VALUES ($1, 'Tagged', '2026-12-01')",
+				[taggedId],
+			);
+			await client.query(
+				"INSERT INTO public.labels (id, name, color) VALUES ($1, 'Money', 'green')",
+				[labelId],
+			);
+			await client.query(
+				"INSERT INTO public.task_labels (task_id, label_id) VALUES ($1, $2)",
+				[taggedId, labelId],
+			);
+
+			const server = spawnServer(url, undefined, { PUBLIC_URL: undefined });
+			try {
+				const origin = await server.listening();
+				const claim = await fetch(`${origin}/setup/claim`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ code: setupCodeFrom(server.output()) }),
+				});
+				expect(claim.status).toBe(201);
+				const { accessToken } = (await claim.json()) as {
+					accessToken: string;
+				};
+				const response = await fetch(`${origin}/today?date=2026-12-01&tz=UTC`, {
+					headers: { authorization: `Bearer ${accessToken}` },
+				});
+				expect(response.status).toBe(200);
+				const today = (await response.json()) as {
+					today: { tasks: Record<string, unknown>[] };
+				};
+
+				expect(await journalCount(client)).toBe(7);
+				expect(await tableExists(client, "public.projects")).toBe(true);
+				expect(await tableExists(client, "public.sections")).toBe(true);
+				const rows = await client.query(
+					"SELECT title, parent_id, project_id, section_id, deleted_at FROM public.tasks ORDER BY title",
+				);
+				expect(rows.rows).toEqual([
+					{
+						title: "Child",
+						parent_id: parentId,
+						project_id: null,
+						section_id: null,
+						deleted_at: null,
+					},
+					{
+						title: "Parent",
+						parent_id: null,
+						project_id: null,
+						section_id: null,
+						deleted_at: null,
+					},
+					{
+						title: "Tagged",
+						parent_id: null,
+						project_id: null,
+						section_id: null,
+						deleted_at: null,
+					},
+				]);
+				const links = await client.query(
+					"SELECT task_id, label_id FROM public.task_labels",
+				);
+				expect(links.rows).toEqual([{ task_id: taggedId, label_id: labelId }]);
+
+				const listed = [...today.today.tasks].sort((a, b) =>
+					String(a.title).localeCompare(String(b.title)),
+				);
+				expect(listed.map((task) => task.title)).toEqual(["Parent", "Tagged"]);
+				expect(listed[0]).toMatchObject({
+					project: null,
+					sectionId: null,
+					labels: [],
+					subtasks: { done: 0, total: 1 },
+				});
+				expect(listed[1]).toMatchObject({
+					project: null,
+					sectionId: null,
+					labels: [{ id: labelId, name: "Money", color: "green" }],
+				});
+			} finally {
+				await server.stop();
+			}
+
+			// The database constraints of 0006, each by its SQLSTATE.
+			const homeId = "00000000-0000-4000-8000-000000000031";
+			const workId = "00000000-0000-4000-8000-000000000032";
+			const otherProjectId = "00000000-0000-4000-8000-000000000033";
+			const sectionId = "00000000-0000-4000-8000-000000000041";
+			await client.query(
+				"INSERT INTO public.projects (id, name, color) VALUES ($1, 'Home', 'red')",
+				[homeId],
+			);
+			await expect(
+				client.query(
+					"INSERT INTO public.projects (id, name, color) VALUES (gen_random_uuid(), 'home', 'blue')",
+				),
+				"a live project whose name differs only in case",
+			).rejects.toMatchObject({ code: "23505" });
+			await expect(
+				client.query(
+					"INSERT INTO public.projects (id, name, color) VALUES (gen_random_uuid(), 'Pink', 'pink')",
+				),
+				"a colour outside the palette",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"INSERT INTO public.projects (id, name, color) VALUES (gen_random_uuid(), '', 'red')",
+				),
+				"a blank project name",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"UPDATE public.projects SET parent_id = id WHERE id = $1",
+					[homeId],
+				),
+				"a project that is its own parent",
+			).rejects.toMatchObject({ code: "23514" });
+			await client.query(
+				"UPDATE public.projects SET deleted_at = now() WHERE id = $1",
+				[homeId],
+			);
+			await client.query(
+				"INSERT INTO public.projects (id, name, color) VALUES (gen_random_uuid(), 'HOME', 'red')",
+			);
+
+			await client.query(
+				"INSERT INTO public.projects (id, name, color) VALUES ($1, 'Work', 'blue')",
+				[workId],
+			);
+			await client.query(
+				"INSERT INTO public.projects (id, name, color) VALUES ($1, 'Other', 'green')",
+				[otherProjectId],
+			);
+			await client.query(
+				"INSERT INTO public.sections (id, project_id, name) VALUES ($1, $2, 'Errands')",
+				[sectionId, workId],
+			);
+			await expect(
+				client.query("UPDATE public.tasks SET section_id = $1 WHERE id = $2", [
+					sectionId,
+					taggedId,
+				]),
+				"a task section without a project",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"UPDATE public.tasks SET project_id = $1, section_id = $2 WHERE id = $3",
+					[otherProjectId, sectionId, taggedId],
+				),
+				"a task section of another project",
+			).rejects.toMatchObject({ code: "23503" });
+			await client.query(
+				"UPDATE public.tasks SET project_id = $1, section_id = $2 WHERE id = $3",
+				[workId, sectionId, taggedId],
+			);
 		});
 	});
 });
