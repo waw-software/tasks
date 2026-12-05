@@ -269,7 +269,16 @@ function ServerStatus({
 					backgroundColor: toneColors[tone],
 				}}
 			/>
-			<span>{label}</span>
+			<span
+				style={{
+					minWidth: 0,
+					whiteSpace: "nowrap",
+					overflow: "hidden",
+					textOverflow: "ellipsis",
+				}}
+			>
+				{label}
+			</span>
 		</>
 	);
 	if (onPress) {
@@ -281,9 +290,10 @@ function ServerStatus({
 				onClick={() => onPress()}
 				style={{
 					...style,
+					width: "100%",
 					border: 0,
 					background: "transparent",
-					font: "inherit",
+					fontFamily: "inherit",
 					fontSize: theme.type.meta,
 					fontWeight: theme.font.medium,
 					textAlign: "start",

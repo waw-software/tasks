@@ -152,7 +152,14 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				}}
 			>
 				<h1 style={hiddenHeading}>WAW Tasks</h1>
-				<div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+				<div
+					style={{
+						flex: 1,
+						minHeight: 0,
+						overflowY: "auto",
+						padding: `${theme.space.mainBlock}px ${theme.space.sheetPadding}px`,
+					}}
+				>
 					{banners}
 					{shown === "browse" ? (
 						<>

@@ -77,8 +77,17 @@ function ProjectList({
 }): React.JSX.Element {
 	return (
 		<ul style={listStyle}>
-			{rows.map((row) => (
-				<li key={row.id}>
+			{rows.map((row, index) => (
+				<li
+					key={row.id}
+					style={
+						index > 0
+							? {
+									borderTop: `${theme.size.controlBorder}px solid ${theme.color.divider}`,
+								}
+							: {}
+					}
+				>
 					<a
 						href={routeHash({ name: "project", id: row.id })}
 						data-depth={row.depth}
@@ -128,8 +137,8 @@ export function BrowseView({
 			<div
 				style={{
 					display: "flex",
-					alignItems: "center",
-					justifyContent: "space-between",
+					flexDirection: "column",
+					alignItems: "flex-start",
 					gap: theme.space.sidebarRowInline,
 				}}
 			>
@@ -149,7 +158,9 @@ export function BrowseView({
 					style={{
 						...rowStyle,
 						border: 0,
-						background: "transparent",
+						background: theme.color.surface,
+						borderRadius: theme.radius.pill,
+						padding: `0 ${theme.space.sidebarInline}px`,
 						font: "inherit",
 						fontSize: theme.type.meta,
 						color: theme.color["ink-2"],
@@ -173,7 +184,11 @@ export function BrowseView({
 			<a
 				href="#/inbox"
 				aria-label={inbox === undefined ? undefined : taskCount("Inbox", inbox)}
-				style={rowStyle}
+				style={{
+					...rowStyle,
+					border: `${theme.size.controlBorder}px solid ${theme.color.divider}`,
+					borderRadius: theme.radius.card,
+				}}
 			>
 				<span style={{ flex: 1, minWidth: 0 }}>Inbox</span>
 				{inbox === undefined ? null : <span style={countStyle}>{inbox}</span>}
