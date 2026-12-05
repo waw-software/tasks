@@ -1,5 +1,5 @@
-import type { ManualFields } from "@waw/api-contract/today";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ManualFields } from "@waw/api-contract/today";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { DuePicker, type ParsedManual } from "./DuePicker.tsx";
@@ -18,10 +18,18 @@ function Harness(props: {
 	initial: ManualFields;
 	parsed?: ParsedManual;
 	showTime?: boolean;
+	calendar?: boolean;
+	month?: string;
+	repeat?: { text: string; onOpen(): void };
 }) {
 	const [manual, setManual] = useState<ManualFields>(props.initial);
+	const [month, setMonth] = useState(props.month ?? "2026-11");
 	return (
 		<DuePicker
+			{...(props.calendar === true
+				? { calendar: { month, onMonthChange: setMonth } }
+				: {})}
+			{...(props.repeat === undefined ? {} : { repeat: props.repeat })}
 			today={props.today ?? "2026-11-22"}
 			manual={manual}
 			parsed={props.parsed ?? none}
@@ -192,4 +200,66 @@ test("a shortcut past 9999-12-31 is disabled", () => {
 		true,
 		false,
 	]);
+});
+
+test("REQ-002 AC-11 picking a calendar day keeps the time", () => {
+	render(
+		<Harness
+			initial={{ dueTime: "10:00", priority: 3 }}
+			calendar
+			month="2026-11"
+		/>,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Tue 24 Nov 2026" }));
+	expect(records.at(-1)).toStrictEqual({
+		dueTime: "10:00",
+		priority: 3,
+		dueDate: "2026-11-24",
+	});
+	expect(time().value).toBe("10:00");
+});
+
+test("the calendar marks the effective date", () => {
+	render(
+		<Harness
+			initial={{}}
+			parsed={{ dueDate: "2026-12-01", dueTime: null, priority: null }}
+			calendar
+			month="2026-12"
+		/>,
+	);
+	expect(
+		screen
+			.getByRole("button", { name: "Tue 1 Dec 2026" })
+			.getAttribute("aria-pressed"),
+	).toBe("true");
+});
+
+test("Repeat row shows the text and opens", () => {
+	let opened = 0;
+	render(
+		<Harness
+			initial={{}}
+			repeat={{
+				text: "Never",
+				onOpen: () => {
+					opened += 1;
+				},
+			}}
+		/>,
+	);
+	const repeat = screen.getByRole("button", { name: /^Repeat/ });
+	expect(repeat.textContent).toContain("Never");
+	fireEvent.click(repeat);
+	expect(opened).toBe(1);
+});
+
+test("the quick-add DuePicker without calendar/repeat renders as in M6", () => {
+	render(<Harness initial={{}} />);
+	expect(screen.queryByRole("button", { name: "Next month" })).toBeNull();
+	expect(screen.queryByRole("button", { name: /^Repeat/ })).toBeNull();
+	expect(screen.getAllByRole("radio")).toHaveLength(names.length);
+	cleanup();
+	render(<Harness initial={{}} calendar />);
+	expect(screen.getByRole("button", { name: "Next month" })).toBeTruthy();
 });

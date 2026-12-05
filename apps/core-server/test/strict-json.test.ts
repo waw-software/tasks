@@ -14,7 +14,10 @@ const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // A new body route must be added to the next test.
 const BODY_ROUTES = [
 	"DELETE /session",
+	"DELETE /tasks/:id",
 	"DELETE /tokens/:id",
+	"PATCH /tasks/:id",
+	"POST /labels",
 	"POST /parse",
 	"POST /session",
 	"POST /setup/claim",

@@ -77,7 +77,8 @@ function loggingTasks() {
 	}
 	const tasks: TasksBridge = {
 		today: (query) => answer("today", query),
-		setCompleted: (id, completed) => answer("setCompleted", id, completed),
+		setCompleted: (id, completed, ...rest: unknown[]) =>
+			answer("setCompleted", id, completed, ...rest),
 		parse: (body) => answer("parse", body),
 		// Logs what it receives, so an exact log proves that no argument was forwarded.
 		cancelParse: async (...rest: unknown[]) => {
@@ -575,6 +576,80 @@ describe("registerTasksHandlers", () => {
 		expect(log).toStrictEqual([["create", input]]);
 	});
 
+	it("REQ-005 create with labels/description/parentId accepted; with 21 labels refused", async () => {
+		const { invoke, log } = registered(true);
+		const input = {
+			title: "Buy milk",
+			labels: ["money", "Calls"],
+			description: "a\nb",
+			parentId: TASK_ID,
+		};
+
+		const sent = { ...input };
+		await invoke("waw:tasks:create", sent);
+
+		expect(log).toStrictEqual([["create", input]]);
+		const forwarded = log[0]?.[1] as { labels: string[] };
+		expect(forwarded).not.toBe(sent);
+		expect(forwarded.labels).toStrictEqual(sent.labels);
+		expect(forwarded.labels).not.toBe(sent.labels);
+
+		const twenty = {
+			title: "x",
+			labels: Array.from({ length: 20 }, (_, i) => `l${i}`),
+		};
+		await invoke("waw:tasks:create", { ...twenty });
+
+		expect(log[1]).toStrictEqual(["create", twenty]);
+
+		await expect(
+			invoke("waw:tasks:create", {
+				title: "x",
+				labels: Array.from({ length: 21 }, (_, i) => `l${i}`),
+			}),
+		).rejects.toThrow(/^refused$/);
+		expect(log).toHaveLength(2);
+	});
+
+	it.each<[string, Record<string, unknown>]>([
+		["labels null", { labels: null }],
+		["a 65-code-point label", { labels: ["a".repeat(65)] }],
+		["a label with a space", { labels: ["has space"] }],
+		["a description of 40,001 units", { description: "a".repeat(40_001) }],
+		["a number description", { description: 1 }],
+		["a parentId that is not a uuid", { parentId: "x" }],
+	])("REQ-005 create refuses %s", async (_name, extra) => {
+		const { invoke, log } = registered(true);
+
+		await expect(
+			invoke("waw:tasks:create", { title: "x", ...extra }),
+		).rejects.toThrow(/^refused$/);
+
+		expect(log).toEqual([]);
+	});
+
+	it("REQ-004 set-completed with a third date argument accepted, with a bad date refused", async () => {
+		const { invoke, log } = registered(true);
+
+		await invoke(TASKS_CHANNELS.setCompleted, TASK_ID, true, "2026-11-22");
+
+		expect(log).toStrictEqual([["setCompleted", TASK_ID, true, "2026-11-22"]]);
+
+		const refused: unknown[][] = [
+			[TASK_ID, true, "2026-02-30"],
+			[TASK_ID, true, "2026-1-22"],
+			[TASK_ID, true, undefined],
+			[TASK_ID, true, 20261122],
+			[TASK_ID, true, "2026-11-22", "2026-11-22"],
+		];
+		for (const args of refused) {
+			await expect(
+				invoke(TASKS_CHANNELS.setCompleted, ...args),
+			).rejects.toThrow(/^refused$/);
+		}
+		expect(log).toHaveLength(1);
+	});
+
 	it("REQ-005 two parses reach the core in arrival order", async () => {
 		const { invoke, log } = registered(true);
 		const first = { date: "2026-12-02", text: "first" };
@@ -610,6 +685,15 @@ describe("wireConnection: task calls", () => {
 			probe: unused,
 			discard: () => new Promise<void>(() => undefined),
 			tasks,
+			taskDetail: {
+				get: unused,
+				update: unused,
+				remove: unused,
+				complete: unused,
+				addSubtask: unused,
+				labels: unused,
+				createLabel: unused,
+			},
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({
@@ -630,6 +714,14 @@ describe("wireConnection: task calls", () => {
 		expect(log).toStrictEqual([["today", QUERY]]);
 	});
 });
+
+/** The four M7 keys decodeTask fills for a task the server sent without them. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
 
 const TASK_BODY = {
 	id: TASK_ID,
@@ -755,7 +847,10 @@ describe("REQ-005 quick add over the real connection", () => {
 		);
 		expect(sent?.body).toBe('{"title":"Buy milk"}');
 		expect(sent?.headers.authorization).toBe(`Bearer ${MINTED.token}`);
-		expect(result).toStrictEqual({ ok: true, value: TASK_BODY });
+		expect(result).toStrictEqual({
+			ok: true,
+			value: { ...TASK_BODY, ...M7_DEFAULTS },
+		});
 	});
 
 	it("a parse reply without the device token is decoded and returned", async () => {

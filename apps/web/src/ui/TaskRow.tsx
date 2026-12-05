@@ -20,6 +20,7 @@ export type TaskRowProps = {
 	project?: { name: string; color: ProjectColor };
 	selected?: boolean;
 	pendingSync?: boolean;
+	onOpen?: () => void;
 };
 
 export function TaskRow({
@@ -33,6 +34,7 @@ export function TaskRow({
 	project,
 	selected = false,
 	pendingSync = false,
+	onOpen,
 }: TaskRowProps): React.JSX.Element {
 	const [mouseOver, setMouseOver] = useState(false);
 	const hovered = mouseOver && !selected;
@@ -45,6 +47,15 @@ export function TaskRow({
 	const showDetails = showPriority || detailText !== "";
 	const showMeta =
 		showDetails || pendingSync || labels.length > 0 || project !== undefined;
+
+	const titleStyle: React.CSSProperties = {
+		fontSize: theme.type.bodyMax,
+		lineHeight: `${theme.type.taskTitleLineHeight}px`,
+		fontWeight: theme.font.regular,
+		color: checked ? theme.color.muted : theme.color.ink,
+		textDecoration: checked ? "line-through" : "none",
+		overflowWrap: "anywhere",
+	};
 
 	let background = "transparent";
 	if (selected) {
@@ -85,18 +96,25 @@ export function TaskRow({
 					gap: theme.space.taskRowTitleGap,
 				}}
 			>
-				<span
-					style={{
-						fontSize: theme.type.bodyMax,
-						lineHeight: `${theme.type.taskTitleLineHeight}px`,
-						fontWeight: theme.font.regular,
-						color: checked ? theme.color.muted : theme.color.ink,
-						textDecoration: checked ? "line-through" : "none",
-						overflowWrap: "anywhere",
-					}}
-				>
-					{title}
-				</span>
+				{onOpen ? (
+					<button
+						type="button"
+						onClick={onOpen}
+						style={{
+							...titleStyle,
+							border: "none",
+							backgroundColor: "transparent",
+							padding: 0,
+							textAlign: "start",
+							fontFamily: "inherit",
+							cursor: "pointer",
+						}}
+					>
+						{title}
+					</button>
+				) : (
+					<span style={titleStyle}>{title}</span>
+				)}
 				{showMeta ? (
 					<div
 						data-part="meta"

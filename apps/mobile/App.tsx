@@ -67,6 +67,21 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/quick-add-plain")) {
 		return "quick-add-plain";
 	}
+	if (path.endsWith("/--/gallery/task-detail")) {
+		return "task-detail";
+	}
+	if (path.endsWith("/--/gallery/delete-task")) {
+		return "delete-task";
+	}
+	if (path.endsWith("/--/gallery/due-picker")) {
+		return "due-picker";
+	}
+	if (path.endsWith("/--/gallery/repeat-picker")) {
+		return "repeat-picker";
+	}
+	if (path.endsWith("/--/gallery/priority-labels")) {
+		return "priority-labels";
+	}
 	return path.endsWith("/--/gallery/navigation") ? "navigation" : null;
 }
 

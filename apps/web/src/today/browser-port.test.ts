@@ -1,11 +1,22 @@
+import type { TaskDetailBridge } from "@waw/api-contract/connect";
 import { TODAY_MAX_REPLY_BYTES } from "@waw/api-contract/today";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrowserTodayPort } from "./browser-port.ts";
+import {
+	createBrowserTaskDetailPort,
+	createBrowserTodayPort,
+} from "./browser-port.ts";
 import { FIXTURE_DATE, fixtureTask, mixedData } from "./today-fixtures.ts";
 
 const origin = "https://tasks.example.com";
 const id = "3f2b8c1e-9a4d-4e6b-8c2a-1d5f7a9b0c3e";
 const query = { date: FIXTURE_DATE, tz: "Europe/Kyiv" };
+/** The four M7 keys decodeTask fills for a task the server sent without them. */
+const M7_DEFAULTS = {
+	description: null,
+	parentId: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+};
 
 const done = fixtureTask({
 	id,
@@ -70,8 +81,11 @@ describe("createBrowserTodayPort", () => {
 		]);
 		expectCookieRequest(calls[0]?.init, "POST");
 		expectCookieRequest(calls[1]?.init, "POST");
-		expect(completed).toEqual({ ok: true, value: done });
-		expect(uncompleted).toEqual({ ok: true, value: open });
+		expect(completed).toEqual({ ok: true, value: { ...done, ...M7_DEFAULTS } });
+		expect(uncompleted).toEqual({
+			ok: true,
+			value: { ...open, ...M7_DEFAULTS },
+		});
 	});
 
 	it('REQ-004 a 401 {error:"unauthorized"} is unauthorized', async () => {
@@ -163,6 +177,144 @@ describe("createBrowserTodayPort", () => {
 		expect(result.ok).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(true);
 	});
+});
+
+describe("createBrowserTodayPort setCompleted date", () => {
+	it("REQ-003 AC-13 setCompleted with a date posts {date} with the cookie", async () => {
+		const { calls, fetcher } = fakeFetcher(
+			{ status: 200, body: done },
+			{ status: 200, body: done },
+		);
+		const port = createBrowserTodayPort(origin, fetcher);
+
+		await port.setCompleted(id, true, "2026-11-22");
+		await port.setCompleted(id, true);
+
+		expect(calls.map((call) => call.url)).toEqual([
+			`https://tasks.example.com/tasks/${id}/complete`,
+			`https://tasks.example.com/tasks/${id}/complete`,
+		]);
+		expectCookieRequest(calls[0]?.init, "POST");
+		expect(calls[0]?.init.body).toBe('{"date":"2026-11-22"}');
+		expect(new Headers(calls[0]?.init.headers).get("content-type")).toBe(
+			"application/json",
+		);
+		expectCookieRequest(calls[1]?.init, "POST");
+		expect(calls[1]?.init.body).toBeUndefined();
+		expect(new Headers(calls[1]?.init.headers).has("content-type")).toBe(false);
+	});
+});
+
+const parentId = "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f60";
+const detailBody = {
+	...open,
+	...M7_DEFAULTS,
+	subtaskItems: [],
+	nextDueDate: null,
+};
+const label = { id: parentId, name: "money", color: "green" };
+const subtask = { ...open, ...M7_DEFAULTS, parentId };
+
+/** One row per detail call: the request it sends and what its reply decodes to. */
+const detailRows: {
+	name: string;
+	call: (port: TaskDetailBridge) => Promise<unknown>;
+	method: string;
+	url: string;
+	body: string | undefined;
+	answer: { status: number; body: unknown };
+	value: unknown;
+}[] = [
+	{
+		name: "get",
+		call: (port) => port.get(id, FIXTURE_DATE),
+		method: "GET",
+		url: `${origin}/tasks/${id}?date=2026-11-22`,
+		body: undefined,
+		answer: { status: 200, body: detailBody },
+		value: detailBody,
+	},
+	{
+		name: "update",
+		call: (port) => port.update(id, { priority: 1 }, FIXTURE_DATE),
+		method: "PATCH",
+		url: `${origin}/tasks/${id}?date=2026-11-22`,
+		body: '{"priority":1}',
+		answer: { status: 200, body: detailBody },
+		value: detailBody,
+	},
+	{
+		name: "remove",
+		call: (port) => port.remove(id),
+		method: "DELETE",
+		url: `${origin}/tasks/${id}`,
+		body: undefined,
+		answer: { status: 204, body: undefined },
+		value: null,
+	},
+	{
+		name: "complete",
+		call: (port) => port.complete(id, true, FIXTURE_DATE),
+		method: "POST",
+		url: `${origin}/tasks/${id}/complete`,
+		body: '{"date":"2026-11-22"}',
+		answer: { status: 200, body: { ...done, nextOccurrence: null } },
+		value: { task: { ...done, ...M7_DEFAULTS }, next: null },
+	},
+	{
+		name: "complete false",
+		call: (port) => port.complete(id, false, FIXTURE_DATE),
+		method: "POST",
+		url: `${origin}/tasks/${id}/uncomplete`,
+		body: '{"date":"2026-11-22"}',
+		answer: { status: 200, body: { ...open, nextOccurrence: null } },
+		value: { task: { ...open, ...M7_DEFAULTS }, next: null },
+	},
+	{
+		name: "addSubtask",
+		call: (port) => port.addSubtask(parentId, "Fold"),
+		method: "POST",
+		url: `${origin}/tasks`,
+		body: `{"title":"Fold","parentId":"${parentId}"}`,
+		answer: { status: 201, body: subtask },
+		value: subtask,
+	},
+	{
+		name: "labels",
+		call: (port) => port.labels(),
+		method: "GET",
+		url: `${origin}/labels`,
+		body: undefined,
+		answer: { status: 200, body: { labels: [{ ...label, openTasks: 2 }] } },
+		value: [{ ...label, openTasks: 2 }],
+	},
+	{
+		name: "createLabel",
+		call: (port) => port.createLabel("money"),
+		method: "POST",
+		url: `${origin}/labels`,
+		body: '{"name":"money"}',
+		answer: { status: 201, body: label },
+		value: label,
+	},
+];
+
+describe("createBrowserTaskDetailPort", () => {
+	it.each(detailRows.map((row) => [row.name, row] as const))(
+		"REQ-002 detail calls use same-origin credentials and no Authorization: %s",
+		async (_name, row) => {
+			const { calls, fetcher } = fakeFetcher(row.answer);
+
+			const result = await row.call(
+				createBrowserTaskDetailPort(origin, fetcher),
+			);
+
+			expect(calls.map((call) => call.url)).toEqual([row.url]);
+			expectCookieRequest(calls[0]?.init, row.method);
+			expect(calls[0]?.init.body).toBe(row.body);
+			expect(result).toEqual({ ok: true, value: row.value });
+		},
+	);
 });
 
 const parseBody = { text: "Buy milk tomorrow", date: "2026-11-22" };
@@ -382,6 +534,7 @@ describe("createBrowserTodayPort quick add", () => {
 				recurrence: null,
 				completedAt: null,
 				createdAt: "2026-11-01T08:00:00.000Z",
+				...M7_DEFAULTS,
 			},
 		});
 	});
@@ -407,7 +560,10 @@ describe("createBrowserTodayPort quick add", () => {
 		expect(calls[1]?.init.signal?.aborted).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(false);
 		release(0, new Response(JSON.stringify(task), { status: 201 }));
-		await expect(created).resolves.toEqual({ ok: true, value: task });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...task, ...M7_DEFAULTS },
+		});
 	});
 
 	it("REQ-005 cancelParse while a create and a parse are both in flight aborts only the parse", async () => {
@@ -426,6 +582,9 @@ describe("createBrowserTodayPort quick add", () => {
 		expect(calls[1]?.init.signal?.aborted).toBe(true);
 		expect(calls[0]?.init.signal?.aborted).toBe(false);
 		release(0, new Response(JSON.stringify(task), { status: 201 }));
-		await expect(created).resolves.toEqual({ ok: true, value: task });
+		await expect(created).resolves.toEqual({
+			ok: true,
+			value: { ...task, ...M7_DEFAULTS },
+		});
 	});
 });

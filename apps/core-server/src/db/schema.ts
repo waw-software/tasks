@@ -1,13 +1,17 @@
 import { sql } from "drizzle-orm";
 import {
+	type AnyPgColumn,
 	check,
 	date,
 	index,
+	integer,
 	pgTable,
+	primaryKey,
 	smallint,
 	text,
 	time,
 	timestamp,
+	uniqueIndex,
 	uuid,
 } from "drizzle-orm/pg-core";
 
@@ -57,6 +61,15 @@ export const tasks = pgTable(
 		updatedAt: timestamp("updated_at", { withTimezone: true })
 			.notNull()
 			.defaultNow(),
+		description: text("description"),
+		parentId: uuid("parent_id").references((): AnyPgColumn => tasks.id),
+		position: integer("position").notNull().default(0),
+		deletedAt: timestamp("deleted_at", { withTimezone: true }),
+		nextOccurrenceId: uuid("next_occurrence_id").references(
+			(): AnyPgColumn => tasks.id,
+			{ onDelete: "set null" },
+		),
+		recurrenceAnchor: date("recurrence_anchor"),
 	},
 	(table) => [
 		check(
@@ -72,9 +85,62 @@ export const tasks = pgTable(
 			"tasks_due_time_needs_date",
 			sql`${table.dueTime} is null or ${table.dueDate} is not null`,
 		),
+		check(
+			"tasks_description_length",
+			sql`char_length(${table.description}) <= 10000`,
+		),
+		check("tasks_parent_not_self", sql`${table.parentId} <> ${table.id}`),
+		check(
+			"tasks_anchor_needs_recurrence",
+			sql`${table.recurrenceAnchor} is null or ${table.recurrence} is not null`,
+		),
 		index("tasks_open_due")
 			.on(table.dueDate)
-			.where(sql`${table.completedAt} is null`),
+			.where(
+				sql`${table.completedAt} is null and ${table.deletedAt} is null and ${table.parentId} is null`,
+			),
 		index("tasks_completed_at").on(table.completedAt),
+		index("tasks_parent")
+			.on(table.parentId, table.position)
+			.where(sql`${table.deletedAt} is null`),
+	],
+);
+
+export const labels = pgTable(
+	"labels",
+	{
+		id: uuid("id").primaryKey(),
+		name: text("name").notNull(),
+		color: text("color").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		check(
+			"labels_name_length",
+			sql`char_length(${table.name}) between 1 and 64`,
+		),
+		check(
+			"labels_color",
+			sql`${table.color} in ('green', 'blue', 'amber', 'violet')`,
+		),
+		uniqueIndex("labels_name_key").on(sql`lower(${table.name})`),
+	],
+);
+
+export const taskLabels = pgTable(
+	"task_labels",
+	{
+		taskId: uuid("task_id")
+			.notNull()
+			.references(() => tasks.id, { onDelete: "cascade" }),
+		labelId: uuid("label_id")
+			.notNull()
+			.references(() => labels.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.taskId, table.labelId] }),
+		index("task_labels_label").on(table.labelId),
 	],
 );

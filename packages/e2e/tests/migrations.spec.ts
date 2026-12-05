@@ -11,6 +11,7 @@ import {
 	withDatabase,
 	withRole,
 } from "./support/server.ts";
+import { setupCodeFrom } from "./support/setup.ts";
 
 const MIGRATION_LOCK_KEY = 72_026_113; // apps/core-server/src/db/database.ts
 
@@ -81,7 +82,7 @@ async function expectHealthy(baseUrl: string): Promise<void> {
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
 		apiVersion: 1,
-		capabilities: ["connect", "today", "quick-add"],
+		capabilities: ["connect", "today", "quick-add", "task-detail"],
 	});
 }
 
@@ -158,7 +159,7 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(5);
+			expect(await journalCount(client)).toBe(6);
 			expect(await tableExists(client, "public.tasks")).toBe(true);
 			const deviceTokens = await client.query(
 				"SELECT token_hash FROM public.device_tokens",
@@ -198,12 +199,19 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 			expect(indexes.rows.map((index) => index.indexname)).toEqual([
 				"tasks_completed_at",
 				"tasks_open_due",
+				"tasks_parent",
 			]);
 			const [completedAt, openDue] = indexes.rows;
 			expect(completedAt?.indexdef).toContain("(completed_at)");
 			expect(completedAt?.indexdef).not.toContain("WHERE");
 			expect(openDue?.indexdef).toContain("(due_date)");
-			expect(openDue?.indexdef).toContain("WHERE (completed_at IS NULL)");
+			for (const predicate of [
+				"(completed_at IS NULL)",
+				"(deleted_at IS NULL)",
+				"(parent_id IS NULL)",
+			]) {
+				expect(openDue?.indexdef).toContain(predicate);
+			}
 		});
 	});
 });
@@ -224,7 +232,7 @@ test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(5);
+			expect(await journalCount(client)).toBe(6);
 			const kept = await client.query(
 				"SELECT title, priority, due_date::text AS due_date, due_time, recurrence FROM public.tasks",
 			);
@@ -272,6 +280,114 @@ test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
 					"tasks_recurrence_length",
 				]),
 			);
+		});
+	});
+});
+
+test("REQ-011 AC-38 0005_task_detail applies on a database at 0004 and keeps its rows", async () => {
+	await withDatabase(async (url) => {
+		await withClient(url, async (client) => {
+			await migrateTo(client, "0004_task_time");
+			expect(await journalCount(client)).toBe(5);
+			const plainId = "00000000-0000-4000-8000-000000000001";
+			const repeatId = "00000000-0000-4000-8000-000000000002";
+			await client.query(
+				"INSERT INTO public.tasks (id, title, due_date) VALUES ($1, 'Plain', '2026-12-01')",
+				[plainId],
+			);
+			await client.query(
+				"INSERT INTO public.tasks (id, title, due_date, recurrence, priority) VALUES ($1, 'Repeat', '2026-12-01', 'FREQ=DAILY', 2)",
+				[repeatId],
+			);
+
+			const server = spawnServer(url, undefined, { PUBLIC_URL: undefined });
+			try {
+				const origin = await server.listening();
+				const claim = await fetch(`${origin}/setup/claim`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ code: setupCodeFrom(server.output()) }),
+				});
+				expect(claim.status).toBe(201);
+				const { accessToken } = (await claim.json()) as {
+					accessToken: string;
+				};
+				const response = await fetch(`${origin}/today?date=2026-12-01&tz=UTC`, {
+					headers: { authorization: `Bearer ${accessToken}` },
+				});
+				expect(response.status).toBe(200);
+				const today = (await response.json()) as {
+					today: { tasks: Record<string, unknown>[] };
+				};
+
+				expect(await journalCount(client)).toBe(6);
+				const rows = await client.query(
+					"SELECT title, description, parent_id, position, deleted_at, next_occurrence_id, recurrence, recurrence_anchor FROM public.tasks ORDER BY title",
+				);
+				expect(rows.rows).toEqual([
+					{
+						title: "Plain",
+						description: null,
+						parent_id: null,
+						position: 0,
+						deleted_at: null,
+						next_occurrence_id: null,
+						recurrence: null,
+						recurrence_anchor: null,
+					},
+					{
+						title: "Repeat",
+						description: null,
+						parent_id: null,
+						position: 0,
+						deleted_at: null,
+						next_occurrence_id: null,
+						recurrence: "FREQ=DAILY",
+						recurrence_anchor: null,
+					},
+				]);
+				expect(await tableExists(client, "public.labels")).toBe(true);
+				expect(await tableExists(client, "public.task_labels")).toBe(true);
+
+				const listed = [...today.today.tasks].sort((a, b) =>
+					String(a.title).localeCompare(String(b.title)),
+				);
+				expect(listed.map((task) => task.title)).toEqual(["Plain", "Repeat"]);
+				for (const task of listed) {
+					expect(task).toMatchObject({
+						labels: [],
+						subtasks: { done: 0, total: 0 },
+						parentId: null,
+					});
+					expect(task).not.toHaveProperty("description");
+				}
+			} finally {
+				await server.stop();
+			}
+
+			// The database constraints of 0005, each by its SQLSTATE.
+			await client.query(
+				"INSERT INTO public.labels (id, name, color) VALUES (gen_random_uuid(), 'Money', 'green')",
+			);
+			await expect(
+				client.query(
+					"INSERT INTO public.labels (id, name, color) VALUES (gen_random_uuid(), 'money', 'blue')",
+				),
+				"a label whose name differs only in case",
+			).rejects.toMatchObject({ code: "23505" });
+			await expect(
+				client.query(
+					"UPDATE public.tasks SET recurrence_anchor = '2026-12-01' WHERE id = $1",
+					[plainId],
+				),
+				"recurrence_anchor without recurrence",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query("UPDATE public.tasks SET parent_id = id WHERE id = $1", [
+					plainId,
+				]),
+				"a task that is its own parent",
+			).rejects.toMatchObject({ code: "23514" });
 		});
 	});
 });

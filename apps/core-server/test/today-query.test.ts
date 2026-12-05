@@ -2,7 +2,7 @@ import { type DriverValueDecoder, type SQL, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import type { AppDb } from "../src/auth/device-store.js";
-import { tasks } from "../src/db/schema.js";
+import { taskLabels, tasks } from "../src/db/schema.js";
 import { queryToday } from "../src/tasks/today-query.js";
 
 const D = "2026-11-28";
@@ -12,22 +12,22 @@ const E = "2026-11-28T22:00:00.000Z";
 const tz = "Europe/Kyiv";
 
 const overdueWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" < $1)',
+	sql: '("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
 	params: [D],
 	typings: ["date"],
 };
 const todayWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1)',
+	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
 	params: [D],
 	typings: ["date"],
 };
 const completedWhere = {
-	sql: '("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)))',
+	sql: '("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
 	params: [D, D, S, E],
 	typings: ["date", "date", "timestamp", "timestamp"],
 };
 const tomorrowWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1)',
+	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
 	params: [T],
 	typings: ["date"],
 };
@@ -43,11 +43,18 @@ type Call = {
 	limit?: number;
 };
 
+type Extras = { labels?: unknown[]; subtaskCounts?: unknown[] };
+
 /**
  * A database that records every select in call order. The first call resolves
- * `results[0]` from `where`, every later call resolves its own entry from `limit`.
+ * `results[0]` from `where`, every later call of the five resolves its own entry from `limit`.
+ * The labels of the listed rows (`from(taskLabels).innerJoin().where().orderBy()`) and their
+ * subtask counts (`from(tasks).where().groupBy()`) answer `extras`.
  */
-function fakeDb(result: (index: number) => Promise<unknown[]>) {
+function fakeDb(
+	result: (index: number) => Promise<unknown[]>,
+	extras: Extras = {},
+) {
 	const calls: Call[] = [];
 	const db = {
 		select: (fields?: Record<string, unknown>) => {
@@ -56,6 +63,21 @@ function fakeDb(result: (index: number) => Promise<unknown[]>) {
 			calls.push(call);
 			return {
 				from: (table: unknown) => {
+					if (table === taskLabels) {
+						return {
+							innerJoin: () => ({
+								where: (condition: unknown) => {
+									call.where = condition;
+									return {
+										orderBy: (...columns: unknown[]) => {
+											call.orderBy = columns;
+											return Promise.resolve(extras.labels ?? []);
+										},
+									};
+								},
+							}),
+						};
+					}
 					if (table !== tasks) {
 						throw new Error("unexpected table");
 					}
@@ -65,6 +87,7 @@ function fakeDb(result: (index: number) => Promise<unknown[]>) {
 							return Object.assign(
 								index === 0 ? result(index) : Promise.resolve([]),
 								{
+									groupBy: () => Promise.resolve(extras.subtaskCounts ?? []),
 									orderBy: (...columns: unknown[]) => {
 										call.orderBy = columns;
 										return {
@@ -111,6 +134,8 @@ function taskRow(
 		completedAt,
 		createdAt: new Date("2026-11-26T10:00:00.000Z"),
 		updatedAt: new Date("2026-11-26T10:00:00.000Z"),
+		description: "Notes",
+		parentId: null,
 	};
 }
 
@@ -146,7 +171,8 @@ describe("today query", () => {
 		await queryToday(db, D, tz);
 
 		expect(
-			calls.slice(1).map((call, index) => ({
+			// Calls 1 to 4 are the group queries; the labels and subtask-count selects follow.
+			calls.slice(1, 5).map((call, index) => ({
 				fields: call.fields,
 				// The third group query is the completed one: the AC-16 case checks its where.
 				...(index === 2 ? {} : { where: render(call.where) }),
@@ -191,7 +217,8 @@ describe("today query", () => {
 
 		const response = await queryToday(db, D, tz);
 
-		expect(calls).toHaveLength(5);
+		// The count, the four groups, then the labels and the subtask counts of the listed rows.
+		expect(calls).toHaveLength(7);
 		expect(calls[0]?.orderBy).toBeUndefined();
 		expect(calls[0]?.limit).toBeUndefined();
 		expect(render(calls[0]?.where)).toStrictEqual({
@@ -204,22 +231,22 @@ describe("today query", () => {
 			Object.fromEntries(fields.map(([name, field]) => [name, render(field)])),
 		).toStrictEqual({
 			overdue: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" < $1))',
+				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
 				params: [D],
 				typings: ["date"],
 			},
 			today: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1))',
+				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
 				params: [D],
 				typings: ["date"],
 			},
 			completed: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4))))',
+				sql: 'count(*) filter (where ("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
 				params: [D, D, S, E],
 				typings: ["date", "date", "timestamp", "timestamp"],
 			},
 			tomorrow: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1))',
+				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
 				params: [T],
 				typings: ["date"],
 			},
@@ -245,6 +272,9 @@ describe("today query", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
+						parentId: null,
+						labels: [],
+						subtasks: { done: 0, total: 0 },
 					},
 				],
 				count: 3,
@@ -260,6 +290,9 @@ describe("today query", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
+						parentId: null,
+						labels: [],
+						subtasks: { done: 0, total: 0 },
 					},
 				],
 				count: 2,
@@ -275,6 +308,9 @@ describe("today query", () => {
 						recurrence: null,
 						completedAt: "2026-11-28T09:30:00.000Z",
 						createdAt: "2026-11-26T10:00:00.000Z",
+						parentId: null,
+						labels: [],
+						subtasks: { done: 0, total: 0 },
 					},
 				],
 				count: 4,
@@ -290,6 +326,9 @@ describe("today query", () => {
 						recurrence: null,
 						completedAt: null,
 						createdAt: "2026-11-26T10:00:00.000Z",
+						parentId: null,
+						labels: [],
+						subtasks: { done: 0, total: 0 },
 					},
 				],
 				count: 5,
@@ -298,14 +337,95 @@ describe("today query", () => {
 		});
 	});
 
+	it("REQ-004 AC-15 subtasks and deleted tasks are in no group and no count", async () => {
+		const { db, calls } = answeringDb();
+
+		await queryToday(db, D, tz);
+
+		const rendered = [
+			...Object.values(calls[0]?.fields ?? {}).map(
+				(field) => render(field).sql,
+			),
+			...calls.slice(1, 5).map((call) => render(call.where).sql),
+		];
+		expect(rendered).toHaveLength(8);
+		for (const text of rendered) {
+			expect(text).toContain('"tasks"."parent_id" is null');
+			expect(text).toContain('"tasks"."deleted_at" is null');
+		}
+	});
+
+	it("REQ-002 AC-08 rows carry subtasks {1,3} and labels sorted", async () => {
+		const aLabel = {
+			taskId: todayId,
+			id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			name: "A-label",
+			color: "blue",
+		};
+		const bLabel = {
+			taskId: todayId,
+			id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			name: "b-label",
+			color: "green",
+		};
+		// The labels query orders by lower(name), so SQL answers A-label before b-label.
+		const { db, calls } = fakeDb(async (index) => results[index] ?? [], {
+			labels: [aLabel, bLabel],
+			subtaskCounts: [{ parentId: todayId, done: 1, total: 3 }],
+		});
+
+		const response = await queryToday(db, D, tz);
+
+		expect(response.today.tasks[0]).toMatchObject({
+			id: todayId,
+			labels: [
+				{ id: aLabel.id, name: "A-label", color: "blue" },
+				{ id: bLabel.id, name: "b-label", color: "green" },
+			],
+			subtasks: { done: 1, total: 3 },
+		});
+		expect(response.overdue.tasks[0]).toMatchObject({
+			labels: [],
+			subtasks: { done: 0, total: 0 },
+		});
+		const labelCall = calls.find((call) =>
+			render(call.where).sql.includes('"task_labels"."task_id" in'),
+		);
+		expect(labelCall).toBeDefined();
+		expect([...(render(labelCall?.where).params as string[])].sort()).toEqual(
+			[overdueId, todayId, completedId, tomorrowId].sort(),
+		);
+		expect(renderOrder(labelCall?.orderBy)?.sql).toBe(
+			'lower("labels"."name"), "labels"."id"',
+		);
+	});
+
+	it("a Today row carries no description", async () => {
+		const { db } = answeringDb();
+
+		const response = await queryToday(db, D, tz);
+
+		const listed = [
+			...response.overdue.tasks,
+			...response.today.tasks,
+			...response.completed.tasks,
+			...response.tomorrow.tasks,
+		];
+		expect(listed).toHaveLength(4);
+		for (const task of listed) {
+			expect(task, task.id).not.toHaveProperty("description");
+		}
+	});
+
 	it("the zone never reaches SQL", async () => {
 		const { db, calls } = answeringDb();
 
 		await queryToday(db, D, tz);
 
-		expect(calls).toHaveLength(5);
+		expect(calls).toHaveLength(7);
 		const rendered = calls.flatMap((call) => [
-			...Object.values(call.fields ?? {}).map(render),
+			// A column and a SQL fragment both render inside a sql template.
+			...Object.values(call.fields ?? {}).map((field) => render(sql`${field}`)),
 			render(call.where),
 			...(call.orderBy ? [renderOrder(call.orderBy)] : []),
 		]);

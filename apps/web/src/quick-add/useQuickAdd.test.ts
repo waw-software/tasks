@@ -1,6 +1,11 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
 import type {
+	ConnectResult,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
+import type {
+	LabelCountView,
 	ManualFields,
 	NewTaskInput,
 	ParseView,
@@ -27,6 +32,7 @@ afterEach(() => {
 
 const TODAY = "2026-12-01";
 const M6_CAPS = ["connect", "today", "quick-add"];
+const M7_CAPS = [...M6_CAPS, "task-detail"];
 const PLAIN_CAPS = ["connect", "today"];
 const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
 
@@ -123,7 +129,39 @@ function fakeTasks() {
 	return { tasks, parse, create, cancelParse, parses, creates };
 }
 
-function setup(caps: string[], extra: { shortcutHint?: boolean } = {}) {
+/** `labels` answers when the test says so; every other call is unused. */
+function fakeDetail() {
+	const calls: Deferred<ConnectResult<LabelCountView[]>>[] = [];
+	const labels = vi.fn(() => {
+		const call = deferred<ConnectResult<LabelCountView[]>>();
+		calls.push(call);
+		return call.promise;
+	});
+	const unused = () => Promise.reject(new Error("unused"));
+	const createLabel = vi.fn(unused);
+	const bridge: TaskDetailBridge = {
+		get: vi.fn(unused),
+		update: vi.fn(unused),
+		remove: vi.fn(unused),
+		complete: vi.fn(unused),
+		addSubtask: vi.fn(unused),
+		labels,
+		createLabel,
+	};
+	return { bridge, labels, createLabel, calls };
+}
+
+const MONEY: LabelCountView = {
+	id: "00000000-0000-4000-8000-0000000000a1",
+	name: "money",
+	color: "green",
+	openTasks: 1,
+};
+
+function setup(
+	caps: string[],
+	extra: { shortcutHint?: boolean; detail?: TaskDetailBridge } = {},
+) {
 	const fake = fakeTasks();
 	const onAdded = vi.fn((_task: TaskView) => {});
 	const onUnauthorized = vi.fn(async () => {});
@@ -712,4 +750,408 @@ test("REQ-005 a create that answers after close is still added", async () => {
 	});
 	expect(s.onAdded.mock.calls).toEqual([[task]]);
 	expect(s.result.current.added).toBe("Added “Buy milk”.");
+});
+
+type Setup = ReturnType<typeof setup>;
+
+function labelsOf(s: Setup) {
+	const labels = s.result.current.view.labels;
+	if (labels === undefined) throw new Error("the view has no labels");
+	return labels;
+}
+
+function pick(s: Setup, name: string) {
+	act(() => labelsOf(s).picker.onToggle(name));
+}
+
+function labelChips(s: Setup): string[] {
+	return s.result.current.view.chips
+		.filter((chip) => chip.kind === "label")
+		.map((chip) => chip.text);
+}
+
+function reply(s: Setup, index: number, value: ParseView) {
+	return s.settle(s.parses[index] as Deferred<ConnectResult<ParseView>>, {
+		ok: true,
+		value,
+	});
+}
+
+test("REQ-005 AC-22 opening the dialog loads the labels once and hands them to the view", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	expect(detail.labels).toHaveBeenCalledTimes(1);
+	await s.settle(detail.calls[0] as Deferred<ConnectResult<LabelCountView[]>>, {
+		ok: true,
+		value: [MONEY],
+	});
+	expect(labelsOf(s).known.map((label) => [label.name, label.color])).toEqual([
+		["money", "green"],
+	]);
+	s.type("Pay rent @money");
+	act(() => s.result.current.show());
+	expect(detail.labels).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-005 AC-23 chip @money and the saved body has labels ['money'] and a title without @money", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type(SAMPLE);
+	await reply(s, 0, sampleReply());
+	expect(s.result.current.view.labels).toBeDefined();
+	expect(s.result.current.view.chips.map((chip) => chip.text).at(-1)).toBe(
+		"@money",
+	);
+	await s.submit();
+	expect(s.create.mock.calls).toHaveLength(1);
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Pay rent #Home",
+		dueDate: "2026-12-01",
+		dueTime: "09:00",
+		recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+		priority: 1,
+		labels: ["money"],
+	});
+});
+
+test("REQ-005 AC-24 Set labels adds 'calls' to the body", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type(SAMPLE);
+	await reply(s, 0, sampleReply());
+	pick(s, "calls");
+	expect(s.result.current.view.manual.labels).toEqual(["calls"]);
+	expect(labelChips(s)).toEqual(["@money", "@calls"]);
+	expect(labelsOf(s).picker.selected).toEqual(["calls"]);
+	pick(s, "calls");
+	expect(s.result.current.view.manual).toEqual({});
+	expect(labelsOf(s).picker.selected).toEqual([]);
+	expect(labelChips(s)).toEqual(["@money"]);
+	pick(s, "calls");
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toMatchObject({
+		labels: ["money", "calls"],
+	});
+});
+
+test("REQ-005 AC-24 New label adds the name to the body and creates no label", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type("Water plants");
+	await reply(s, 0, parseReply("Water plants"));
+	act(() => labelsOf(s).picker.onCreate("errands"));
+	expect(s.result.current.view.manual.labels).toEqual(["errands"]);
+	expect(s.result.current.view.chips.at(-1)?.text).toBe("@errands");
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Water plants",
+		labels: ["errands"],
+	});
+	expect(detail.createLabel).not.toHaveBeenCalled();
+});
+
+test("REQ-005 AC-24 calendar day and Repeat every day are saved", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	expect(s.result.current.view.calendar?.month).toBe("2026-12");
+	act(() => s.result.current.view.calendar?.onMonthChange("2027-01"));
+	expect(s.result.current.view.calendar?.month).toBe("2027-01");
+	s.type("Water plants");
+	await reply(s, 0, parseReply("Water plants"));
+	s.manual({ dueDate: "2026-12-07", recurrence: "FREQ=DAILY" });
+	expect(s.result.current.view.repeat?.rule).toBe("FREQ=DAILY");
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Water plants",
+		dueDate: "2026-12-07",
+		recurrence: "FREQ=DAILY",
+	});
+});
+
+test("REQ-005 hint names @label only with task-detail", () => {
+	const hint = "Type it the way you say it: dates, p1 to p4, @label.";
+	const web = setup(M7_CAPS, { detail: fakeDetail().bridge });
+	expect(web.result.current.view.hintText).toBe(hint);
+	const desktop = setup(M7_CAPS, {
+		detail: fakeDetail().bridge,
+		shortcutHint: true,
+	});
+	expect(desktop.result.current.view.hintText).toBe(
+		`${hint} The shortcut works from any app while WAW Tasks is running.`,
+	);
+	const m6 = setup(M6_CAPS, { detail: fakeDetail().bridge });
+	expect(m6.result.current.view.hintText).toBe(
+		"Type it the way you say it: dates, p1 to p4.",
+	);
+});
+
+test("REQ-010 AC-34 without task-detail: no labels, description or parentId key; no @label highlight, chip or Set labels; no calendar; no Repeat link; the M6 hint", async () => {
+	const detail = fakeDetail();
+	const s = setup(M6_CAPS, { detail: detail.bridge });
+	expect(detail.labels).not.toHaveBeenCalled();
+	s.type(SAMPLE);
+	await reply(s, 0, sampleReply());
+	const view = s.result.current.view;
+	expect(view.labels).toBeUndefined();
+	expect(view.calendar).toBeUndefined();
+	expect(view.repeat).toBeUndefined();
+	expect(view.hintText).toBe("Type it the way you say it: dates, p1 to p4.");
+	expect(view.segments.filter((segment) => segment.kind === "label")).toEqual(
+		[],
+	);
+	expect(labelChips(s)).toEqual([]);
+	await s.submit();
+	const body = s.create.mock.calls[0]?.[0] ?? {};
+	expect(Object.keys(body).sort()).toEqual([
+		"dueDate",
+		"dueTime",
+		"priority",
+		"recurrence",
+		"title",
+	]);
+	expect(s.create.mock.calls[0]?.[0].title).toBe("Pay rent #Home @money");
+	s.unmount();
+
+	const withDetail = fakeDetail();
+	const m7 = setup(M7_CAPS, { detail: withDetail.bridge });
+	expect(withDetail.labels).toHaveBeenCalledTimes(1);
+	expect(m7.result.current.view.labels).toBeDefined();
+});
+
+test("REQ-007 AC-28 unauthorized from labels runs the recheck", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	await s.settle(detail.calls[0] as Deferred<ConnectResult<LabelCountView[]>>, {
+		ok: false,
+		error: "unauthorized",
+	});
+	expect(s.onUnauthorized).toHaveBeenCalledTimes(1);
+	expect(labelsOf(s).known).toEqual([]);
+});
+
+test("a labels reply for an earlier opening is ignored", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	act(() => s.result.current.view.onCancel());
+	act(() => s.result.current.show());
+	expect(detail.labels).toHaveBeenCalledTimes(2);
+	await s.settle(detail.calls[1] as Deferred<ConnectResult<LabelCountView[]>>, {
+		ok: true,
+		value: [],
+	});
+	await s.settle(detail.calls[0] as Deferred<ConnectResult<LabelCountView[]>>, {
+		ok: true,
+		value: [MONEY],
+	});
+	expect(labelsOf(s).known).toEqual([]);
+});
+
+test("REQ-005 AC-24 the 20-label limit counts typed and picked labels", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type("x @a @b");
+	await reply(
+		s,
+		0,
+		parseReply("x @a @b", {
+			title: "x",
+			labels: ["a", "b"],
+			tokens: [
+				{ kind: "label", start: 2, end: 4 },
+				{ kind: "label", start: 5, end: 7 },
+			],
+		}),
+	);
+	for (const name of [
+		"p01",
+		"p02",
+		"p03",
+		"p04",
+		"p05",
+		"p06",
+		"p07",
+		"p08",
+		"p09",
+		"p10",
+		"p11",
+		"p12",
+		"p13",
+		"p14",
+		"p15",
+		"p16",
+		"p17",
+		"p18",
+	]) {
+		pick(s, name);
+	}
+	const picked = [
+		"p01",
+		"p02",
+		"p03",
+		"p04",
+		"p05",
+		"p06",
+		"p07",
+		"p08",
+		"p09",
+		"p10",
+		"p11",
+		"p12",
+		"p13",
+		"p14",
+		"p15",
+		"p16",
+		"p17",
+		"p18",
+	];
+	expect(s.result.current.view.manual.labels).toEqual(picked);
+
+	// 2 typed + 18 picked is the limit: a further label is not added.
+	pick(s, "t");
+	expect(s.result.current.view.manual.labels).toEqual(picked);
+
+	// A picked name equal to a typed one (any case) is one label, not two.
+	pick(s, "p18");
+	pick(s, "A");
+	pick(s, "t");
+	expect(labelChips(s)).toHaveLength(20);
+	expect(labelChips(s)).toContain("@t");
+	pick(s, "u");
+	expect(labelChips(s)).toHaveLength(20);
+	expect(labelChips(s)).not.toContain("@u");
+	expect(s.result.current.view.manual.labels).not.toContain("u");
+});
+
+function chipTexts(s: Setup, kind: string): string[] {
+	return s.result.current.view.chips
+		.filter((chip) => chip.kind === kind)
+		.map((chip) => chip.text);
+}
+
+test("REQ-005 AC-23 the label chips are exactly the labels that are saved", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	pick(s, "zeta");
+	const typed = [
+		"a1",
+		"a2",
+		"a3",
+		"a4",
+		"a5",
+		"a6",
+		"a7",
+		"a8",
+		"a9",
+		"a10",
+		"a11",
+		"a12",
+		"a13",
+		"a14",
+		"a15",
+		"a16",
+		"a17",
+		"a18",
+		"a19",
+		"a20",
+	];
+	const text =
+		"x @a1 @a2 @a3 @a4 @a5 @a6 @a7 @a8 @a9 @a10 @a11 @a12 @a13 @a14 @a15 @a16 @a17 @a18 @a19 @a20";
+	s.type(text);
+	await reply(
+		s,
+		0,
+		parseReply(text, {
+			title: "x",
+			labels: typed,
+			tokens: [
+				{ kind: "label", start: 2, end: 5 },
+				{ kind: "label", start: 6, end: 9 },
+				{ kind: "label", start: 10, end: 13 },
+				{ kind: "label", start: 14, end: 17 },
+				{ kind: "label", start: 18, end: 21 },
+				{ kind: "label", start: 22, end: 25 },
+				{ kind: "label", start: 26, end: 29 },
+				{ kind: "label", start: 30, end: 33 },
+				{ kind: "label", start: 34, end: 37 },
+				{ kind: "label", start: 38, end: 42 },
+				{ kind: "label", start: 43, end: 47 },
+				{ kind: "label", start: 48, end: 52 },
+				{ kind: "label", start: 53, end: 57 },
+				{ kind: "label", start: 58, end: 62 },
+				{ kind: "label", start: 63, end: 67 },
+				{ kind: "label", start: 68, end: 72 },
+				{ kind: "label", start: 73, end: 77 },
+				{ kind: "label", start: 78, end: 82 },
+				{ kind: "label", start: 83, end: 87 },
+				{ kind: "label", start: 88, end: 92 },
+			],
+		}),
+	);
+	expect(chipTexts(s, "label")).toEqual([
+		"@a1",
+		"@a2",
+		"@a3",
+		"@a4",
+		"@a5",
+		"@a6",
+		"@a7",
+		"@a8",
+		"@a9",
+		"@a10",
+		"@a11",
+		"@a12",
+		"@a13",
+		"@a14",
+		"@a15",
+		"@a16",
+		"@a17",
+		"@a18",
+		"@a19",
+		"@a20",
+	]);
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0].labels).toEqual([
+		"a1",
+		"a2",
+		"a3",
+		"a4",
+		"a5",
+		"a6",
+		"a7",
+		"a8",
+		"a9",
+		"a10",
+		"a11",
+		"a12",
+		"a13",
+		"a14",
+		"a15",
+		"a16",
+		"a17",
+		"a18",
+		"a19",
+		"a20",
+	]);
+});
+
+test("REQ-005 AC-24 the recurrence chip follows the Repeat choice", async () => {
+	const detail = fakeDetail();
+	const s = setup(M7_CAPS, { detail: detail.bridge });
+	s.type("Pay rent every week");
+	await reply(
+		s,
+		0,
+		parseReply("Pay rent every week", {
+			title: "Pay rent",
+			dueDate: TODAY,
+			recurrence: { rule: "FREQ=WEEKLY", text: "Every week" },
+			tokens: [{ kind: "recurrence", start: 9, end: 19 }],
+		}),
+	);
+	expect(chipTexts(s, "recurrence")).toEqual(["Every week"]);
+	s.manual({ recurrence: "FREQ=DAILY" });
+	expect(chipTexts(s, "recurrence")).toEqual(["Every day"]);
+	expect(s.result.current.view.repeat?.rule).toBe("FREQ=DAILY");
+	s.manual({ recurrence: "none" });
+	expect(chipTexts(s, "recurrence")).toEqual([]);
 });

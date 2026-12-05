@@ -17,10 +17,12 @@ import {
 } from "react-native";
 import App, { galleryRoute, runtimeCheckRoute } from "./App";
 import { URL_CASES } from "./src/connect/runtime-check";
+import { payRentDetail } from "./src/task-detail/task-detail-fixtures";
 import {
 	readWithTheFile,
 	recordReads,
 } from "./src/test-support/react-native-reads";
+import { mixedData } from "./src/today/today-fixtures";
 
 // What the first screen reads from react-native, loaded with the file rather than in the
 // first test (about 1 s cold on a laptop, about 5 s on a loaded CI runner). The first test
@@ -77,6 +79,8 @@ const mockSignOut = jest.fn<Promise<unknown>, []>();
 const mockParse = jest.fn<Promise<unknown>, [unknown]>();
 const mockCancelParse = jest.fn<Promise<unknown>, []>();
 const mockCreate = jest.fn<Promise<unknown>, [unknown]>();
+const mockToday = jest.fn<Promise<unknown>, [unknown]>();
+const mockDetailGet = jest.fn<Promise<unknown>, [string, string]>();
 
 jest.mock("./src/connect/startup", () => ({
 	createStartup: () => ({
@@ -85,11 +89,20 @@ jest.mock("./src/connect/startup", () => ({
 			signOut: () => mockSignOut(),
 			probe: async () => ({ ok: false, error: "unreachable" }),
 			tasks: {
-				today: async () => ({ ok: false, error: "unreachable" }),
+				today: (query: unknown) => mockToday(query),
 				setCompleted: async () => ({ ok: false, error: "unreachable" }),
 				parse: (body: unknown) => mockParse(body),
 				cancelParse: () => mockCancelParse(),
 				create: (input: unknown) => mockCreate(input),
+			},
+			taskDetail: {
+				get: (id: string, date: string) => mockDetailGet(id, date),
+				update: async () => ({ ok: false, error: "unreachable" }),
+				remove: async () => ({ ok: false, error: "unreachable" }),
+				complete: async () => ({ ok: false, error: "unreachable" }),
+				addSubtask: async () => ({ ok: false, error: "unreachable" }),
+				labels: async () => ({ ok: false, error: "unreachable" }),
+				createLabel: async () => ({ ok: false, error: "unreachable" }),
 			},
 		},
 		storeUnreadable: () => false,
@@ -112,7 +125,7 @@ const restored = {
 		serverUrl: "https://tasks.example",
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		},
 		persisted: true,
 		limitedAccepted: false,
@@ -143,6 +156,12 @@ describe("App", () => {
 			.mockReset()
 			.mockResolvedValue({ ok: false, error: "unreachable" });
 		mockCancelParse.mockReset().mockResolvedValue(undefined);
+		mockToday
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
+		mockDetailGet
+			.mockReset()
+			.mockResolvedValue({ ok: false, error: "unreachable" });
 		mockCreate.mockReset().mockResolvedValue({
 			ok: true,
 			value: {
@@ -306,6 +325,70 @@ describe("App", () => {
 				priority: 2,
 			});
 		});
+
+		const todayWithRent = async (query: unknown) => {
+			const { date } = query as { date: string };
+			return {
+				ok: true,
+				value: {
+					...mixedData,
+					date,
+					overdue: { tasks: [], count: 0 },
+					today: {
+						tasks: mixedData.today.tasks.filter((t) => t.title === "Pay rent"),
+						count: 1,
+					},
+				},
+			};
+		};
+
+		it("REQ-002 the detail dev links open and close the detail in the connected app", async () => {
+			mockToday.mockImplementation(todayWithRent);
+			mockDetailGet.mockResolvedValue({ ok: true, value: payRentDetail });
+			const send = await openApp();
+			const back = () => screen.queryByRole("button", { name: "Back" });
+
+			await send("exp://192.168.1.5:8081/--/dev/do/detail-open-first");
+			expect(mockDetailGet).not.toHaveBeenCalled();
+			expect(back()).toBeNull();
+
+			await send(action("detail-open-first"));
+			expect(mockDetailGet.mock.calls.map(([id]) => id)).toEqual([
+				"00000000-0000-4000-8000-000000000002",
+			]);
+			expect(back()).toBeOnTheScreen();
+
+			await send(action("detail-back"));
+			expect(back()).toBeNull();
+			expect(heading("Today")).toBeOnTheScreen();
+		});
+
+		it.each([
+			["with task-detail", ["connect", "today", "quick-add", "task-detail"], 1],
+			["without task-detail", ["connect", "today", "quick-add"], 0],
+		])(
+			"REQ-010 AC-34 %s: detail-open-first opens the detail only with task-detail",
+			async (_name, capabilities, opened) => {
+				mockLoad.mockResolvedValue({
+					ok: true,
+					value: {
+						...restored.value,
+						health: { apiVersion: 1, capabilities },
+						limitedAccepted: true,
+					},
+				});
+				mockToday.mockImplementation(todayWithRent);
+				mockDetailGet.mockResolvedValue({ ok: true, value: payRentDetail });
+				const send = await openApp();
+
+				await send(action("detail-open-first"));
+
+				expect(mockDetailGet).toHaveBeenCalledTimes(opened);
+				expect(screen.queryAllByRole("button", { name: "Back" })).toHaveLength(
+					opened,
+				);
+			},
+		);
 
 		it("REQ-007 AC-28: a dev action does nothing while the flow is not shown", async () => {
 			const send = await openApp();
@@ -850,6 +933,166 @@ describe("App", () => {
 		]) {
 			expect(galleryRoute(url)).toBeNull();
 		}
+	});
+
+	it("REQ-001 AC-04 gallery routes task-detail and delete-task, and their near-misses are refused", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+		expect(galleryRoute(`${base}/task-detail`)).toBe("task-detail");
+		expect(galleryRoute(`${base}/delete-task`)).toBe("delete-task");
+		expect(galleryRoute(`${base}/task-detail?from=test#top`)).toBe(
+			"task-detail",
+		);
+		for (const url of [
+			`${base}/task-detailx`,
+			`${base}/task-detail/more`,
+			`${base}/delete-taskx`,
+			`${base}/delete-task/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/task-detail",
+			"exp://127.0.0.1:8081/#/--/gallery/delete-task",
+			"exp://127.0.0.1:8081/?next=/--/gallery/delete-task",
+			"exp://127.0.0.1:8081/#/--/gallery/task-detail",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["task-detail", "Pay rent"],
+		["delete-task", "Delete “Pay rent”?"],
+	])(
+		"REQ-002 AC-08 the %s gallery link opens in development only",
+		async (name, text) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			const dev = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: text }),
+			).toBeOnTheScreen();
+
+			await dev.unmount();
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
+			const globals = globalThis as unknown as { __DEV__: boolean };
+			const wasDev = globals.__DEV__;
+			globals.__DEV__ = false;
+			try {
+				await render(<App />);
+
+				expect(
+					screen.getByRole("header", { name: "WAW Tasks" }),
+				).toBeOnTheScreen();
+				expect(screen.queryByRole("header", { name: text })).toBeNull();
+			} finally {
+				globals.__DEV__ = wasDev;
+			}
+		},
+	);
+
+	it("REQ-001 AC-04 Back on the task-detail gallery returns to the component gallery", async () => {
+		jest
+			.spyOn(Linking, "getInitialURL")
+			.mockResolvedValue("exp://127.0.0.1:8081/--/gallery/task-detail");
+		await render(<App />);
+
+		expect(
+			await screen.findByRole("header", { name: "Pay rent" }),
+		).toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+		expect(
+			await screen.findByRole("header", { name: "Component gallery" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-001 AC-04 gallery routes due-picker, repeat-picker and priority-labels, and their near-misses are refused", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+		expect(galleryRoute(`${base}/due-picker`)).toBe("due-picker");
+		expect(galleryRoute(`${base}/repeat-picker`)).toBe("repeat-picker");
+		expect(galleryRoute(`${base}/priority-labels`)).toBe("priority-labels");
+		expect(galleryRoute(`${base}/pickers`)).toBe("pickers");
+		for (const url of [
+			`${base}/due-pickerx`,
+			`${base}/due-picker/more`,
+			`${base}/repeat-pickerx`,
+			`${base}/repeat-picker/more`,
+			`${base}/priority-labelsx`,
+			`${base}/priority-labels/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/due-picker",
+			"exp://127.0.0.1:8081/#/--/gallery/due-picker",
+			"exp://127.0.0.1:8081/?next=/--/gallery/repeat-picker",
+			"exp://127.0.0.1:8081/#/--/gallery/repeat-picker",
+			"exp://127.0.0.1:8081/?next=/--/gallery/priority-labels",
+			"exp://127.0.0.1:8081/#/--/gallery/priority-labels",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it.each([
+		["due-picker", "Due date"],
+		["repeat-picker", "Repeat"],
+		["priority-labels", "Priority and labels"],
+	])(
+		"REQ-001 AC-04 the %s gallery link opens in development only",
+		async (name, text) => {
+			jest
+				.spyOn(Linking, "getInitialURL")
+				.mockResolvedValue(`exp://127.0.0.1:8081/--/gallery/${name}`);
+			const dev = await render(<App />);
+
+			expect(
+				await screen.findByRole("header", { name: text }),
+			).toBeOnTheScreen();
+
+			await dev.unmount();
+			mockLoad.mockResolvedValue({
+				ok: true,
+				value: {
+					...restored.value,
+					health: { apiVersion: 1, capabilities: ["connect"] },
+					limitedAccepted: true,
+				},
+			});
+			const globals = globalThis as unknown as { __DEV__: boolean };
+			const wasDev = globals.__DEV__;
+			globals.__DEV__ = false;
+			try {
+				await render(<App />);
+
+				expect(
+					screen.getByRole("header", { name: "WAW Tasks" }),
+				).toBeOnTheScreen();
+				expect(screen.queryByRole("header", { name: text })).toBeNull();
+			} finally {
+				globals.__DEV__ = wasDev;
+			}
+		},
+	);
+
+	it("REQ-001 AC-04 Back on the repeat-picker gallery returns to the component gallery", async () => {
+		jest
+			.spyOn(Linking, "getInitialURL")
+			.mockResolvedValue("exp://127.0.0.1:8081/--/gallery/repeat-picker");
+		await render(<App />);
+
+		expect(
+			await screen.findByRole("header", { name: "Repeat" }),
+		).toBeOnTheScreen();
+
+		await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+		expect(
+			await screen.findByRole("header", { name: "Component gallery" }),
+		).toBeOnTheScreen();
 	});
 
 	it.each([

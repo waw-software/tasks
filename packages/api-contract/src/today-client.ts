@@ -17,8 +17,15 @@ import {
 	MAX_REPLY_BYTES,
 	readReplyJson,
 } from "./reply.js";
+import { LABEL_HUES } from "./task-fields.js";
 
 export type { QuickAddToken, QuickAddTokenKind } from "./quick-add.js";
+
+export type LabelView = {
+	id: string;
+	name: string;
+	color: "green" | "blue" | "amber" | "violet";
+};
 
 export type TaskView = {
 	id: string;
@@ -29,6 +36,11 @@ export type TaskView = {
 	recurrence: string | null;
 	completedAt: string | null;
 	createdAt: string;
+	// The decoder always fills them; they are optional so an M6 value still type-checks.
+	description?: string | null;
+	parentId?: string | null;
+	labels?: LabelView[];
+	subtasks?: { done: number; total: number };
 };
 export type GroupName = "overdue" | "today" | "completed" | "tomorrow";
 export type GroupView = { tasks: TaskView[]; count: number };
@@ -42,7 +54,9 @@ export type TodayData = {
 };
 export type TasksAuth = { kind: "bearer"; token: string } | { kind: "cookie" };
 
-export const TODAY_MAX_REPLY_BYTES = 3_145_728;
+/** The reply limit of a single-task or detail call: a task with its description and a copy of it. */
+export const TASK_MAX_REPLY_BYTES = 524_288;
+export const TODAY_MAX_REPLY_BYTES = 16_777_216;
 
 /** The most tasks a client lists per group: the server's TODAY_GROUP_LIMITS, held here without TypeBox. */
 export const TODAY_LISTED_LIMITS: Readonly<Record<GroupName, number>> = {
@@ -62,7 +76,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isTaskId(value: unknown): value is string {
+export function isTaskId(value: unknown): value is string {
 	return typeof value === "string" && taskId.test(value);
 }
 
@@ -70,7 +84,7 @@ function isPriority(value: unknown): value is TaskView["priority"] {
 	return value === 1 || value === 2 || value === 3 || value === 4;
 }
 
-function isCalendarDate(value: unknown): value is string {
+export function isCalendarDate(value: unknown): value is string {
 	const parts = typeof value === "string" ? calendarDate.exec(value) : null;
 	if (parts === null) return false;
 	const year = Number(parts[1]);
@@ -87,7 +101,7 @@ function isCalendarDate(value: unknown): value is string {
 	);
 }
 
-function isDateTime(value: unknown): value is string {
+export function isDateTime(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
 		dateTime.test(value) &&
@@ -101,12 +115,60 @@ function isTime(value: unknown): value is string {
 	return typeof value === "string" && timeOfDay.test(value);
 }
 
+/** A label with its own keys only; an unknown colour reads as green. */
+export function decodeLabel(value: unknown): LabelView | null {
+	if (!isObject(value)) return null;
+	const { id, name, color } = value;
+	if (!isTaskId(id) || typeof name !== "string" || typeof color !== "string") {
+		return null;
+	}
+	return {
+		id,
+		name,
+		color: (LABEL_HUES as readonly string[]).includes(color)
+			? (color as LabelView["color"])
+			: "green",
+	};
+}
+
+function decodeLabels(value: unknown): LabelView[] | null {
+	if (!Array.isArray(value)) return null;
+	const labels: LabelView[] = [];
+	for (const item of value as unknown[]) {
+		const label = decodeLabel(item);
+		if (label === null) return null;
+		labels.push(label);
+	}
+	return labels;
+}
+
+function decodeSubtaskCount(
+	value: unknown,
+): { done: number; total: number } | null {
+	if (!isObject(value)) return null;
+	const done = decodeCount(value.done);
+	const total = decodeCount(value.total);
+	return done === null || total === null ? null : { done, total };
+}
+
 export function decodeTask(value: unknown): TaskView | null {
 	if (!isObject(value)) return null;
 	const { id, title, priority, dueDate, completedAt, createdAt } = value;
 	// A task of a server before M6 has neither key.
 	const dueTime = value.dueTime ?? null;
 	const recurrence = value.recurrence ?? null;
+	// A task of a server before M7 has none of these four keys.
+	const description =
+		value.description === undefined ? null : value.description;
+	const parentId = value.parentId === undefined ? null : value.parentId;
+	const labels =
+		value.labels === undefined
+			? ([] as LabelView[])
+			: decodeLabels(value.labels);
+	const subtasks =
+		value.subtasks === undefined
+			? { done: 0, total: 0 }
+			: decodeSubtaskCount(value.subtasks);
 	if (
 		!isTaskId(id) ||
 		typeof title !== "string" ||
@@ -115,7 +177,11 @@ export function decodeTask(value: unknown): TaskView | null {
 		!(dueTime === null || isTime(dueTime)) ||
 		!(recurrence === null || typeof recurrence === "string") ||
 		!(completedAt === null || isDateTime(completedAt)) ||
-		!isDateTime(createdAt)
+		!isDateTime(createdAt) ||
+		!(description === null || typeof description === "string") ||
+		!(parentId === null || isTaskId(parentId)) ||
+		labels === null ||
+		subtasks === null
 	) {
 		return null;
 	}
@@ -128,6 +194,10 @@ export function decodeTask(value: unknown): TaskView | null {
 		recurrence,
 		completedAt,
 		createdAt,
+		description,
+		parentId,
+		labels,
+		subtasks,
 	};
 }
 
@@ -290,9 +360,9 @@ export function decodeToday(value: unknown): TodayData | null {
 	return { date, overdue, today, completed, tomorrow, progress };
 }
 
-type Reply = {
+export type TaskReply = {
 	status: number;
-	body: unknown; // only of a `bodyStatus` reply
+	body: unknown; // only of a `bodyStatuses` reply
 	refused: boolean; // the WAW server's own 401
 	forbidden: unknown; // the `error` of a 403
 };
@@ -318,18 +388,18 @@ async function errorOf(response: ConnectReply): Promise<unknown> {
 }
 
 /**
- * One authorized request. The body is read only on `bodyStatus`, within
- * `maxBytes`, and on 401 and 403, within the reply size limit, and disposed of
- * otherwise. Null when the request or a `bodyStatus` read throws; the error is
- * dropped, it can name the URL or a header.
+ * One authorized request. The body is read only on a status of `bodyStatuses`,
+ * within `maxBytes`, and on 401 and 403, within the reply size limit, and
+ * disposed of otherwise. Null when the request or a body read throws; the error
+ * is dropped, it can name the URL or a header.
  */
-async function send<S>(
+export async function sendTaskRequest<S>(
 	request: RequestFn<S>,
 	url: string,
 	init: Pick<DeviceRequestInit<S>, "method" | "headers" | "signal" | "body">,
-	bodyStatus: number,
+	bodyStatuses: readonly number[],
 	maxBytes: number,
-): Promise<Reply | null> {
+): Promise<TaskReply | null> {
 	try {
 		const response: ConnectReply = await request(url, {
 			...init,
@@ -340,8 +410,9 @@ async function send<S>(
 		const refused =
 			status === 401 && (await errorOf(response)) === "unauthorized";
 		const forbidden = status === 403 ? await errorOf(response) : undefined;
-		const body =
-			status === bodyStatus ? await readBody(response, maxBytes) : undefined;
+		const body = bodyStatuses.includes(status)
+			? await readBody(response, maxBytes)
+			: undefined;
 		discardReplyBody(response);
 		return { status, body, refused, forbidden };
 	} catch {
@@ -349,7 +420,7 @@ async function send<S>(
 	}
 }
 
-function replyError(reply: Reply): ConnectError {
+function replyError(reply: TaskReply): ConnectError {
 	if (reply.refused) return "unauthorized";
 	if (reply.status !== 403) return "invalid-response";
 	return reply.forbidden === "https_required"
@@ -358,22 +429,40 @@ function replyError(reply: Reply): ConnectError {
 }
 
 /** The failure of a reply that is not the expected one. */
-function failureOf(reply: Reply | null): Failure {
+function failureOf(reply: TaskReply | null): Failure {
 	return {
 		ok: false,
 		error: reply === null ? "unreachable" : replyError(reply),
 	};
 }
 
+/** The failure of a reply of a detail call: 400, 404 and 409 are told apart. */
+export function detailFailureOf(reply: TaskReply | null): Failure {
+	if (reply === null || reply.refused) return failureOf(reply);
+	if (reply.status === 400) return { ok: false, error: "invalid-input" };
+	if (reply.status === 404) return { ok: false, error: "not-found" };
+	if (reply.status === 409) return { ok: false, error: "conflict" };
+	return failureOf(reply);
+}
+
 /** A cookie is the platform's to send: no header names it. */
+export function taskHeaders(
+	auth: TasksAuth,
+	json: boolean,
+): Record<string, string> {
+	const base: Record<string, string> =
+		auth.kind === "bearer"
+			? { accept: "application/json", authorization: `Bearer ${auth.token}` }
+			: { accept: "application/json" };
+	return json ? { ...base, "content-type": "application/json" } : base;
+}
+
 function headers(auth: TasksAuth): Record<string, string> {
-	return auth.kind === "bearer"
-		? { accept: "application/json", authorization: `Bearer ${auth.token}` }
-		: { accept: "application/json" };
+	return taskHeaders(auth, false);
 }
 
 function jsonHeaders(auth: TasksAuth): Record<string, string> {
-	return { ...headers(auth), "content-type": "application/json" };
+	return taskHeaders(auth, true);
 }
 
 export async function fetchToday<S>(
@@ -383,11 +472,11 @@ export async function fetchToday<S>(
 	auth: TasksAuth,
 	query: { date: string; tz: string },
 ): Promise<{ ok: true; value: TodayData } | Failure> {
-	const reply = await send(
+	const reply = await sendTaskRequest(
 		request,
 		`${serverUrl}/today?date=${encodeURIComponent(query.date)}&tz=${encodeURIComponent(query.tz)}`,
 		{ method: "GET", headers: headers(auth), signal },
-		200,
+		[200],
 		TODAY_MAX_REPLY_BYTES,
 	);
 	// The body is undefined on every other status, which no decoder accepts.
@@ -404,16 +493,25 @@ export async function setTaskCompleted<S>(
 	auth: TasksAuth,
 	id: string,
 	completed: boolean,
+	date?: string,
 ): Promise<{ ok: true; value: TaskView } | Failure> {
 	// Checked before the URL: ".." would name another path.
 	if (!isTaskId(id)) return { ok: false, error: "invalid-response" };
 	const action = completed ? "complete" : "uncomplete";
-	const reply = await send(
+	// Without a date the request is exactly the M6 one: no body, no content type.
+	const reply = await sendTaskRequest(
 		request,
 		`${serverUrl}/tasks/${encodeURIComponent(id)}/${action}`,
-		{ method: "POST", headers: headers(auth), signal },
-		200,
-		MAX_REPLY_BYTES,
+		date === undefined
+			? { method: "POST", headers: headers(auth), signal }
+			: {
+					method: "POST",
+					headers: jsonHeaders(auth),
+					body: JSON.stringify({ date }),
+					signal,
+				},
+		[200],
+		TASK_MAX_REPLY_BYTES,
 	);
 	const task = decodeTask(reply?.body);
 	return task === null ||
@@ -430,7 +528,7 @@ export async function parseQuickAdd<S>(
 	auth: TasksAuth,
 	body: { text: string; date: string },
 ): Promise<{ ok: true; value: ParseView } | Failure> {
-	const reply = await send(
+	const reply = await sendTaskRequest(
 		request,
 		`${serverUrl}/parse`,
 		{
@@ -439,7 +537,7 @@ export async function parseQuickAdd<S>(
 			body: JSON.stringify({ text: body.text, date: body.date }),
 			signal,
 		},
-		200,
+		[200],
 		MAX_REPLY_BYTES,
 	);
 	const view = decodeParseResult(reply?.body, body.text);
@@ -452,15 +550,25 @@ export type NewTaskInput = {
 	dueTime?: string;
 	recurrence?: string;
 	priority?: 1 | 2 | 3 | 4;
+	labels?: string[];
+	description?: string;
+	parentId?: string;
 };
 
 /** The create body: a key is written only when it is set, so a plain title stays {"title":...}. */
 export function createTaskBody(input: NewTaskInput): string {
-	const body: Record<string, string | number> = { title: input.title };
+	const body: Record<string, string | number | string[]> = {
+		title: input.title,
+	};
 	if (input.dueDate != null) body.dueDate = input.dueDate;
 	if (input.dueTime != null) body.dueTime = input.dueTime;
 	if (input.recurrence != null) body.recurrence = input.recurrence;
 	if (input.priority != null) body.priority = input.priority;
+	if (input.labels !== undefined && input.labels.length > 0) {
+		body.labels = input.labels;
+	}
+	if (input.description != null) body.description = input.description;
+	if (input.parentId != null) body.parentId = input.parentId;
 	return JSON.stringify(body);
 }
 
@@ -471,7 +579,7 @@ export async function createTask<S>(
 	auth: TasksAuth,
 	input: NewTaskInput,
 ): Promise<{ ok: true; value: TaskView } | Failure> {
-	const reply = await send(
+	const reply = await sendTaskRequest(
 		request,
 		`${serverUrl}/tasks`,
 		{
@@ -480,8 +588,8 @@ export async function createTask<S>(
 			body: createTaskBody(input),
 			signal,
 		},
-		201,
-		MAX_REPLY_BYTES,
+		[201],
+		TASK_MAX_REPLY_BYTES,
 	);
 	const task = decodeTask(reply?.body);
 	return task === null ? failureOf(reply) : { ok: true, value: task };

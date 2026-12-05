@@ -502,4 +502,134 @@ describe("Gallery", () => {
 
 		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
 	});
+
+	it("REQ-002 AC-08 REQ-003 AC-13 the task-detail section shows Pay rent as in mobile/Task.png", async () => {
+		await render(<Gallery section="task-detail" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Pay rent" })).toBeOnTheScreen();
+		for (const name of ["Back", "More actions"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			screen.getByRole("checkbox", { name: "Completed" }),
+		).not.toBeChecked();
+		expect(
+			screen.getByText(
+				"Transfer to the landlord's account and keep the confirmation.",
+			),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Due Every month on the 1st, 09:00" }),
+		).toBeOnTheScreen();
+		expect(screen.getByText("Priority 1")).toHaveStyle({ color: "#B01A31" });
+		expect(screen.getByText("@money")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("header", { name: "SUBTASKS · 1 OF 3" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("checkbox", { name: "Check the amount" }),
+		).toBeChecked();
+		for (const name of ["Make the transfer", "Save the confirmation"]) {
+			expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+		}
+		expect(
+			screen.getByRole("button", { name: "Add subtask" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByText("Repeats monthly · next on Tue 1 Dec"),
+		).toBeOnTheScreen();
+		expect(screen.queryByText(/Reminder/)).toBeNull();
+		expect(screen.queryByTestId("sheet-surface")).toBeNull();
+	});
+
+	it("REQ-002 the delete-task section shows the confirm sheet over the detail", async () => {
+		await render(<Gallery section="delete-task" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Delete “Pay rent”?" }),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		expect(
+			sheet.getByText("Its 3 subtasks are deleted with it."),
+		).toBeOnTheScreen();
+		for (const name of ["Cancel", "Delete"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			screen.getByRole("header", {
+				name: "Pay rent",
+				includeHiddenElements: true,
+			}),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("header", {
+				name: "SUBTASKS · 1 OF 3",
+				includeHiddenElements: true,
+			}),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-002 AC-11 the due-picker section shows the date sheet as in mobile/DatePicker.png", async () => {
+		await render(<Gallery section="due-picker" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Due date" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "No date" })).toBeOnTheScreen();
+		expect(screen.getByRole("radio", { name: "Tomorrow" })).toBeChecked();
+		expect(screen.getByText("November 2026")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Repeat Never" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Set for Mon 23 Nov" }),
+		).toBeOnTheScreen();
+	});
+
+	it("the due-picker gallery keeps a picked day", async () => {
+		await render(<Gallery section="due-picker" onBack={jest.fn()} />);
+
+		await fireEvent.press(
+			screen.getByRole("button", { name: "Wed 25 Nov 2026" }),
+		);
+
+		expect(
+			screen.getByRole("button", { name: "Set for Wed 25 Nov" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-003 AC-13 the repeat-picker section shows Every month on the 1st and the next-one line", async () => {
+		await render(<Gallery section="repeat-picker" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("radio", { name: "Every month on the 1st" }),
+		).toBeChecked();
+		expect(
+			screen.getByText(
+				"Next one appears after you complete this one: Tue 1 Dec, 09:00.",
+			),
+		).toBeOnTheScreen();
+		expect(screen.queryByText(/remind/i)).toBeNull();
+	});
+
+	it("REQ-002 the priority-labels section shows P1 and four labels with @money checked", async () => {
+		await render(<Gallery section="priority-labels" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("checkbox", { name: "@money, 6 tasks" }),
+		).toBeChecked();
+		for (const name of [
+			"@calls, 3 tasks",
+			"@waiting, 2 tasks",
+			"@errands, 4 tasks",
+		]) {
+			expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+		}
+
+		await fireEvent.press(
+			screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
+		);
+
+		expect(
+			screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
+		).toBeChecked();
+	});
 });

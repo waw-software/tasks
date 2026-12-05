@@ -5,10 +5,15 @@ import {
 	render,
 	screen,
 } from "@testing-library/react";
-import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
+import type {
+	ConnectResult,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
 import type { TaskView, TodayData } from "@waw/api-contract/today";
 import { StrictMode } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
 import { TodayScreen } from "./TodayScreen.tsx";
 import { fixtureTask, mixedData } from "./today-fixtures.ts";
 
@@ -16,6 +21,17 @@ import { fixtureTask, mixedData } from "./today-fixtures.ts";
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
 vi.hoisted(() => {
 	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
 });
 
 afterEach(() => {
@@ -280,6 +296,134 @@ test("REQ-004 focus on a new day re-reads", async () => {
 	const lastDate = today.mock.lastCall?.[0].date ?? "no read";
 	expect(lastDate).not.toBe(firstDate);
 	expect(screen.getByRole("checkbox", { name: lastDate })).toBeTruthy();
+});
+
+/** A task detail bridge whose `get` answers with `payRentDetail` and whose writes never end. */
+function fakeBridge() {
+	const never = () => new Promise<never>(() => {});
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ({
+		ok: true,
+		value: payRentDetail,
+	}));
+	const bridge: TaskDetailBridge = {
+		get,
+		update: never,
+		remove: never,
+		complete: never,
+		addSubtask: never,
+		labels: async () => ({ ok: true, value: [] }),
+		createLabel: never,
+	};
+	return { bridge, get };
+}
+
+test("REQ-010 AC-34 without task-detail the store gets no completionDate", async () => {
+	const without = fakeTasks();
+	await mount(without.tasks);
+
+	expect(screen.queryByRole("button", { name: "Pay rent" })).toBeNull();
+	await click(screen.getByRole("checkbox", { name: "Pay rent" }));
+	expect(without.setCompleted.mock.calls[0]).toHaveLength(2);
+	cleanup();
+
+	// The same screen given a detail bridge sends the date of the completion.
+	const { bridge } = fakeBridge();
+	const withDetail = fakeTasks();
+	render(
+		<TodayScreen
+			tasks={withDetail.tasks}
+			onUnauthorized={async () => {}}
+			detail={{ bridge, today: () => "2026-11-22" }}
+		/>,
+	);
+	await act(async () => {});
+	await click(screen.getByRole("checkbox", { name: "Pay rent" }));
+	expect(withDetail.setCompleted).toHaveBeenCalledExactlyOnceWith(
+		PAY_RENT_ID,
+		true,
+		"2026-11-22",
+	);
+});
+
+test("REQ-005 AC-22 with task-detail quick add loads labels through the detail bridge", async () => {
+	const labels = vi.fn<TaskDetailBridge["labels"]>(async () => ({
+		ok: true,
+		value: [],
+	}));
+	const { bridge } = fakeBridge();
+	const labelsBridge: TaskDetailBridge = { ...bridge, labels };
+	const requests = { open: () => {} };
+	const quickAdd = {
+		hasCapability: (name: string) =>
+			["connect", "today", "quick-add", "task-detail"].includes(name),
+		requests: {
+			subscribe: (listener: () => void) => {
+				requests.open = listener;
+				return () => {};
+			},
+		},
+	};
+
+	const withDetail = fakeTasks();
+	render(
+		<TodayScreen
+			tasks={withDetail.tasks}
+			onUnauthorized={async () => {}}
+			quickAdd={quickAdd}
+			detail={{ bridge: labelsBridge, today: () => "2026-11-22" }}
+		/>,
+	);
+	await act(async () => {});
+	expect(labels).not.toHaveBeenCalled();
+	await act(async () => requests.open());
+	expect(labels).toHaveBeenCalledTimes(1);
+	expect(screen.getByRole("button", { name: "Set labels" })).toBeTruthy();
+	cleanup();
+
+	const without = fakeTasks();
+	render(
+		<TodayScreen
+			tasks={without.tasks}
+			onUnauthorized={async () => {}}
+			quickAdd={quickAdd}
+		/>,
+	);
+	await act(async () => {});
+	await act(async () => requests.open());
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Set labels" })).toBeNull();
+	expect(labels).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-003 with task-detail a row title opens the detail", async () => {
+	const { tasks } = fakeTasks();
+	const { bridge, get } = fakeBridge();
+	render(
+		<TodayScreen
+			tasks={tasks}
+			onUnauthorized={async () => {}}
+			detail={{ bridge, today: () => "2026-11-22" }}
+		/>,
+	);
+	await act(async () => {});
+
+	await click(screen.getByRole("button", { name: "Pay rent" }));
+
+	expect(get).toHaveBeenCalledWith(PAY_RENT_ID, "2026-11-22");
+	expect(
+		screen.getByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeTruthy();
+
+	const close =
+		screen.queryByRole("button", { name: "Close panel" }) ??
+		screen.getByRole("button", { name: "Back" });
+	await click(close);
+
+	expect(
+		screen.queryByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeNull();
+	expect(screen.getByRole("checkbox", { name: "Pay rent" })).toBeTruthy();
+	expect(screen.getByRole("heading", { level: 2, name: "Today" })).toBeTruthy();
 });
 
 test("REQ-004 unmount disposes: focus after unmount reads nothing", async () => {

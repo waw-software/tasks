@@ -6,5 +6,6 @@ export * from "./pairing.js";
 export * from "./quick-add.js";
 export * from "./session.js";
 export * from "./setup.js";
+export * from "./task-fields.js";
 export * from "./task-title.js";
 export * from "./tasks.js";

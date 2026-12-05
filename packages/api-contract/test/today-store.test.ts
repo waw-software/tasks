@@ -52,14 +52,18 @@ function fakePort() {
 		id: string;
 		completed: boolean;
 	} & ReturnType<typeof deferred<ConnectResult<TaskView>>>)[] = [];
+	/** The full argument array of every setCompleted call. */
+	const completeCalls: unknown[][] = [];
 	const port: TasksBridge = {
 		today(query) {
 			const call = deferred<ConnectResult<TodayData>>();
 			reads.push({ query, ...call });
 			return call.promise;
 		},
-		setCompleted(id, completed) {
+		setCompleted(...args: [string, boolean, string?]) {
+			const [id, completed] = args;
 			const call = deferred<ConnectResult<TaskView>>();
+			completeCalls.push(args);
 			writes.push({ id, completed, ...call });
 			return call.promise;
 		},
@@ -75,7 +79,7 @@ function fakePort() {
 		if (call === undefined) throw new Error(`no read ${index}`);
 		return call;
 	}
-	return { port, reads, writes, read };
+	return { port, reads, writes, read, completeCalls };
 }
 
 function fakeClock(start = "2026-11-29T10:00:00.000Z") {
@@ -104,10 +108,13 @@ function fakeClock(start = "2026-11-29T10:00:00.000Z") {
 	return { clock, timers, timer, set };
 }
 
-function setup(start?: string) {
+function setup(
+	start?: string,
+	options?: Parameters<typeof createTodayStore>[2],
+) {
 	const port = fakePort();
 	const clock = fakeClock(start);
-	const store = createTodayStore(port.port, clock.clock);
+	const store = createTodayStore(port.port, clock.clock, options);
 	const seen: TodaySnapshot[] = [];
 	store.subscribe(() => seen.push(store.getSnapshot()));
 	return { port, clock, store, seen };
@@ -623,6 +630,29 @@ function twoOpen(): TodayData {
 }
 
 describe("today store toggles", () => {
+	it("REQ-004 the store passes the completion date only when configured", async () => {
+		const plain = setup();
+		await refreshWith(plain, { ok: true, value: twoOpen() });
+		const first = plain.store.toggle("x", true);
+		accept(plain, 0);
+		await first;
+		expect(plain.port.completeCalls).toEqual([["x", true]]);
+		expect(plain.port.completeCalls[0]).toHaveLength(2);
+
+		const dated = setup(undefined, { completionDate: () => "2026-11-29" });
+		await refreshWith(dated, { ok: true, value: twoOpen() });
+		const complete = dated.store.toggle("x", true);
+		accept(dated, 0);
+		await complete;
+		const uncomplete = dated.store.toggle("x", false);
+		accept(dated, 1);
+		await uncomplete;
+		expect(dated.port.completeCalls).toEqual([
+			["x", true, "2026-11-29"],
+			["x", false, "2026-11-29"],
+		]);
+	});
+
 	it("REQ-004 Q3 toggle moves the task at once into completed and keeps it after success", async () => {
 		const context = await loaded(twoOpen());
 

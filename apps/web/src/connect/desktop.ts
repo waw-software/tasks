@@ -6,6 +6,7 @@ import type {
 	PairingBridge,
 	PairingResult,
 	ServerProbe,
+	TaskDetailBridge,
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
@@ -37,6 +38,16 @@ const TASK_CALLS = [
 	"create",
 ] as const satisfies readonly (keyof TasksBridge)[];
 
+const TASK_DETAIL_CALLS = [
+	"get",
+	"update",
+	"remove",
+	"complete",
+	"addSubtask",
+	"labels",
+	"createLabel",
+] as const satisfies readonly (keyof TaskDetailBridge)[];
+
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
 }): DesktopBridge["connect"] | null {
@@ -61,6 +72,20 @@ export function findDesktopTasks(host: {
 	const calls = tasks as Record<string, unknown>;
 	return TASK_CALLS.every((name) => typeof calls[name] === "function")
 		? (tasks as TasksBridge)
+		: null;
+}
+
+/** The preload's task detail namespace when it has every detail call, else null. */
+export function findDesktopTaskDetail(host: {
+	wawDesktop?: unknown;
+}): TaskDetailBridge | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { taskDetail } = root as { taskDetail?: unknown };
+	if (typeof taskDetail !== "object" || taskDetail === null) return null;
+	const calls = taskDetail as Record<string, unknown>;
+	return TASK_DETAIL_CALLS.every((name) => typeof calls[name] === "function")
+		? (taskDetail as TaskDetailBridge)
 		: null;
 }
 
@@ -104,11 +129,31 @@ async function guard<T>(
 	}
 }
 
+export function createDesktopTaskDetailAdapter(
+	bridge: TaskDetailBridge,
+): TaskDetailBridge {
+	return Object.freeze<TaskDetailBridge>({
+		get: (id, date) => guard(() => bridge.get(id, date)),
+		update: (id, patch, date) => guard(() => bridge.update(id, patch, date)),
+		remove: (id) => guard(() => bridge.remove(id)),
+		complete: (id, completed, date) =>
+			guard(() => bridge.complete(id, completed, date)),
+		addSubtask: (parentId, title) =>
+			guard(() => bridge.addSubtask(parentId, title)),
+		labels: () => guard(() => bridge.labels()),
+		createLabel: (name) => guard(() => bridge.createLabel(name)),
+	});
+}
+
 export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {
 	return Object.freeze<TasksBridge>({
 		today: (query) => guard(() => bridge.today(query)),
-		setCompleted: (id, completed) =>
-			guard(() => bridge.setCompleted(id, completed)),
+		setCompleted: (id, completed, date) =>
+			guard(() =>
+				date === undefined
+					? bridge.setCompleted(id, completed)
+					: bridge.setCompleted(id, completed, date),
+			),
 		parse: (body) => guard(() => bridge.parse(body)),
 		create: (input) => guard(() => bridge.create(input)),
 		cancelParse: async () => {

@@ -19,6 +19,7 @@ export default defineConfig({
 		"pair-phone-web.spec.ts",
 		"pairing-electron.spec.ts",
 		"quick-add-electron.spec.ts",
+		"task-detail-electron.spec.ts",
 		"today-electron.spec.ts",
 		"update-electron.spec.ts",
 	],

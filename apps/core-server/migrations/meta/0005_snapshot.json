@@ -1,0 +1,469 @@
+{
+	"id": "6389f65c-0c89-4587-bcd2-c3d8d196de6f",
+	"prevId": "a84ae864-9c83-4c59-82b4-ec97caaaf31f",
+	"version": "7",
+	"dialect": "postgresql",
+	"tables": {
+		"public.device_tokens": {
+			"name": "device_tokens",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"token_hash": {
+					"name": "token_hash",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"revoked_at": {
+					"name": "revoked_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {
+				"device_tokens_token_hash_unique": {
+					"name": "device_tokens_token_hash_unique",
+					"nullsNotDistinct": false,
+					"columns": ["token_hash"]
+				}
+			},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
+		"public.labels": {
+			"name": "labels",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"name": {
+					"name": "name",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"color": {
+					"name": "color",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"labels_name_key": {
+					"name": "labels_name_key",
+					"columns": [
+						{
+							"expression": "lower(\"name\")",
+							"asc": true,
+							"isExpression": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"labels_name_length": {
+					"name": "labels_name_length",
+					"value": "char_length(\"labels\".\"name\") between 1 and 64"
+				},
+				"labels_color": {
+					"name": "labels_color",
+					"value": "\"labels\".\"color\" in ('green', 'blue', 'amber', 'violet')"
+				}
+			},
+			"isRLSEnabled": false
+		},
+		"public.pairing_tokens": {
+			"name": "pairing_tokens",
+			"schema": "",
+			"columns": {
+				"token_hash": {
+					"name": "token_hash",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"expires_at": {
+					"name": "expires_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"consumed_at": {
+					"name": "consumed_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
+		"public.setup_claim": {
+			"name": "setup_claim",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "smallint",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"claimed_at": {
+					"name": "claimed_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"setup_claim_single_row": {
+					"name": "setup_claim_single_row",
+					"value": "\"setup_claim\".\"id\" = 1"
+				}
+			},
+			"isRLSEnabled": false
+		},
+		"public.task_labels": {
+			"name": "task_labels",
+			"schema": "",
+			"columns": {
+				"task_id": {
+					"name": "task_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"label_id": {
+					"name": "label_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				}
+			},
+			"indexes": {
+				"task_labels_label": {
+					"name": "task_labels_label",
+					"columns": [
+						{
+							"expression": "label_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"task_labels_task_id_tasks_id_fk": {
+					"name": "task_labels_task_id_tasks_id_fk",
+					"tableFrom": "task_labels",
+					"tableTo": "tasks",
+					"columnsFrom": ["task_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				},
+				"task_labels_label_id_labels_id_fk": {
+					"name": "task_labels_label_id_labels_id_fk",
+					"tableFrom": "task_labels",
+					"tableTo": "labels",
+					"columnsFrom": ["label_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {
+				"task_labels_task_id_label_id_pk": {
+					"name": "task_labels_task_id_label_id_pk",
+					"columns": ["task_id", "label_id"]
+				}
+			},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
+		"public.tasks": {
+			"name": "tasks",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"title": {
+					"name": "title",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"priority": {
+					"name": "priority",
+					"type": "smallint",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 4
+				},
+				"due_date": {
+					"name": "due_date",
+					"type": "date",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"due_time": {
+					"name": "due_time",
+					"type": "time",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"recurrence": {
+					"name": "recurrence",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"completed_at": {
+					"name": "completed_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"updated_at": {
+					"name": "updated_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"description": {
+					"name": "description",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"parent_id": {
+					"name": "parent_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"position": {
+					"name": "position",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 0
+				},
+				"deleted_at": {
+					"name": "deleted_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"next_occurrence_id": {
+					"name": "next_occurrence_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"recurrence_anchor": {
+					"name": "recurrence_anchor",
+					"type": "date",
+					"primaryKey": false,
+					"notNull": false
+				}
+			},
+			"indexes": {
+				"tasks_open_due": {
+					"name": "tasks_open_due",
+					"columns": [
+						{
+							"expression": "due_date",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"where": "\"tasks\".\"completed_at\" is null and \"tasks\".\"deleted_at\" is null and \"tasks\".\"parent_id\" is null",
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"tasks_completed_at": {
+					"name": "tasks_completed_at",
+					"columns": [
+						{
+							"expression": "completed_at",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"tasks_parent": {
+					"name": "tasks_parent",
+					"columns": [
+						{
+							"expression": "parent_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "position",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"where": "\"tasks\".\"deleted_at\" is null",
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"tasks_parent_id_tasks_id_fk": {
+					"name": "tasks_parent_id_tasks_id_fk",
+					"tableFrom": "tasks",
+					"tableTo": "tasks",
+					"columnsFrom": ["parent_id"],
+					"columnsTo": ["id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
+				},
+				"tasks_next_occurrence_id_tasks_id_fk": {
+					"name": "tasks_next_occurrence_id_tasks_id_fk",
+					"tableFrom": "tasks",
+					"tableTo": "tasks",
+					"columnsFrom": ["next_occurrence_id"],
+					"columnsTo": ["id"],
+					"onDelete": "set null",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"tasks_title_length": {
+					"name": "tasks_title_length",
+					"value": "char_length(\"tasks\".\"title\") between 1 and 500"
+				},
+				"tasks_priority_range": {
+					"name": "tasks_priority_range",
+					"value": "\"tasks\".\"priority\" between 1 and 4"
+				},
+				"tasks_recurrence_length": {
+					"name": "tasks_recurrence_length",
+					"value": "char_length(\"tasks\".\"recurrence\") <= 200"
+				},
+				"tasks_due_time_needs_date": {
+					"name": "tasks_due_time_needs_date",
+					"value": "\"tasks\".\"due_time\" is null or \"tasks\".\"due_date\" is not null"
+				},
+				"tasks_description_length": {
+					"name": "tasks_description_length",
+					"value": "char_length(\"tasks\".\"description\") <= 10000"
+				},
+				"tasks_parent_not_self": {
+					"name": "tasks_parent_not_self",
+					"value": "\"tasks\".\"parent_id\" <> \"tasks\".\"id\""
+				},
+				"tasks_anchor_needs_recurrence": {
+					"name": "tasks_anchor_needs_recurrence",
+					"value": "\"tasks\".\"recurrence_anchor\" is null or \"tasks\".\"recurrence\" is not null"
+				}
+			},
+			"isRLSEnabled": false
+		}
+	},
+	"enums": {},
+	"schemas": {},
+	"sequences": {},
+	"roles": {},
+	"policies": {},
+	"views": {},
+	"_meta": {
+		"columns": {},
+		"schemas": {},
+		"tables": {}
+	}
+}

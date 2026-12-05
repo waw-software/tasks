@@ -1,120 +1,72 @@
-import { Type, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
+	CompleteTaskBodySchema,
+	CompleteTaskReplySchema,
+	ConflictSchema,
 	CreateTaskBodySchema,
+	checkTaskDescription,
 	checkTaskTitle,
 	SessionForbiddenSchema,
 	TaskIdParamsSchema,
 	TaskNotFoundSchema,
 	TaskSchema,
-	type TitleError,
 	UnauthorizedSchema,
 } from "@waw/api-contract";
 import type {
 	FastifyPluginAsync,
-	onRequestAsyncHookHandler,
-	preHandlerAsyncHookHandler,
 	preValidationAsyncHookHandler,
 } from "fastify";
 import type { AppOptions } from "../app.ts";
 import { requireDevice } from "../auth/device-auth.ts";
+import { completeTask, uncompleteTask } from "../tasks/completion.ts";
 import {
-	createTask,
-	type NewTask,
-	setTaskCompleted,
-} from "../tasks/task-store.ts";
+	BadRequestSchema,
+	badRequest,
+	bodyErrors,
+	DESCRIPTION_MESSAGES,
+	isCalendarDate,
+	noStore,
+	POST_FIELDS,
+	refusalReply,
+	SUBTASK_KEYS,
+	strictTypes,
+	TITLE_MESSAGES,
+	toPriority,
+	utcToday,
+} from "../tasks/task-input.ts";
+import { createTaskFull } from "../tasks/task-store.ts";
 
-const noStore: onRequestAsyncHookHandler = async (_request, reply) => {
-	reply.header("cache-control", "no-store");
-};
-
-// The serializer writes a literal over whatever it is given, and Fastify's own 400 (a
-// malformed body) goes through the same schema. So this one accepts both shapes.
-const BadRequestSchema = Type.Object({
-	error: Type.String(),
-	statusCode: Type.Optional(Type.Integer()),
-	code: Type.Optional(Type.String()),
-	message: Type.Optional(Type.String()),
-});
-
-// The shape of Fastify's own validation error.
-function badRequest(message: string) {
-	return {
-		statusCode: 400,
-		code: "FST_ERR_VALIDATION",
-		error: "Bad Request",
-		message,
-	};
-}
-
-const TITLE_MESSAGES: Record<TitleError, string> = {
-	"control-character": "body/title must not contain control characters",
-	malformed: "body/title must be well-formed text",
-	blank: "body/title must not be blank",
-	"too-long": "body/title must NOT have more than 500 characters",
-};
-
-// Answers what the schema refused, except an empty title: that one goes on, so that it
-// is answered "must not be blank", and only after authentication.
-const bodyErrors: preHandlerAsyncHookHandler = async (request, reply) => {
-	const error = request.validationError;
-	if (!error) return;
-	const [first, ...rest] = error.validation ?? [];
-	const emptyTitle =
-		rest.length === 0 &&
-		first?.keyword === "minLength" &&
-		first.instancePath === "/title" &&
-		(request.body as { title?: unknown }).title === "";
-	if (!emptyTitle) {
-		return reply.code(400).send(badRequest(error.message));
-	}
-};
-
-const BODY_FIELD_TYPES = [
-	["title", "string"],
-	["dueDate", "string"],
-	["dueTime", "string"],
-	["recurrence", "string"],
-	["priority", "number"],
-] as const;
-
-// ajv coerces types (123 → "123", true → 1); the raw JSON types are checked first.
-const strictTypes: preValidationAsyncHookHandler = async (request, reply) => {
+// The body of complete/uncomplete is optional. ajv drops extra keys and coerces types, so
+// the raw body is checked first; a body that is not an object is left to the schema.
+const completionBody: preValidationAsyncHookHandler = async (
+	request,
+	reply,
+) => {
 	const body: unknown = request.body;
-	if (typeof body !== "object" || body === null) return; // the schema answers
+	if (body === undefined) {
+		request.body = {};
+		return;
+	}
+	if (typeof body !== "object" || body === null || Array.isArray(body)) return;
 	const fields = body as Record<string, unknown>;
-	for (const [name, type] of BODY_FIELD_TYPES) {
-		if (name in fields && typeof fields[name] !== type) {
-			return reply.code(400).send(badRequest(`body/${name} must be ${type}`));
-		}
+	if (Object.keys(fields).some((key) => key !== "date")) {
+		return reply
+			.code(400)
+			.send(badRequest("body must NOT have additional properties"));
+	}
+	if ("date" in fields && typeof fields.date !== "string") {
+		return reply.code(400).send(badRequest("body/date must be string"));
 	}
 };
-
-// The schema checks only the shape, and Date rolls 2026-02-30 over into March, so the
-// round trip refuses it.
-function isCalendarDate(value: string): boolean {
-	const date = new Date(`${value}T00:00:00Z`);
-	return (
-		!Number.isNaN(date.getTime()) &&
-		value >= "0001-01-01" &&
-		date.toISOString().slice(0, 10) === value
-	);
-}
-
-const PRIORITIES = [1, 2, 3, 4] as const;
-
-function toPriority(value: number): NewTask["priority"] {
-	const priority = PRIORITIES.find((candidate) => candidate === value);
-	if (priority === undefined) {
-		throw new Error("priority out of range");
-	}
-	return priority;
-}
 
 const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 	fastify,
 	{ db },
 ): Promise<void> => {
 	if (!db) return;
+
+	// A text/plain body is 415, not a parse of it as text.
+	fastify.removeContentTypeParser("text/plain");
 
 	const server = fastify.withTypeProvider<TypeBoxTypeProvider>();
 	const authenticate = requireDevice(db, { mode: "either" });
@@ -126,8 +78,8 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 		"/tasks",
 		{
 			...write,
-			bodyLimit: 4096,
-			preValidation: strictTypes,
+			bodyLimit: 65_536,
+			preValidation: strictTypes(POST_FIELDS),
 			attachValidation: true,
 			preHandler: [bodyErrors, authenticate],
 			schema: {
@@ -137,15 +89,33 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
 					403: SessionForbiddenSchema,
+					404: TaskNotFoundSchema,
+					409: ConflictSchema,
 				},
 			},
 		},
 		async (request, reply) => {
-			const { title, dueDate, dueTime, recurrence, priority } = request.body;
+			const {
+				title,
+				dueDate,
+				dueTime,
+				recurrence,
+				priority,
+				labels,
+				parentId,
+			} = request.body;
 			// The raw value is bounded by bodyLimit.
 			const checked = checkTaskTitle(title);
 			if (!checked.ok) {
 				return reply.code(400).send(badRequest(TITLE_MESSAGES[checked.error]));
+			}
+			if (parentId !== undefined) {
+				const present = SUBTASK_KEYS.find((key) => key in request.body);
+				if (present !== undefined) {
+					return reply
+						.code(400)
+						.send(badRequest(`body/${present} is not allowed on a subtask`));
+				}
 			}
 			if (dueDate !== undefined && !isCalendarDate(dueDate)) {
 				return reply
@@ -159,30 +129,52 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 						badRequest("body/dueTime must not be set without body/dueDate"),
 					);
 			}
-			const task = await createTask(db, {
+			if (recurrence !== undefined && dueDate === undefined) {
+				return reply
+					.code(400)
+					.send(
+						badRequest("body/recurrence must not be set without body/dueDate"),
+					);
+			}
+			const description =
+				request.body.description === undefined
+					? null
+					: checkTaskDescription(request.body.description);
+			if (description !== null && !description.ok) {
+				return reply
+					.code(400)
+					.send(badRequest(DESCRIPTION_MESSAGES[description.error]));
+			}
+			const result = await createTaskFull(db, {
 				title: checked.title,
 				dueDate: dueDate ?? null,
 				dueTime: dueTime ?? null,
 				recurrence: recurrence ?? null,
 				priority: toPriority(priority ?? 4),
+				description: description?.ok ? description.description : null,
+				labels: labels ?? [],
+				parentId: parentId ?? null,
 			});
-			return reply.code(201).send(task);
+			if ("refused" in result) {
+				const refusal = refusalReply(result);
+				return reply.code(refusal.status).send(refusal.body);
+			}
+			return reply.code(201).send(result);
 		},
 	);
 
-	for (const [action, completed] of [
-		["complete", true],
-		["uncomplete", false],
-	] as const) {
+	for (const action of ["complete", "uncomplete"] as const) {
 		server.post(
 			`/tasks/:id/${action}`,
 			{
 				...write,
 				bodyLimit: 1024,
+				preValidation: completionBody,
 				schema: {
 					params: TaskIdParamsSchema,
+					body: CompleteTaskBodySchema,
 					response: {
-						200: TaskSchema,
+						200: CompleteTaskReplySchema,
 						400: BadRequestSchema,
 						401: UnauthorizedSchema,
 						403: SessionForbiddenSchema,
@@ -191,7 +183,16 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 				},
 			},
 			async (request, reply) => {
-				const task = await setTaskCompleted(db, request.params.id, completed);
+				const { date } = request.body;
+				if (date !== undefined && !isCalendarDate(date)) {
+					return reply
+						.code(400)
+						.send(badRequest("body/date must be a real calendar date"));
+				}
+				const task =
+					action === "complete"
+						? await completeTask(db, request.params.id, date ?? utcToday())
+						: await uncompleteTask(db, request.params.id);
 				if (!task) {
 					return reply.code(404).send({ error: "not_found" as const });
 				}

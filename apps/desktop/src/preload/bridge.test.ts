@@ -1,4 +1,8 @@
-import type { DesktopBridge, TasksBridge } from "@waw/api-contract/connect";
+import type {
+	DesktopBridge,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
 import { describe, expect, it } from "vitest";
 import { createBridge, type Listen } from "./bridge";
 import {
@@ -73,8 +77,58 @@ const TASK_CALLS: {
 	},
 ];
 
+const DETAIL_CALLS: {
+	method: string;
+	channel: string;
+	args: unknown[];
+	call: (detail: TaskDetailBridge) => Promise<unknown>;
+}[] = [
+	{
+		method: "get",
+		channel: "waw:task-detail:get",
+		args: [TASK_ID, "2026-11-22"],
+		call: (d) => d.get(TASK_ID, "2026-11-22"),
+	},
+	{
+		method: "update",
+		channel: "waw:task-detail:update",
+		args: [TASK_ID, { title: "New" }, "2026-11-22"],
+		call: (d) => d.update(TASK_ID, { title: "New" }, "2026-11-22"),
+	},
+	{
+		method: "remove",
+		channel: "waw:task-detail:remove",
+		args: [TASK_ID],
+		call: (d) => d.remove(TASK_ID),
+	},
+	{
+		method: "complete",
+		channel: "waw:task-detail:complete",
+		args: [TASK_ID, true, "2026-11-22"],
+		call: (d) => d.complete(TASK_ID, true, "2026-11-22"),
+	},
+	{
+		method: "addSubtask",
+		channel: "waw:task-detail:add-subtask",
+		args: [TASK_ID, "Sub"],
+		call: (d) => d.addSubtask(TASK_ID, "Sub"),
+	},
+	{
+		method: "labels",
+		channel: "waw:task-detail:labels",
+		args: [],
+		call: (d) => d.labels(),
+	},
+	{
+		method: "createLabel",
+		channel: "waw:task-detail:create-label",
+		args: ["money"],
+		call: (d) => d.createLabel("money"),
+	},
+];
+
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 REQ-005 the bridge has exactly the six connect calls, the five task calls, pairing.issue, and also onQuickAddRequest", () => {
+	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 the bridge has exactly the six connect calls, the five task calls, the seven task-detail calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
 		const methods: (keyof TasksBridge)[] = Object.keys(
 			bridge.tasks,
@@ -83,9 +137,20 @@ describe("createBridge", () => {
 		expect(Object.keys(bridge)).toEqual([
 			"connect",
 			"tasks",
+			"taskDetail",
 			"pairing",
 			"onQuickAddRequest",
 		]);
+		expect(Object.keys(bridge.taskDetail).sort()).toEqual([
+			"addSubtask",
+			"complete",
+			"createLabel",
+			"get",
+			"labels",
+			"remove",
+			"update",
+		]);
+		expect(Object.isFrozen(bridge.taskDetail)).toBe(true);
 		expect(Object.keys(bridge.pairing)).toEqual(["issue"]);
 		expect(Object.isFrozen(bridge.pairing)).toBe(true);
 		expect(methods.sort()).toEqual([
@@ -142,6 +207,37 @@ describe("createBridge", () => {
 			expect(seen).toEqual([[channel, ...args]]);
 		},
 	);
+
+	it.each(DETAIL_CALLS)(
+		"REQ-002 each method forwards on its own channel only ($method)",
+		async ({ channel, args, call }) => {
+			const sentinel = { answerOf: channel };
+			const seen: unknown[][] = [];
+			const bridge = createBridge(async (name, ...rest) => {
+				seen.push([name, ...rest]);
+				return sentinel;
+			}, noListen);
+
+			await expect(call(bridge.taskDetail)).resolves.toBe(sentinel);
+			expect(seen).toStrictEqual([[channel, ...args]]);
+		},
+	);
+
+	it("REQ-003 AC-13 setCompleted forwards a date only when given", async () => {
+		const seen: unknown[][] = [];
+		const bridge = createBridge(async (name, ...rest) => {
+			seen.push([name, ...rest]);
+			return undefined;
+		}, noListen);
+
+		await bridge.tasks.setCompleted(TASK_ID, true, "2026-11-22");
+		await bridge.tasks.setCompleted(TASK_ID, true);
+
+		expect(seen).toStrictEqual([
+			["waw:tasks:set-completed", TASK_ID, true, "2026-11-22"],
+			["waw:tasks:set-completed", TASK_ID, true],
+		]);
+	});
 
 	it("REQ-004 REQ-005 a rejected invoke rejects a task call", async () => {
 		const failure = new Error("refused");

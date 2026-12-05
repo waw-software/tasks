@@ -1,24 +1,32 @@
-import type { ConnectResult, TasksBridge } from "@waw/api-contract/connect";
+import type {
+	ConnectResult,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
 import {
 	dueDayLabel,
 	type HighlightSegment,
 	highlightSegments,
+	LABELS_PER_TASK_MAX,
+	type LabelCountView,
+	labelKey,
 	type ManualFields,
 	type ParseView,
 	type QuickAddChip,
 	type QuickAddToken,
 	type QuickAddTokenKind,
 	quickAddChips,
+	quickAddHint,
+	recurrenceText,
 	shownKinds,
 	type TaskView,
 	type TitleError,
 	taskInputOf,
 } from "@waw/api-contract/today";
 import { useEffect, useRef, useState } from "react";
+import { labelHues } from "./HighlightField.tsx";
 import {
 	DESKTOP_SHORTCUT_BADGE,
-	DESKTOP_SHORTCUT_HINT,
-	QUICK_ADD_HINT,
 	type QuickAddViewProps,
 } from "./QuickAddView.tsx";
 
@@ -43,6 +51,8 @@ export type UseQuickAddOptions = {
 	onUnauthorized(): Promise<void>;
 	/** The live desktop dialog: the hint names the shortcut and the badge shows it. */
 	shortcutHint?: boolean;
+	/** With task-detail: the label list, the calendar and Repeat come from it. */
+	detail?: TaskDetailBridge;
 };
 
 export type QuickAdd = {
@@ -110,8 +120,15 @@ function finalChips(
 		chips.push({ kind: "date", text: dueDayLabel(manual.dueDate, today) });
 	}
 	if (input.recurrence !== undefined) {
-		const recurrence = base.find((chip) => chip.kind === "recurrence");
-		if (recurrence !== undefined) chips.push(recurrence);
+		if (manual.recurrence === undefined) {
+			const recurrence = base.find((chip) => chip.kind === "recurrence");
+			if (recurrence !== undefined) chips.push(recurrence);
+		} else if (manual.recurrence !== "none") {
+			chips.push({
+				kind: "recurrence",
+				text: recurrenceText(input.recurrence) ?? "Custom",
+			});
+		}
 	}
 	if (input.dueTime !== undefined) {
 		chips.push({ kind: "time", text: input.dueTime });
@@ -124,7 +141,10 @@ function finalChips(
 		});
 	}
 	for (const chip of base) {
-		if (chip.kind === "project" || chip.kind === "label") chips.push(chip);
+		if (chip.kind === "project") chips.push(chip);
+	}
+	for (const name of input.labels ?? []) {
+		chips.push({ kind: "label", text: `@${name}` });
 	}
 	return chips;
 }
@@ -140,6 +160,8 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	const [applied, setApplied] = useState<ParseView | null>(null);
 	const [parsing, setParsing] = useState(false);
 	const [added, setAdded] = useState<string | null>(null);
+	const [known, setKnown] = useState<LabelCountView[]>([]);
+	const [month, setMonth] = useState<string | null>(null);
 
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
@@ -205,22 +227,38 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		setText("");
 		setManual({});
 		setError(undefined);
+		setMonth(null);
 		apply(null);
 	};
+
+	const quickAdd = options.hasCapability("quick-add");
+	const shown = shownKinds(options.hasCapability);
+	const detailUi = quickAdd && options.hasCapability("task-detail");
+	const labelsOn = shown.has("label") && options.detail !== undefined;
 
 	const show = () => {
 		setFocusRequest((count) => count + 1);
 		// Already open: the draft stays and only the focus is requested.
 		if (openRef.current) return;
 		sessionRef.current += 1;
+		const session = sessionRef.current;
 		supersedeParse();
 		reset();
+		setKnown([]);
 		openRef.current = true;
 		setOpen(true);
+		const detail = optionsRef.current.detail;
+		if (labelsOn && detail !== undefined) {
+			void detail.labels().then((reply) => {
+				if (!mountedRef.current || sessionRef.current !== session) return;
+				if (reply.ok) {
+					setKnown(reply.value);
+				} else if (reply.error === "unauthorized") {
+					void optionsRef.current.onUnauthorized();
+				}
+			});
+		}
 	};
-
-	const quickAdd = options.hasCapability("quick-add");
-	const shown = shownKinds(options.hasCapability);
 
 	const onTextChange = (next: string) => {
 		textRef.current = next;
@@ -355,7 +393,82 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 					priority: input.priority ?? null,
 				};
 
+	const typedInput = quickAdd
+		? taskInputOf(applied, text, {}, shown, quickAdd)
+		: null;
+	const typedLabels =
+		typedInput === null || "error" in typedInput
+			? []
+			: (typedInput.labels ?? []);
+	const manualLabels = manual.labels ?? [];
+
+	const setManualLabels = (names: string[]) => {
+		const { labels: _dropped, ...rest } = manualRef.current;
+		onManualChange(names.length === 0 ? rest : { ...rest, labels: names });
+	};
+	const onToggleLabel = (name: string) => {
+		const key = labelKey(name);
+		const current = manualRef.current.labels ?? [];
+		if (current.some((own) => labelKey(own) === key)) {
+			setManualLabels(current.filter((own) => labelKey(own) !== key));
+			return;
+		}
+		const union = new Set(
+			[...typedLabels, ...current].map((own) => labelKey(own)),
+		);
+		if (!union.has(key) && union.size >= LABELS_PER_TASK_MAX) return;
+		setManualLabels([...current, name]);
+	};
+
+	const labelsView: Pick<QuickAddViewProps, "labels"> = labelsOn
+		? (() => {
+				const hues = labelHues(known, [...typedLabels, ...manualLabels]);
+				const knownKeys = new Set(known.map((label) => labelKey(label.name)));
+				const extra: LabelCountView[] = [];
+				for (const name of manualLabels) {
+					const key = labelKey(name);
+					if (knownKeys.has(key)) continue;
+					knownKeys.add(key);
+					extra.push({
+						id: `new-${key}`,
+						name,
+						color: hues.get(key) ?? "green",
+						openTasks: 0,
+					});
+				}
+				return {
+					labels: {
+						known,
+						picker: {
+							labels: [...known, ...extra],
+							selected: manualLabels,
+							pending: false,
+							onToggle: onToggleLabel,
+							onCreate: onToggleLabel,
+							onDone: () => {},
+						},
+					},
+				};
+			})()
+		: {};
+
+	const detailView: Pick<QuickAddViewProps, "calendar" | "repeat"> = detailUi
+		? (() => {
+				const full = taskInputOf(applied, text, manual, shown, quickAdd);
+				const rule = "error" in full ? null : (full.recurrence ?? null);
+				return {
+					calendar: {
+						month: month ?? (parsed.dueDate ?? today).slice(0, 7),
+						onMonthChange: setMonth,
+					},
+					repeat: { rule },
+				};
+			})()
+		: {};
+
 	const view: QuickAddViewProps = {
+		...labelsView,
+		...detailView,
 		text,
 		onTextChange,
 		segments: segmentsOf(applied, parsing, text, shown, quickAdd),
@@ -365,7 +478,11 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		showTime: quickAdd,
 		today,
 		parsed,
-		hintText: options.shortcutHint ? DESKTOP_SHORTCUT_HINT : QUICK_ADD_HINT,
+		hintText: quickAddHint({
+			labels: shown.has("label"),
+			projects: shown.has("project"),
+			desktop: options.shortcutHint === true,
+		}),
 		...(options.shortcutHint ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {}),
 		pending,
 		...(error === undefined ? {} : { error }),

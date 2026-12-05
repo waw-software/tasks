@@ -1,8 +1,10 @@
-import type { TasksBridge } from "@waw/api-contract/connect";
+import type { TaskDetailBridge, TasksBridge } from "@waw/api-contract/connect";
 import {
 	dueDayLabel,
 	type HighlightSegment,
 	highlightSegments,
+	type LabelCountView,
+	labelKey,
 	type ManualDateChoice,
 	type ManualFields,
 	manualDueDate,
@@ -10,6 +12,8 @@ import {
 	type QuickAddChip,
 	type QuickAddTokenKind,
 	quickAddChips,
+	quickAddHint,
+	recurrenceText,
 	shownKinds,
 	type TaskView,
 	type TitleError,
@@ -17,7 +21,7 @@ import {
 } from "@waw/api-contract/today";
 import { useEffect, useReducer, useRef } from "react";
 import { connectErrorText } from "../connect/connect-text";
-import { QUICK_ADD_HINT, type QuickAddSheetProps } from "./QuickAddSheet";
+import type { QuickAddPicker, QuickAddSheetProps } from "./QuickAddSheet";
 
 export const NOTICE_MS = 4000;
 
@@ -36,6 +40,10 @@ export type QuickAddActions = {
 	chooseDate(choice: ManualDateChoice): void;
 	choosePriority(priority: 1 | 2 | 3 | 4): void;
 	submit(): void;
+	/** Opens the date picker of the open sheet; no date is picked. */
+	openDate(): void;
+	/** Adds a label to the manual labels; ignored without `detail` or an open sheet. */
+	addLabel(name: string): void;
 };
 
 export type UseQuickAddOptions = {
@@ -44,6 +52,8 @@ export type UseQuickAddOptions = {
 	today(): string;
 	onUnauthorized(): Promise<void>;
 	onAdded(): void;
+	/** Present only with the capability task-detail. */
+	detail?: TaskDetailBridge;
 };
 
 export type QuickAdd = {
@@ -76,10 +86,16 @@ export function understoodChips(
 			: null;
 	const dueDate =
 		manual.dueDate === "none" ? null : (manual.dueDate ?? parsedDate);
-	const recurrence =
+	const parsedRecurrence =
 		parsed === null || manual.dueDate === "none" || !kinds.has("recurrence")
 			? null
 			: parsed.recurrence;
+	const recurrence =
+		manual.recurrence === "none" || manual.dueDate === "none"
+			? null
+			: manual.recurrence !== undefined
+				? { text: recurrenceText(manual.recurrence) ?? "Custom" }
+				: parsedRecurrence;
 	const dueTime =
 		manual.dueTime === "none" || dueDate === null
 			? null
@@ -100,10 +116,18 @@ export function understoodChips(
 	if (priority !== null) {
 		chips.push({ kind: "priority", text: `Priority ${priority}`, priority });
 	}
+	const seen = new Set<string>();
 	if (parsed !== null) {
 		for (const chip of quickAddChips(parsed, today, shown)) {
 			if (chip.kind === "project" || chip.kind === "label") chips.push(chip);
+			if (chip.kind === "label")
+				seen.add(labelKey(chip.text.replace(/^@/, "")));
 		}
+	}
+	for (const name of manual.labels ?? []) {
+		if (seen.has(labelKey(name))) continue;
+		seen.add(labelKey(name));
+		chips.push({ kind: "label", text: `@${name}` });
 	}
 	return chips;
 }
@@ -118,6 +142,8 @@ type State = {
 	notice: string | null;
 	day: string;
 	sheetKey: number;
+	picker: QuickAddPicker | null;
+	labels: LabelCountView[];
 };
 
 type Machine = {
@@ -137,6 +163,7 @@ type Machine = {
 	actions: QuickAddActions;
 	onCancel(): void;
 	onManualChange(manual: ManualFields): void;
+	onPickerChange(picker: QuickAddPicker | null): void;
 	rerender(): void;
 };
 
@@ -155,6 +182,8 @@ function createMachine(
 			notice: null,
 			day: options.today(),
 			sheetKey: 0,
+			picker: null,
+			labels: [],
 		},
 		options,
 		seq: 0,
@@ -172,9 +201,12 @@ function createMachine(
 			chooseDate: () => undefined,
 			choosePriority: () => undefined,
 			submit: () => undefined,
+			openDate: () => undefined,
+			addLabel: () => undefined,
 		},
 		onCancel: () => undefined,
 		onManualChange: () => undefined,
+		onPickerChange: () => undefined,
 	};
 	const m = machine;
 	const set = (patch: Partial<State>) => {
@@ -203,7 +235,14 @@ function createMachine(
 		m.options.onAdded();
 		if (current) {
 			cancelParse();
-			set({ open: false, text: "", manual: {}, view: null, pending: false });
+			set({
+				open: false,
+				text: "",
+				manual: {},
+				view: null,
+				pending: false,
+				picker: null,
+			});
 		} else {
 			set({ pending: m.waitingSubmit });
 		}
@@ -290,7 +329,29 @@ function createMachine(
 				pending: m.creating,
 				day: m.options.today(),
 				sheetKey: m.state.sheetKey + 1,
+				picker: null,
 			});
+			const { detail } = m.options;
+			if (detail === undefined) return;
+			const mine = m.gen;
+			detail.labels().then(
+				(result) => {
+					if (m.live && mine === m.gen && result.ok) {
+						set({ labels: result.value });
+					}
+				},
+				() => undefined,
+			);
+		},
+		openDate: () => {
+			if (!m.state.open) return;
+			set({ picker: "date" });
+		},
+		addLabel: (name) => {
+			if (!m.state.open || m.options.detail === undefined) return;
+			const current = m.state.manual.labels ?? [];
+			if (current.some((label) => labelKey(label) === labelKey(name))) return;
+			set({ manual: { ...m.state.manual, labels: [...current, name] } });
 		},
 		setText: (next) => {
 			if (!m.state.open || (m.creating && m.createGen === m.gen)) return;
@@ -337,9 +398,10 @@ function createMachine(
 		cancelParse();
 		m.waitingSubmit = false;
 		m.gen += 1;
-		set({ open: false, pending: false });
+		set({ open: false, pending: false, picker: null });
 	};
 	m.onManualChange = (manual) => set({ manual });
+	m.onPickerChange = (picker) => set({ picker });
 	return machine;
 }
 
@@ -380,6 +442,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		segments = highlightSegments(text, kept, shown);
 	}
 
+	const fresh = quickAdd && view !== null && view.text === text ? view : null;
 	const sheet: QuickAddSheetProps = {
 		open: state.open,
 		text,
@@ -397,10 +460,26 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		onManualChange: machine.onManualChange,
 		showTime: quickAdd,
 		today: state.day,
-		hintText: QUICK_ADD_HINT,
+		hintText: quickAddHint({
+			labels: options.hasCapability("task-detail"),
+			projects: options.hasCapability("projects"),
+			desktop: false,
+		}),
 		pending: state.pending,
 		onSubmit: machine.actions.submit,
 		onCancel: machine.onCancel,
+		picker: state.picker,
+		onPickerChange: machine.onPickerChange,
+		...(options.detail === undefined
+			? {}
+			: {
+					detail: { labels: state.labels },
+					parsed: {
+						dueDate: fresh?.dueDate ?? null,
+						dueTime: fresh?.dueTime ?? null,
+						recurrence: fresh?.recurrence?.rule ?? null,
+					},
+				}),
 		...(state.error === null ? {} : { error: state.error }),
 	};
 	return {

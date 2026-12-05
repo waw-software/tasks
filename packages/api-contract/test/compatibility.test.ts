@@ -29,27 +29,32 @@ describe("client compatibility policy", () => {
 		{
 			capabilities: [],
 			needsUpdate: true,
-			missing: ["connect", "today", "quick-add"],
+			missing: ["connect", "today", "quick-add", "task-detail"],
 		},
 		{
 			capabilities: ["connect", "today"],
 			needsUpdate: true,
-			missing: ["quick-add"],
+			missing: ["quick-add", "task-detail"],
 		},
 		{
 			capabilities: ["connect", "today", "quick-add"],
+			needsUpdate: true,
+			missing: ["task-detail"],
+		},
+		{
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 			needsUpdate: false,
 			missing: [],
 		},
 		{
 			capabilities: ["connect"],
 			needsUpdate: true,
-			missing: ["today", "quick-add"],
+			missing: ["today", "quick-add", "task-detail"],
 		},
 		{
 			capabilities: ["future-x"],
 			needsUpdate: true,
-			missing: ["connect", "today", "quick-add"],
+			missing: ["connect", "today", "quick-add", "task-detail"],
 		},
 	])(
 		"REQ-010 AC-35 a server without a known capability needs an update: $capabilities",
@@ -63,13 +68,19 @@ describe("client compatibility policy", () => {
 	it("REQ-010 AC-35 triggers on a lower API version", () => {
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 1, capabilities: ["connect", "today", "quick-add"] },
+				{
+					apiVersion: 1,
+					capabilities: ["connect", "today", "quick-add", "task-detail"],
+				},
 				2,
 			),
 		).toBe(true);
 		expect(
 			evaluateServerCompatibility(
-				{ apiVersion: 2, capabilities: ["connect", "today", "quick-add"] },
+				{
+					apiVersion: 2,
+					capabilities: ["connect", "today", "quick-add", "task-detail"],
+				},
 				1,
 			),
 		).toBe(false);
@@ -177,12 +188,18 @@ describe("client compatibility policy", () => {
 		}
 	});
 
-	it("REQ-010 AC-35 knows quick-add as Quick add", () => {
-		expect(KNOWN_CAPABILITIES).toEqual(["connect", "today", "quick-add"]);
+	it("REQ-010 AC-35 knows task-detail as Task detail", () => {
+		expect(KNOWN_CAPABILITIES).toEqual([
+			"connect",
+			"today",
+			"quick-add",
+			"task-detail",
+		]);
 		expect(CAPABILITY_LABELS).toEqual({
 			connect: "Connecting new devices",
 			today: "Today view",
 			"quick-add": "Quick add",
+			"task-detail": "Task detail",
 		});
 	});
 });

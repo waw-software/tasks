@@ -62,6 +62,40 @@ async function signIn(
 	await submitToken(page, token);
 }
 
+/** Creates a label as the owner; the server gives it the next hue. */
+async function seedLabel(
+	origin: string,
+	token: string,
+	name: string,
+): Promise<void> {
+	const response = await fetch(`${origin}/labels`, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ name }),
+	});
+	expect(response.status).toBe(201);
+}
+
+/** Creates a task as the owner. */
+async function seedTask(
+	origin: string,
+	token: string,
+	task: Record<string, unknown>,
+): Promise<void> {
+	const response = await fetch(`${origin}/tasks`, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(task),
+	});
+	expect(response.status).toBe(201);
+}
+
 function todayHeading(page: Page) {
 	return page.getByRole("heading", { level: 2, name: "Today", exact: true });
 }
@@ -113,11 +147,12 @@ function createRequest(page: Page) {
 	);
 }
 
-test("REQ-005 AC-21 AC-22 AC-23 type the sentence, see highlights and chips, add, Today shows it", async ({
+test("REQ-005 AC-21 AC-22 AC-23 the sample saves the label", async ({
 	page,
 }) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const token = await claim(origin, setupCode);
+		await seedLabel(origin, token, "money");
 		await signIn(page, origin, token);
 		await openDialog(page);
 
@@ -136,21 +171,52 @@ test("REQ-005 AC-21 AC-22 AC-23 type the sentence, see highlights and chips, add
 			"1",
 		);
 		await expect(mirrorSpans(page, "project")).toHaveCount(0);
-		await expect(mirrorSpans(page, "label")).toHaveCount(0);
+		// The known label "money" is painted in its own colour (the first hue, green).
+		await expect(mirrorSpans(page, "label")).toHaveCount(1);
+		await expect(mirrorSpans(page, "label")).toHaveText("@money");
+		await expect(mirrorSpans(page, "label")).toHaveAttribute(
+			"data-color",
+			"green",
+		);
+		await expect(mirrorSpans(page, "label")).toHaveCSS(
+			"background-color",
+			"rgb(238, 246, 241)",
+		);
 		await expect(chipList(page).getByRole("listitem")).toHaveText([
 			"Every month on the 1st",
 			"09:00",
 			"Priority 1",
+			"@money",
 		]);
+		await expect(
+			chipList(page).getByRole("listitem").filter({ hasText: "@money" }),
+		).toHaveAttribute("data-color", "green");
+		await expect(
+			newTaskDialog(page).getByText(
+				"Type it the way you say it: dates, p1 to p4, @label.",
+				{ exact: true },
+			),
+		).toBeVisible();
 
+		const requested = createRequest(page);
 		await submitButton(page).click();
+		expect((await requested).postDataJSON()).toEqual({
+			title: "Pay rent #Home",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+			labels: ["money"],
+		});
 
 		await expect(newTaskDialog(page)).toHaveCount(0);
-		const row = todayRow(page, "Pay rent #Home @money");
+		const row = todayRow(page, "Pay rent #Home");
 		await expect(row).toBeVisible();
-		await expect(row.locator('[data-part="meta"]')).toHaveText(
+		// The schedule text, then the "@money" chip and nothing else.
+		await expect(row.locator('[data-part="meta"] > span')).toHaveText([
 			"P1 · 09:00 · Every month on the 1st",
-		);
+			"@money",
+		]);
 		await expect(page.getByText(/^Added “/)).toHaveCount(0);
 	});
 });
@@ -265,7 +331,7 @@ test("REQ-010 AC-34 fixture ['connect','today']: no time field, no /parse reques
 	);
 });
 
-test("REQ-005 a full create against M6 sends dueDate, dueTime, recurrence, priority and is 201", async ({
+test("REQ-005 a full create against M7 sends dueDate, dueTime, recurrence, priority, labels and is 201", async ({
 	page,
 }) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
@@ -276,18 +342,221 @@ test("REQ-005 a full create against M6 sends dueDate, dueTime, recurrence, prior
 		await newTaskDialog(page)
 			.getByRole("textbox", { name: "New task", exact: true })
 			.pressSequentially(SENTENCE);
-		await expect(chipList(page).getByRole("listitem")).toHaveCount(3);
+		await expect(chipList(page).getByRole("listitem")).toHaveCount(4);
 
 		const requested = createRequest(page);
 		await submitButton(page).click();
 		const request = await requested;
 		expect(request.postDataJSON()).toEqual({
-			title: "Pay rent #Home @money",
+			title: "Pay rent #Home",
 			dueDate: "2026-12-01",
 			dueTime: "09:00",
 			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
 			priority: 1,
+			labels: ["money"],
 		});
 		expect((await request.response())?.status()).toBe(201);
 	});
+});
+
+test("REQ-005 AC-24 Set labels, a calendar day and Repeat every day are saved", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		// The server gives the hues in order: money is green, calls is blue.
+		await seedLabel(origin, token, "money");
+		await seedLabel(origin, token, "calls");
+		await signIn(page, origin, token);
+		await openDialog(page);
+
+		const dialog = newTaskDialog(page);
+		await dialog
+			.getByRole("textbox", { name: "New task", exact: true })
+			.pressSequentially("Water plants");
+
+		await dialog
+			.getByRole("button", { name: "Set labels", exact: true })
+			.click();
+		await dialog.getByRole("checkbox", { name: /^@calls/ }).check();
+		await dialog.getByRole("button", { name: "Done", exact: true }).click();
+		const chip = chipList(page).getByRole("listitem").filter({
+			hasText: "@calls",
+		});
+		await expect(chip).toHaveText("@calls");
+		await expect(chip).toHaveAttribute("data-color", "blue");
+
+		await dialog.getByRole("button", { name: "Set date", exact: true }).click();
+		await dialog
+			.getByRole("button", { name: "Mon 7 Dec 2026", exact: true })
+			.click();
+		await dialog.getByRole("button", { name: /^Repeat/ }).click();
+		await dialog.getByRole("radio", { name: "Every day", exact: true }).check();
+		await dialog.getByRole("button", { name: "Done", exact: true }).click();
+		await expect(dialog.getByRole("button", { name: /^Repeat/ })).toContainText(
+			"Every day",
+		);
+
+		const requested = createRequest(page);
+		await submitButton(page).click();
+		const request = await requested;
+		expect(request.postDataJSON()).toEqual({
+			title: "Water plants",
+			dueDate: "2026-12-07",
+			recurrence: "FREQ=DAILY",
+			labels: ["calls"],
+		});
+		expect((await request.response())?.status()).toBe(201);
+		await expect(
+			page.getByText("Added “Water plants”.", { exact: true }),
+		).toBeVisible();
+	});
+});
+
+test("REQ-010 AC-34 fixture without task-detail keeps M6", async ({ page }) => {
+	// The positive arm, on a full server: without it the guard below passes on any base.
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		await signIn(page, origin, token);
+		await openDialog(page);
+		const dialog = newTaskDialog(page);
+		await dialog
+			.getByRole("textbox", { name: "New task", exact: true })
+			.pressSequentially(SENTENCE);
+		await expect(mirrorSpans(page, "label")).toHaveCount(1);
+		await expect(
+			dialog.getByRole("button", { name: "Set labels", exact: true }),
+		).toBeVisible();
+	});
+
+	await withSetupServer(
+		async ({ origin, setupCode }) => {
+			const token = await claim(origin, setupCode);
+			// The limited server has no labels: only the plain fields are seeded.
+			await seedTask(origin, token, {
+				title: "Pay rent",
+				dueDate: "2026-12-01",
+			});
+			const requests: { method: string; path: string; body: string | null }[] =
+				[];
+			page.on("request", (request) => {
+				requests.push({
+					method: request.method(),
+					path: new URL(request.url()).pathname,
+					body: request.postData(),
+				});
+			});
+			await signIn(page, origin, token);
+			await page
+				.getByRole("button", {
+					name: "Continue with limited features",
+					exact: true,
+				})
+				.click();
+			await expect(todayHeading(page)).toBeVisible();
+			await expect(
+				todayRow(page, "Pay rent").getByRole("checkbox", {
+					name: "Pay rent",
+					exact: true,
+				}),
+			).toBeVisible();
+
+			// U1 no open affordance on rows.
+			await expect(
+				page.getByRole("button", { name: "Pay rent", exact: true }),
+			).toHaveCount(0);
+
+			const completed = page.waitForResponse(
+				(response) =>
+					response.request().method() === "POST" &&
+					/^\/tasks\/[^/]+\/complete$/.test(new URL(response.url()).pathname),
+			);
+			await todayRow(page, "Pay rent")
+				.getByRole("checkbox", { name: "Pay rent", exact: true })
+				.click();
+			await completed;
+
+			await openDialog(page);
+			const dialog = newTaskDialog(page);
+			await dialog
+				.getByRole("textbox", { name: "New task", exact: true })
+				.pressSequentially(SENTENCE);
+
+			// U3 no label chip under "Understood as"; the other chips are there.
+			await expect(chipList(page).getByRole("listitem")).toHaveText([
+				"Every month on the 1st",
+				"09:00",
+				"Priority 1",
+			]);
+			await expect(
+				chipList(page).getByRole("listitem").filter({ hasText: "@money" }),
+			).toHaveCount(0);
+			// U2 no @label highlight in the field.
+			await expect(mirrorSpans(page, "label")).toHaveCount(0);
+			// U4 no label button.
+			await expect(
+				dialog.getByRole("button", { name: "Set labels", exact: true }),
+			).toHaveCount(0);
+			// U7 the M6 hint.
+			await expect(
+				dialog.getByText("Type it the way you say it: dates, p1 to p4.", {
+					exact: true,
+				}),
+			).toBeVisible();
+
+			// U5 no month calendar and U6 no Repeat link in the date picker.
+			await dialog
+				.getByRole("button", { name: "Set date", exact: true })
+				.click();
+			await expect(
+				dialog.getByRole("radio", { name: "Tomorrow", exact: true }),
+			).toBeVisible();
+			await expect(
+				dialog.getByRole("button", { name: "Next month", exact: true }),
+			).toHaveCount(0);
+			await expect(dialog.getByRole("button", { name: /^Repeat/ })).toHaveCount(
+				0,
+			);
+
+			const created = page.waitForResponse(
+				(response) =>
+					response.request().method() === "POST" &&
+					new URL(response.url()).pathname === "/tasks",
+			);
+			await submitButton(page).click();
+			expect((await created).status()).toBe(201);
+
+			const completes = requests.filter(
+				(r) => r.method === "POST" && /^\/tasks\/[^/]+\/complete$/.test(r.path),
+			);
+			const creates = requests.filter(
+				(r) => r.method === "POST" && r.path === "/tasks",
+			);
+			expect(completes).toHaveLength(1);
+			expect(creates).toHaveLength(1);
+
+			// R1 no GET, PATCH or DELETE of /tasks/<id>.
+			expect(
+				requests.filter(
+					(r) =>
+						["GET", "PATCH", "DELETE"].includes(r.method) &&
+						/^\/tasks\/[^/]+$/.test(r.path),
+				),
+			).toEqual([]);
+			// R2 no /labels request.
+			expect(requests.filter((r) => r.path.startsWith("/labels"))).toEqual([]);
+			// R3 the complete request has no body.
+			expect(completes[0]?.body).toBeNull();
+			// R4 the create body has none of labels, description, parentId; the title keeps "@money".
+			const body = JSON.parse(creates[0]?.body ?? "null") as Record<
+				string,
+				unknown
+			>;
+			expect(Object.keys(body)).not.toContain("labels");
+			expect(Object.keys(body)).not.toContain("description");
+			expect(Object.keys(body)).not.toContain("parentId");
+			expect(String(body.title)).toContain("@money");
+		},
+		{ capabilities: ["connect", "today", "quick-add"] },
+	);
 });

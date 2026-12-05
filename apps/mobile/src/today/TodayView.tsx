@@ -6,7 +6,7 @@ import { fontFamilies } from "../fonts";
 import { Banner } from "../ui/Banner";
 import { GroupHeader } from "../ui/GroupHeader";
 import { ProgressBar } from "../ui/ProgressBar";
-import { TaskRow } from "../ui/TaskRow";
+import { TaskRow, type TaskRowProps } from "../ui/TaskRow";
 import { withLeaving } from "./LeavingRow";
 import { TodayCard } from "./TodayCard";
 import { type Leaving, useLeavingRow } from "./today-leaving";
@@ -18,6 +18,8 @@ export type TodayViewProps = {
 	onShowCompleted(show: boolean): void;
 	onToggle(id: string, completed: boolean): void;
 	onRetry(): void;
+	/** Given with the capability task-detail: the title opens the task. */
+	onOpen?(id: string): void;
 };
 
 const LOADING = "Loading…";
@@ -44,6 +46,21 @@ function TomorrowRow({ task }: { task: TaskView }): React.JSX.Element {
 	);
 }
 
+/** The row props that come from the detail fields, and the open affordance. */
+function detailProps(
+	task: TaskView,
+	onOpen: TodayViewProps["onOpen"],
+): Pick<TaskRowProps, "labels" | "subtasks" | "onOpen"> {
+	return {
+		labels: (task.labels ?? []).map((label) => ({
+			name: `@${label.name}`,
+			color: label.color,
+		})),
+		...(task.subtasks !== undefined ? { subtasks: task.subtasks } : {}),
+		...(onOpen !== undefined ? { onOpen: () => onOpen(task.id) } : {}),
+	};
+}
+
 type ReadyProps = Omit<TodayViewProps, "snapshot" | "onRetry"> & {
 	snapshot: Extract<TodaySnapshot, { status: "ready" }>;
 	leaving: Leaving | null;
@@ -55,6 +72,7 @@ function Lists({
 	showCompleted,
 	onShowCompleted,
 	onToggle,
+	onOpen,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
@@ -75,6 +93,7 @@ function Lists({
 								priority={task.priority}
 								checked={false}
 								{...(scheduleText !== undefined ? { scheduleText } : {})}
+								{...detailProps(task, onOpen)}
 								onCheckedChange={() => onToggle(task.id, true)}
 							/>
 						);
@@ -132,6 +151,7 @@ function Lists({
 									title={task.title}
 									priority={task.priority}
 									checked
+									{...detailProps(task, onOpen)}
 									onCheckedChange={() => onToggle(task.id, false)}
 								/>
 							)),

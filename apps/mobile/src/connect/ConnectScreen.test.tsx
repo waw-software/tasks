@@ -24,7 +24,7 @@ const probeReachable: ClientConnection["probe"] = async (serverUrl) => ({
 		serverUrl,
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add"],
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		},
 	},
 });

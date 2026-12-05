@@ -5,11 +5,25 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import App from "./App.tsx";
 import Gallery from "./Gallery.tsx";
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
+});
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
+	window.location.hash = "";
 	cleanup();
 });
 
@@ -408,4 +422,249 @@ test("REQ-004 AC-20 presentation: wide navigation shows the sidebar", () => {
 
 	press("Add task");
 	expect(screen.getByText("Selected: Add task")).toBeDefined();
+});
+
+const realLocation = window.location;
+
+// jsdom serves the tests over http, where App signs in to its server. This is the
+// same location as the Electron file build reads it; all but the protocol is real.
+function openAsFileBuild() {
+	vi.stubGlobal(
+		"location",
+		new Proxy({} as Location, {
+			get: (_, key) =>
+				key === "protocol" ? "file:" : Reflect.get(realLocation, key),
+			set: (_, key, value) => Reflect.set(realLocation, key, value),
+		}),
+	);
+}
+
+function openGalleryRoute(hash: string, width: number, gallery = true) {
+	const fetchStub = vi.fn(() => new Promise<Response>(() => {}));
+	vi.stubGlobal("fetch", fetchStub);
+	openAsFileBuild();
+	stubViewport(width);
+	vi.stubEnv("DEV", false);
+	vi.stubEnv("VITE_WAW_GALLERY", gallery ? "1" : undefined);
+	window.location.hash = hash;
+	render(<App />);
+	return fetchStub;
+}
+
+const TODAY_LINE = "Sun 22 Nov · 5 tasks left";
+
+test("REQ-002 AC-08 gallery task-detail at 1440: Today with the panel beside it", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(screen.getByText(TODAY_LINE)).toBeDefined();
+	expect(heading(2, "Pay rent")).toBeDefined();
+	expect(screen.getByText("SUBTASKS · 1 OF 3")).toBeDefined();
+	expect(screen.getByText("Repeats monthly · next on Tue 1 Dec")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Close panel" })).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+	expect(document.querySelector('[data-part="detail-scrim"]')).toBeNull();
+	expect(document.querySelector("dialog[open]")).toBeNull();
+});
+
+test("REQ-002 gallery task-detail at 900 shows the panel in a modal overlay over Today", () => {
+	openGalleryRoute("#/gallery/task-detail", 900);
+
+	const dialog = within(screen.getByRole("dialog"));
+	expect(
+		dialog.getByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeDefined();
+	expect(screen.getByText(TODAY_LINE)).toBeDefined();
+	expect(document.querySelector('[data-part="detail-scrim"]')).toBeNull();
+});
+
+test("gallery task-detail at 390 is the full screen", () => {
+	openGalleryRoute("#/gallery/task-detail", 390);
+
+	expect(heading(1, "Pay rent")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+	expect(screen.queryByRole("heading", { name: "WAW Tasks" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
+});
+
+test("REQ-002 gallery delete-task shows the confirm naming the subtasks", () => {
+	openGalleryRoute("#/gallery/delete-task", 1440);
+
+	const dialog = within(
+		screen.getByRole("dialog", { name: "Delete “Pay rent”?" }),
+	);
+	expect(dialog.getByText("Its 3 subtasks are deleted with it.")).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Cancel" })).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Delete" })).toBeDefined();
+});
+
+test("the task-detail and delete-task routes open only in a gallery build", () => {
+	for (const hash of ["#/gallery/task-detail", "#/gallery/delete-task"]) {
+		const fetchOff = openGalleryRoute(hash, 1440, false);
+		expect(screen.queryByRole("heading", { name: "Pay rent" })).toBeNull();
+		expect(
+			screen.queryByRole("dialog", { name: "Delete “Pay rent”?" }),
+		).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, 1440);
+		if (hash === "#/gallery/task-detail") {
+			expect(screen.getByRole("heading", { name: "Pay rent" })).toBeDefined();
+		} else {
+			expect(
+				screen.getByRole("dialog", { name: "Delete “Pay rent”?" }),
+			).toBeDefined();
+		}
+		cleanup();
+	}
+});
+
+test("REQ-005 AC-22 gallery quick-add-labels at 1440: @money green in the field and the chip, Set labels, the @label hint, calendar and Repeat", () => {
+	openGalleryRoute("#/gallery/quick-add-labels", 1440);
+
+	const dialog = screen.getByRole("dialog", { name: "New task" });
+	const span = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] [data-kind="label"]',
+	);
+	expect(span?.textContent).toBe("@money");
+	expect(span?.getAttribute("data-color")).toBe("green");
+	expect(span?.style.backgroundColor).toBe("rgb(238, 246, 241)");
+	const chip = dialog.querySelector<HTMLElement>('li[data-kind="label"]');
+	expect(chip?.textContent).toBe("@money");
+	expect(chip?.getAttribute("data-color")).toBe("green");
+	expect(chip?.style.color).toBe("rgb(27, 105, 67)");
+	const inside = within(dialog);
+	expect(inside.getByRole("button", { name: "Set labels" })).toBeDefined();
+	expect(
+		inside.getByText("Type it the way you say it: dates, p1 to p4, @label."),
+	).toBeDefined();
+	fireEvent.click(inside.getByRole("button", { name: "Set date" }));
+	expect(inside.getByRole("button", { name: "Next month" })).toBeDefined();
+	expect(inside.getByRole("button", { name: /^Repeat/ })).toBeDefined();
+});
+
+test("gallery quick-add-labels at 390 is the sheet with heading New task", () => {
+	openGalleryRoute("#/gallery/quick-add-labels", 390);
+
+	expect(screen.getByRole("heading", { name: "New task" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Set labels" })).toBeDefined();
+});
+
+test("the quick-add-labels route opens only in a gallery build", () => {
+	const fetchOff = openGalleryRoute("#/gallery/quick-add-labels", 1440, false);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(fetchOff).not.toHaveBeenCalled();
+	cleanup();
+
+	openGalleryRoute("#/gallery/quick-add-labels", 1440);
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
+});
+
+test("REQ-002 AC-08 gallery task-detail at 1440: the Today row Pay rent shows @money, 1 of 3 subtasks and is selected", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	const rows = Array.from(
+		document.querySelectorAll<HTMLElement>('[data-part="row"]'),
+	).filter(
+		(row) => within(row).queryByRole("checkbox", { name: "Pay rent" }) !== null,
+	);
+	expect(rows).toHaveLength(1);
+	const row = rows[0] as HTMLElement;
+	expect(row.getAttribute("aria-current")).toBe("true");
+	expect(row.textContent).toContain("@money");
+	expect(row.textContent).toContain("1 of 3 subtasks");
+});
+
+function pressed(name: string) {
+	return screen.getByRole("button", { name }).getAttribute("aria-pressed");
+}
+
+test("REQ-002 gallery task-edit at 1440: Today with the edit panel", () => {
+	openGalleryRoute("#/gallery/task-edit", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Send the weekly report")).toBeDefined();
+	expect(pressed("Mon 23 Nov 2026")).toBe("true");
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", { name: "P2" }).checked,
+	).toBe(true);
+	expect(pressed("@waiting")).toBe("true");
+	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
+	expect(screen.queryByText("REMIND ME")).toBeNull();
+});
+
+test("gallery due-picker at 390 is the date sheet", () => {
+	openGalleryRoute("#/gallery/due-picker", 390);
+
+	expect(screen.getByRole("dialog", { name: "Due date" })).toBeDefined();
+	expect(heading(1, "Due date")).toBeDefined();
+	expect(screen.getByText("November 2026")).toBeDefined();
+	expect(pressed("Mon 23 Nov 2026")).toBe("true");
+	expect(screen.getByLabelText<HTMLInputElement>("Time").value).toBe("10:00");
+	expect(screen.getByRole("button", { name: /^Repeat/ }).textContent).toContain(
+		"Never",
+	);
+
+	press("Next month");
+
+	expect(screen.getByText("December 2026")).toBeDefined();
+});
+
+test("REQ-003 gallery repeat-picker at 390", () => {
+	openGalleryRoute("#/gallery/repeat-picker", 390);
+
+	expect(heading(1, "Repeat")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", {
+			name: "Every month on the 1st",
+		}).checked,
+	).toBe(true);
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+	expect(
+		screen.getByText(
+			"Next one appears after you complete this one: Tue 1 Dec, 09:00.",
+		),
+	).toBeDefined();
+});
+
+test("gallery priority-labels at 390", () => {
+	openGalleryRoute("#/gallery/priority-labels", 390);
+
+	expect(heading(1, "Priority and labels")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("radio", { name: "P1" }).checked,
+	).toBe(true);
+	const checked = screen
+		.getAllByRole<HTMLInputElement>("checkbox")
+		.filter((c) => c.checked);
+	expect(checked).toHaveLength(1);
+	expect(checked[0]).toBe(
+		screen.getByRole("checkbox", { name: /@money.*6 tasks/ }),
+	);
+	expect(
+		screen.getByRole("searchbox", { name: "Find or create a label" }),
+	).toBeDefined();
+	expect(screen.getByRole("button", { name: "New label" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+});
+
+test("the M7 picker routes open only in a gallery build", () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/task-edit", 1440, "Send the weekly report"],
+		["#/gallery/due-picker", 390, "Due date"],
+		["#/gallery/repeat-picker", 390, "Repeat"],
+		["#/gallery/priority-labels", 390, "Priority and labels"],
+	];
+	for (const [hash, width, name] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByRole("heading", { name })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		expect(screen.getByRole("heading", { name })).toBeDefined();
+		cleanup();
+	}
 });
