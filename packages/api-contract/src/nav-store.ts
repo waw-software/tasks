@@ -101,7 +101,21 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 
 	function publish(next: NavSnapshot): void {
 		snap = next;
-		for (const listener of [...listeners]) listener();
+		for (const listener of [...listeners]) {
+			try {
+				listener();
+			} catch {
+				// A failing listener must not stop the others or break refresh.
+			}
+		}
+	}
+
+	function unauthorized(): void {
+		try {
+			o.onUnauthorized?.();
+		} catch {
+			// A failing callback must not break refresh.
+		}
 	}
 
 	async function run(): Promise<void> {
@@ -113,7 +127,7 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 			(!list.ok && list.error === "unauthorized") ||
 			(!labels.ok && labels.error === "unauthorized")
 		) {
-			o.onUnauthorized?.();
+			unauthorized();
 			return;
 		}
 		const unreachable = [list, labels].some(
@@ -138,10 +152,11 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 			return running;
 		}
 		if (queued === null) {
-			queued = running.then(() => {
+			const next = (): Promise<void> => {
 				queued = null;
 				return refresh();
-			});
+			};
+			queued = running.then(next, next);
 		}
 		return queued;
 	}
@@ -157,7 +172,7 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 		refresh,
 		reportFailure(error) {
 			if (error === "unauthorized") {
-				o.onUnauthorized?.();
+				unauthorized();
 				return;
 			}
 			const state = stateAfter(error, snap.status.state);
@@ -191,8 +206,7 @@ export function createSectionLoader(port: SectionsPort): SectionLoader {
 		for (const listener of [...listeners]) listener();
 	}
 
-	async function load(after: string | null): Promise<void> {
-		const e = epoch;
+	async function load(after: string | null, e: number): Promise<void> {
 		const result = await settle(() => port.sections(after));
 		if (e !== epoch) return;
 		if (!result.ok) {
@@ -206,7 +220,8 @@ export function createSectionLoader(port: SectionsPort): SectionLoader {
 			return;
 		}
 		publish({ sections, state: "loading" });
-		void load(result.value.next);
+		if (e !== epoch) return;
+		void load(result.value.next, e);
 	}
 
 	return {
@@ -223,12 +238,12 @@ export function createSectionLoader(port: SectionsPort): SectionLoader {
 			if (snap.sections.length !== 0 || snap.state !== "loading") {
 				publish({ sections: [], state: "loading" });
 			}
-			void load(null);
+			void load(null, epoch);
 		},
 		retry() {
 			if (snap.state !== "error") return;
 			publish({ sections: snap.sections, state: "loading" });
-			void load(cursor);
+			void load(cursor, epoch);
 		},
 		cancel() {
 			epoch += 1;

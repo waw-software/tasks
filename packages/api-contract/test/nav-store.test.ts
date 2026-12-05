@@ -677,6 +677,49 @@ describe("the section loader", () => {
 		});
 	});
 
+	it("cancel from a subscriber during a page publish stops the loader", async () => {
+		const l = loaderSetup();
+		l.loader.subscribe(() => {
+			l.loader.cancel();
+		});
+		l.loader.start();
+		l.sections.call(0).resolve({
+			ok: true,
+			value: { sections: page(["a-1", "a-2"], "p"), next: "c1" },
+		});
+		await drain();
+		expect(l.sections.afters).toStrictEqual([null]);
+		expect(l.loader.snapshot()).toStrictEqual({
+			sections: page(["a-1", "a-2"], "p"),
+			state: "loading",
+		});
+	});
+
+	it("a throwing listener does not break later refreshes", async () => {
+		const s = setup();
+		let calls = 0;
+		s.store.subscribe(() => {
+			calls += 1;
+			if (calls === 1) throw new Error("listener failed");
+		});
+		const p1 = s.store.refresh();
+		const p2 = s.store.refresh();
+		s.nav.list(0).resolve({ ok: true, value: LIST });
+		s.nav.label(0).resolve({ ok: true, value: LABELS });
+		await expect(p1).resolves.toBeUndefined();
+		await vi.waitFor(() => {
+			expect(s.nav.listCalls.length).toBe(2);
+		});
+		s.nav.list(1).resolve({ ok: true, value: LIST2 });
+		s.nav.label(1).resolve({ ok: true, value: LABELS2 });
+		await expect(p2).resolves.toBeUndefined();
+		const p3 = s.store.refresh();
+		expect(s.nav.listCalls.length).toBe(3);
+		s.nav.list(2).resolve({ ok: true, value: LIST2 });
+		s.nav.label(2).resolve({ ok: true, value: LABELS2 });
+		await expect(p3).resolves.toBeUndefined();
+	});
+
 	it("start() again restarts from the first page", async () => {
 		const l = loaderSetup();
 		l.loader.start();
