@@ -150,11 +150,135 @@ test("the server status is a link only with an href", () => {
 
 test("the panel is 248 px wide and rows are 44 px targets", () => {
 	render(<Sidebar {...props} />);
-	const aside = screen.getByRole("complementary");
-	expect(aside.style.width).toBe("248px");
-	expect(aside.style.boxSizing).toBe("border-box");
+	const panel = screen.getByRole("navigation", { name: "Sidebar" })
+		.parentElement as HTMLElement;
+	expect(panel.style.width).toBe("248px");
+	expect(panel.style.boxSizing).toBe("border-box");
 	for (const row of screen.getAllByRole("link")) {
 		expect(row.style.minHeight).toBe("44px");
 	}
 	expect(named("@waiting").style.minWidth).toBe("44px");
+});
+
+const bare: SidebarProps = {
+	views: props.views,
+	projects: props.projects,
+	labels: props.labels,
+	serverStatus: props.serverStatus,
+	onAdd: props.onAdd,
+};
+
+const garden = { ...link("garden", "Garden", 1), color: "amber" } as const;
+const old = { ...link("old", "Old", 2), color: "black" } as const;
+
+test("REQ-004 AC-20 a depth-1 project is indented", () => {
+	render(
+		<Sidebar
+			{...props}
+			projects={[
+				{ ...link("home", "Home", 5), color: "red" },
+				{ ...garden, depth: 1 },
+			]}
+		/>,
+	);
+
+	const inset = (name: string) => {
+		const { style } = named(name);
+		return Number.parseFloat(
+			style.paddingInlineStart || style.paddingLeft || "0",
+		);
+	};
+	expect(named("Home, 5 tasks").getAttribute("data-depth")).toBe("0");
+	expect(named("Garden, 1 task").getAttribute("data-depth")).toBe("1");
+	expect(inset("Garden, 1 task")).toBeGreaterThan(inset("Home, 5 tasks"));
+});
+
+test("REQ-004 AC-20 Archived (N) is collapsed and expands", () => {
+	const { rerender } = render(<Sidebar {...props} archived={[old]} />);
+
+	const toggle = screen.getByRole("button", { name: "Archived (1)" });
+	expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	expect(screen.queryByRole("link", { name: "Old, 2 tasks" })).toBeNull();
+
+	fireEvent.click(toggle);
+
+	expect(toggle.getAttribute("aria-expanded")).toBe("true");
+	expect(
+		named("Old, 2 tasks")
+			.querySelector("[data-color]")
+			?.getAttribute("data-color"),
+	).toBe("black");
+
+	rerender(<Sidebar {...props} archived={[]} />);
+	expect(screen.queryByRole("button", { name: /Archived/ })).toBeNull();
+	rerender(<Sidebar {...props} />);
+	expect(screen.queryByRole("button", { name: /Archived/ })).toBeNull();
+});
+
+test("REQ-004 AC-20 without filters there is no Filters group", () => {
+	render(<Sidebar {...bare} />);
+
+	expect(
+		screen.getAllByRole("heading").map((heading) => heading.textContent),
+	).toEqual(["Views", "Projects", "Labels"]);
+});
+
+test("REQ-004 AC-20 a status with onPress is a disclosure button", () => {
+	const onPress = vi.fn();
+	const status = { label: "home-server · connected", tone: "synced" } as const;
+	const { rerender } = render(
+		<Sidebar {...props} serverStatus={{ ...status, onPress }} />,
+	);
+
+	const trigger = screen.getByRole("button", {
+		name: "home-server · connected",
+	});
+	expect(trigger.getAttribute("aria-expanded")).toBe("false");
+	fireEvent.click(trigger);
+	expect(onPress).toHaveBeenCalledTimes(1);
+
+	rerender(
+		<Sidebar
+			{...props}
+			serverStatus={{ ...status, onPress, expanded: true }}
+		/>,
+	);
+	expect(
+		screen
+			.getByRole("button", { name: "home-server · connected" })
+			.getAttribute("aria-expanded"),
+	).toBe("true");
+});
+
+test("REQ-004 labels without href are not links; with onEditLabel they are buttons calling it with the id", () => {
+	const labels: SidebarProps["labels"] = [
+		{ id: "waiting", label: "@waiting", color: "amber" },
+	];
+	const onEditLabel = vi.fn();
+	const { rerender } = render(<Sidebar {...props} labels={labels} />);
+
+	expect(screen.getByText("@waiting")).toBeTruthy();
+	expect(screen.queryByRole("link", { name: "@waiting" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "@waiting" })).toBeNull();
+
+	rerender(<Sidebar {...props} labels={labels} onEditLabel={onEditLabel} />);
+	fireEvent.click(screen.getByRole("button", { name: "@waiting" }));
+	expect(onEditLabel.mock.calls).toEqual([["waiting"]]);
+});
+
+test("REQ-004 with wordmarkHeading the wordmark is the level-1 heading WAW Tasks", () => {
+	const { rerender } = render(<Sidebar {...props} />);
+	expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+
+	rerender(<Sidebar {...props} wordmarkHeading />);
+	expect(
+		screen.getByRole("heading", { level: 1, name: "WAW Tasks" }),
+	).toBeTruthy();
+});
+
+test("REQ-004 the sidebar root is not a complementary landmark", () => {
+	render(<Sidebar {...props} />);
+
+	expect(screen.queryByRole("complementary")).toBeNull();
+	expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeTruthy();
 });

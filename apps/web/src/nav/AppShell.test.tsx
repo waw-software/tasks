@@ -1,0 +1,374 @@
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import type {
+	ConnectionView,
+	ConnectResult,
+	PairingBridge,
+	ProjectsBridge,
+	TaskDetailBridge,
+	TasksBridge,
+	WebConnectAdapter,
+} from "@waw/api-contract/connect";
+import type { ProjectListView } from "@waw/api-contract/today";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { ConnectFlow } from "../connect/ConnectFlow.tsx";
+import { galleryLabels } from "../task-detail/task-detail-fixtures.ts";
+import {
+	FIXTURE_DATE,
+	fixtureTask,
+	galleryProjectList,
+	PROJECT_IDS,
+	projectsData,
+} from "../today/today-fixtures.ts";
+import { AppShell, type AppShellProps } from "./AppShell.tsx";
+
+// jsdom has no AnimationEvent, and without it React DOM listens only for the
+// webkit-prefixed name. Defined before React DOM loads, as in a browser.
+vi.hoisted(() => {
+	Object.assign(window, { AnimationEvent: class extends Event {} });
+});
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	window.location.hash = "";
+});
+
+// Answers the "(width < Npx)" queries as a viewport of the given width would.
+function stubViewport(width: number) {
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: width < Number(/\d+/.exec(query)?.[0]),
+		addEventListener: () => {},
+		removeEventListener: () => {},
+	}));
+}
+
+const STATUS = "home-server · connected";
+
+type ListReply = Awaited<ReturnType<ProjectsBridge["list"]>>;
+
+function ok<T>(value: T): ConnectResult<T> {
+	return { ok: true, value };
+}
+
+function fakeProjects(list: ProjectsBridge["list"]): ProjectsBridge {
+	const unscripted = () => Promise.reject(new Error("unscripted"));
+	return {
+		list,
+		sections: unscripted,
+		tasks: unscripted,
+		cascade: unscripted,
+		inbox: unscripted,
+		create: unscripted,
+		update: unscripted,
+		remove: unscripted,
+		createSection: unscripted,
+		renameSection: unscripted,
+		removeSection: unscripted,
+		move: unscripted,
+		updateLabel: unscripted,
+		removeLabel: unscripted,
+	};
+}
+
+/** `list` answers its replies in order, then repeats the last one. */
+function scriptedList(...replies: ListReply[]) {
+	let next = 0;
+	return vi.fn<ProjectsBridge["list"]>(async () => {
+		const reply = replies[Math.min(next, replies.length - 1)];
+		next += 1;
+		if (reply === undefined) throw new Error("no reply scripted");
+		return reply;
+	});
+}
+
+const never = () => new Promise<never>(() => {});
+
+function fakeTasks(): TasksBridge {
+	return {
+		today: async (query) => ok({ ...projectsData, date: query.date }),
+		setCompleted: async (id) =>
+			ok(
+				fixtureTask({
+					id,
+					title: "Pay rent",
+					completedAt: "2026-11-22T10:00:00.000Z",
+				}),
+			),
+		parse: never,
+		cancelParse: async () => {},
+		create: never,
+	};
+}
+
+function fakeDetail(): TaskDetailBridge {
+	return {
+		get: never,
+		update: never,
+		remove: never,
+		complete: never,
+		addSubtask: never,
+		labels: async () => ok(galleryLabels),
+		createLabel: never,
+	};
+}
+
+function props(
+	list: ProjectsBridge["list"],
+	extra: Partial<AppShellProps> = {},
+): AppShellProps {
+	const pairing: PairingBridge = { issue: never };
+	return {
+		tasks: fakeTasks(),
+		detail: { bridge: fakeDetail(), today: () => FIXTURE_DATE },
+		projects: fakeProjects(list),
+		host: "home-server",
+		today: () => FIXTURE_DATE,
+		hasCapability: () => true,
+		quickAdd: { requests: { subscribe: () => () => {} }, open: vi.fn() },
+		pairing,
+		onUnauthorized: async () => {},
+		onSignOut: vi.fn(),
+		signOutPending: false,
+		limited: false,
+		onCheckAgain: vi.fn(),
+		...extra,
+	};
+}
+
+async function show(all: AppShellProps) {
+	await act(async () => {
+		render(<AppShell {...all} />);
+	});
+}
+
+function names(elements: HTMLElement[]) {
+	return elements.map((element) => element.getAttribute("aria-label"));
+}
+
+test("REQ-004 AC-20 ≥700 px shows the sidebar with Inbox 3, Today 5, Home 5 … pinned first, Archived (1), the status 'home-server · connected'", async () => {
+	stubViewport(1440);
+	await show(props(scriptedList(ok(galleryProjectList))));
+
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(names(sidebar.getAllByRole("link"))).toEqual([
+		"Inbox, 3 tasks",
+		"Today, 5 tasks",
+		"Personal, 4 tasks",
+		"Home, 5 tasks",
+		"Garden, 1 task",
+		"Work, 9 tasks",
+	]);
+	expect(
+		sidebar.getByRole("link", { name: "Inbox, 3 tasks" }).getAttribute("href"),
+	).toBe("#/inbox");
+	expect(
+		sidebar
+			.getByRole("link", { name: "Today, 5 tasks" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	expect(
+		sidebar
+			.getByRole("link", { name: "Garden, 1 task" })
+			.getAttribute("data-depth"),
+	).toBe("1");
+	expect(
+		sidebar
+			.getByRole("link", { name: "Home, 5 tasks" })
+			.getAttribute("data-depth"),
+	).toBe("0");
+
+	const archived = screen.getByRole("button", { name: "Archived (1)" });
+	expect(archived.getAttribute("aria-expanded")).toBe("false");
+	fireEvent.click(archived);
+	expect(screen.getByRole("link", { name: "Old, 2 tasks" })).toBeTruthy();
+
+	expect(screen.getByRole("button", { name: STATUS })).toBeTruthy();
+	expect(screen.queryByText("Upcoming")).toBeNull();
+	expect(screen.queryByText("Filters")).toBeNull();
+	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+	expect(
+		screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent),
+	).toEqual(["WAW Tasks"]);
+	expect(screen.getAllByRole("main")).toHaveLength(1);
+	expect(screen.getByText("@money")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "@money" })).toBeNull();
+	expect(screen.queryByRole("link", { name: "@money" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+});
+
+test("REQ-004 AC-20 <700 px shows a tab bar with exactly Today and Browse", async () => {
+	stubViewport(390);
+	await show(props(scriptedList(ok(galleryProjectList))));
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Browse"]);
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+	expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
+	expect(
+		screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent),
+	).toEqual(["WAW Tasks"]);
+
+	await act(async () => {
+		fireEvent.click(within(main).getByRole("button", { name: "Browse" }));
+	});
+
+	expect(window.location.hash).toBe("#/browse");
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Browse" }),
+	).toBeTruthy();
+	expect(await screen.findByRole("button", { name: STATUS })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+});
+
+test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => {
+	stubViewport(1440);
+	const all = props(scriptedList(ok(galleryProjectList)));
+	await show(all);
+
+	const status = screen.getByRole("button", { name: STATUS });
+	expect(status.getAttribute("aria-expanded")).toBe("false");
+	fireEvent.click(status);
+
+	expect(status.getAttribute("aria-expanded")).toBe("true");
+	expect(screen.getByRole("button", { name: "Pair a phone" })).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+	expect(all.onSignOut).toHaveBeenCalledTimes(1);
+	cleanup();
+
+	await show(props(scriptedList(ok(galleryProjectList)), { pairing: null }));
+	fireEvent.click(screen.getByRole("button", { name: STATUS }));
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
+});
+
+test("REQ-010 AC-34 without projects renders the M7 Shell with no sidebar, tab bar or hash change", async () => {
+	stubViewport(1440);
+	const origin = "https://tasks.example.com";
+	const view: ConnectionView = {
+		serverUrl: origin,
+		health: {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		},
+		persisted: true,
+		limitedAccepted: true,
+	};
+	const adapter: WebConnectAdapter = {
+		load: async () => ok(view),
+		submit: never,
+		recheck: never,
+		acknowledgeLimited: never,
+		signOut: never,
+	};
+	const calls: string[] = [];
+	const recording = fakeProjects(async () => {
+		calls.push("list");
+		return ok(galleryProjectList);
+	});
+	for (const name of Object.keys(recording)) {
+		const original = recording[name as keyof ProjectsBridge] as (
+			...args: never[]
+		) => unknown;
+		(recording as Record<string, unknown>)[name] = (...args: never[]) => {
+			calls.push(name);
+			return original(...args);
+		};
+	}
+
+	await act(async () => {
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={fakeTasks()}
+				taskDetail={null}
+				pairing={null}
+				projects={recording}
+			/>,
+		);
+	});
+
+	expect(
+		screen.getByRole("heading", { level: 1, name: "WAW Tasks" }),
+	).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
+	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+	});
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+	});
+
+	expect(window.location.hash).toBe("");
+	expect(calls).toEqual([]);
+});
+
+test("REQ-004 AC-20 an unreachable refresh shows 'not reachable'", async () => {
+	stubViewport(1440);
+	await show(props(scriptedList({ ok: false, error: "unreachable" })));
+
+	expect(screen.getByText("home-server · not reachable")).toBeTruthy();
+	expect(screen.queryByText(STATUS)).toBeNull();
+});
+
+test.each(["#/inbox", `#/project/${PROJECT_IDS.home}`])(
+	"REQ-004 #/inbox and #/project/<id> show Today until their views exist (D2): %s",
+	async (hash) => {
+		stubViewport(1440);
+		window.location.hash = hash;
+		await show(props(scriptedList(ok(galleryProjectList))));
+
+		expect(
+			screen.getByRole("heading", { level: 2, name: "Today" }),
+		).toBeTruthy();
+		expect(window.location.hash).toBe(hash);
+	},
+);
+
+test("REQ-004 AC-20 a completed Today task refreshes the counts", async () => {
+	stubViewport(1440);
+	const list = scriptedList(
+		ok(galleryProjectList),
+		ok({
+			...galleryProjectList,
+			counts: { inbox: 2, today: 5 },
+		} satisfies ProjectListView),
+	);
+	await show(props(list));
+	expect(screen.getByRole("link", { name: "Inbox, 3 tasks" })).toBeTruthy();
+	expect(list).toHaveBeenCalledTimes(1);
+
+	await act(async () => {
+		fireEvent.click(await screen.findByRole("checkbox", { name: "Pay rent" }));
+	});
+
+	expect(
+		await screen.findByRole("link", { name: "Inbox, 2 tasks" }),
+	).toBeTruthy();
+	expect(list).toHaveBeenCalledTimes(2);
+});

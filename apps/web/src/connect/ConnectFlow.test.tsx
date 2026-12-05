@@ -22,7 +22,11 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { samplePairingLink, samplePairingView } from "../pair/pair-fixtures.ts";
 import { PAIRING_ERROR_TEXT } from "../pair/usePairing.ts";
 import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
-import { fixtureTask, mixedData } from "../today/today-fixtures.ts";
+import {
+	fixtureTask,
+	galleryProjectList,
+	mixedData,
+} from "../today/today-fixtures.ts";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { createDesktopConnectAdapter, findDesktopTasks } from "./desktop.ts";
 
@@ -120,7 +124,14 @@ function deferred<T>() {
 
 async function open(adapter: WebConnectAdapter) {
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} tasks={null} />);
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={null}
+				projects={null}
+			/>,
+		);
 	});
 }
 
@@ -157,7 +168,14 @@ function fakeTasks(
 
 async function openWith(adapter: WebConnectAdapter, tasks: TasksBridge) {
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} tasks={tasks} />);
+		render(
+			<ConnectFlow
+				origin={origin}
+				adapter={adapter}
+				tasks={tasks}
+				projects={null}
+			/>,
+		);
 	});
 }
 
@@ -811,7 +829,7 @@ test("REQ-010 AC-34 the web flow reads Today from its own origin with the sessio
 	const { adapter } = fakeAdapter({ load: [ok(connection())] });
 
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} />);
+		render(<ConnectFlow origin={origin} adapter={adapter} projects={null} />);
 	});
 
 	expect(todayHeading()).not.toBeNull();
@@ -963,6 +981,7 @@ async function openQuick(
 				origin={origin}
 				adapter={adapter}
 				tasks={tasks}
+				projects={null}
 				{...(quickAddRequests === undefined ? {} : { quickAddRequests })}
 			/>,
 		);
@@ -1380,6 +1399,7 @@ async function openPairing(
 				origin={origin}
 				adapter={adapter}
 				tasks={null}
+				projects={null}
 				pairing={pairing}
 			/>,
 		);
@@ -1413,6 +1433,7 @@ test("REQ-007 AC-28 the shell offers Pair a phone before Add task and Sign out w
 				origin={origin}
 				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
 				tasks={fakeQuickAddTasks().tasks}
+				projects={null}
 				pairing={bridge}
 			/>,
 		);
@@ -1537,7 +1558,7 @@ test("REQ-007 AC-28 web: Pair a phone posts to its own origin with the session c
 	});
 	const { adapter } = fakeAdapter({ load: [ok(connection())] });
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} />);
+		render(<ConnectFlow origin={origin} adapter={adapter} projects={null} />);
 	});
 
 	await press("Pair a phone");
@@ -1659,7 +1680,7 @@ test("REQ-010 AC-34 without task-detail rows have no open button and no detail r
 		load: [ok(connection(["connect", "today", "quick-add"], true))],
 	});
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} />);
+		render(<ConnectFlow origin={origin} adapter={adapter} projects={null} />);
 	});
 
 	expect(
@@ -1676,7 +1697,7 @@ test("REQ-010 AC-34 without task-detail rows have no open button and no detail r
 	// The same flow with the default capabilities, which list task-detail, opens a row.
 	const { adapter: current } = fakeAdapter({ load: [ok(connection())] });
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={current} />);
+		render(<ConnectFlow origin={origin} adapter={current} projects={null} />);
 	});
 
 	expect(await screen.findByRole("button", { name: "Pay rent" })).toBeDefined();
@@ -1686,7 +1707,7 @@ test("REQ-003 with task-detail the web flow opens a row through its own origin",
 	const requests = stubOriginFetch();
 	const { adapter } = fakeAdapter({ load: [ok(connection())] });
 	await act(async () => {
-		render(<ConnectFlow origin={origin} adapter={adapter} />);
+		render(<ConnectFlow origin={origin} adapter={adapter} projects={null} />);
 	});
 	expect(requests.some(({ url }) => detailRequest.test(url))).toBe(false);
 
@@ -1749,6 +1770,7 @@ test("REQ-003 an explicit taskDetail null turns the detail off", async () => {
 				origin={origin}
 				adapter={adapter}
 				tasks={fakeTasks().tasks}
+				projects={null}
 				taskDetail={null}
 			/>,
 		);
@@ -1765,9 +1787,100 @@ test("REQ-003 an explicit taskDetail null turns the detail off", async () => {
 				origin={origin}
 				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
 				tasks={fakeTasks().tasks}
+				projects={null}
 			/>,
 		);
 	});
 
 	expect(button("Pay rent")).not.toBeNull();
+});
+
+test("REQ-004 AC-20 with projects the web flow renders the sidebar and reads /projects from its own origin", async () => {
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		const { pathname, searchParams } = new URL(url);
+		if (pathname === "/today") {
+			return new Response(
+				JSON.stringify({ ...mixedData, date: searchParams.get("date") }),
+				{ status: 200 },
+			);
+		}
+		if (pathname === "/projects") {
+			return new Response(JSON.stringify(galleryProjectList), { status: 200 });
+		}
+		return new Response("[]", { status: 200 });
+	});
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+
+	expect(
+		await screen.findByRole("navigation", { name: "Sidebar" }),
+	).toBeDefined();
+	expect(
+		await screen.findByRole("link", { name: "Inbox, 3 tasks" }),
+	).toBeDefined();
+	const request = requests.find(({ url }) =>
+		url.startsWith(`${origin}/projects?date=`),
+	);
+	expect(request?.init.credentials).toBe("same-origin");
+	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+});
+
+function fakeProjectsPreload(omit?: string) {
+	const never = () => new Promise<never>(() => {});
+	const preload: Record<string, unknown> = {
+		list: async () => ok(galleryProjectList),
+		sections: never,
+		tasks: never,
+		cascade: never,
+		inbox: never,
+		create: never,
+		update: never,
+		remove: never,
+		createSection: never,
+		renameSection: never,
+		removeSection: never,
+		move: never,
+		updateLabel: never,
+		removeLabel: never,
+	};
+	if (omit !== undefined) delete preload[omit];
+	return preload;
+}
+
+test("REQ-004 desktop: a complete projects preload gives the sidebar, an incomplete one the M7 shell", async () => {
+	vi.stubGlobal("wawDesktop", { projects: fakeProjectsPreload() });
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeTasks().tasks}
+			/>,
+		);
+	});
+
+	expect(
+		await screen.findByRole("navigation", { name: "Sidebar" }),
+	).toBeDefined();
+	cleanup();
+
+	vi.stubGlobal("wawDesktop", { projects: fakeProjectsPreload("removeLabel") });
+	await act(async () => {
+		render(
+			<ConnectFlow
+				adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+				probe={probe}
+				tasks={fakeTasks().tasks}
+			/>,
+		);
+	});
+
+	expect(heading()).toBe("WAW Tasks");
+	expect(button("Sign out")).not.toBeNull();
+	expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
 });

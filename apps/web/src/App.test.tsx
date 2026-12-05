@@ -344,6 +344,55 @@ test.each([
 	},
 );
 
+test.each([
+	[
+		"#/gallery/main",
+		1440,
+		() => screen.getByRole("navigation", { name: "Sidebar" }),
+	],
+	[
+		"#/gallery/today-tabs",
+		390,
+		() => screen.getByRole("navigation", { name: "Main" }),
+	],
+	[
+		"#/gallery/browse",
+		390,
+		() => screen.getByRole("heading", { level: 2, name: "Browse" }),
+	],
+	[
+		"#/gallery/status-menu",
+		1440,
+		() => screen.getByRole("button", { name: "Pair a phone" }),
+	],
+])(
+	"REQ-004 the main, today-tabs, browse and status-menu gallery routes open only in a gallery build: %s",
+	(hash, width, expected) => {
+		const fetchStub = vi.fn();
+		vi.stubGlobal("fetch", fetchStub);
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: width < Number(/\d+/.exec(query)?.[0]),
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		}));
+		vi.stubEnv("DEV", false);
+		vi.stubEnv("VITE_WAW_GALLERY", undefined);
+		window.location.hash = hash;
+
+		render(<App />);
+		expect(levelOneHeading()).toBe("WAW Tasks");
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(screen.queryByRole("navigation")).toBeNull();
+		cleanup();
+
+		vi.stubEnv("VITE_WAW_GALLERY", "1");
+
+		render(<App />);
+		expect(expected()).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
 test("REQ-007 AC-28 the shell gallery shows the signed-in top bar with Pair a phone, Add task and Sign out", async () => {
 	const fetch = vi.fn();
 	vi.stubGlobal("fetch", fetch);

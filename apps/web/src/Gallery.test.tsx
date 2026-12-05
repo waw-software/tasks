@@ -384,7 +384,10 @@ test("REQ-004 AC-20 presentation: wide navigation shows the sidebar", () => {
 		"#/gallery",
 	);
 	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
-	const sidebar = within(screen.getByRole("complementary"));
+	const sidebar = within(
+		screen.getByRole("navigation", { name: "Sidebar" })
+			.parentElement as HTMLElement,
+	);
 	for (const name of [
 		"Inbox, 3 tasks",
 		"Today, 5 tasks",
@@ -648,6 +651,64 @@ test("gallery priority-labels at 390", () => {
 	expect(screen.getByRole("button", { name: "New label" })).toBeDefined();
 	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
 	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+});
+
+test("REQ-004 AC-20 #/gallery/main at 1440: sidebar, Today with project markers, h1 WAW Tasks", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/main", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	const sidebar = within(
+		await screen.findByRole("navigation", { name: "Sidebar" }),
+	);
+	expect(
+		await sidebar.findByRole("link", { name: "Inbox, 3 tasks" }),
+	).toBeDefined();
+	expect(sidebar.getByRole("button", { name: "New project" })).toBeDefined();
+	expect(heading(2, "Today")).toBeDefined();
+	const project = (await screen.findByRole("checkbox", { name: "Pay rent" }))
+		.closest('[data-part="row"]')
+		?.querySelector('[data-part="project"]');
+	expect(project?.textContent).toBe("Home");
+	expect(
+		project?.querySelector("[data-color]")?.getAttribute("data-color"),
+	).toBe("red");
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today and Browse with Add task", () => {
+	const fetchStub = openGalleryRoute("#/gallery/today-tabs", 390);
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Browse"]);
+	expect(screen.getByRole("button", { name: "Add task" })).toBeDefined();
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Today")).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/browse at 390: Browse with home-server · connected", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/browse", 390);
+
+	expect(heading(2, "Browse")).toBeDefined();
+	expect(
+		await screen.findByRole("button", { name: "home-server · connected" }),
+	).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/status-menu at 1440: the status popover is open with Pair a phone and Sign out", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/status-menu", 1440);
+
+	const status = await screen.findByRole("button", {
+		name: "home-server · connected",
+	});
+	expect(status.getAttribute("aria-expanded")).toBe("true");
+	expect(screen.getByRole("button", { name: "Pair a phone" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
 });
 
 test("the M7 picker routes open only in a gallery build", () => {
