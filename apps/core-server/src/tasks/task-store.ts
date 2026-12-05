@@ -4,16 +4,19 @@ import {
 	type Label,
 	labelKey,
 	mergeLabelNames,
+	type ProjectColorName,
+	type ProjectRef,
 	SUBTASKS_MAX,
 	type Task,
 	type TaskDetail,
 } from "@waw/api-contract";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AppDb } from "../auth/device-store.ts";
-import { labels, taskLabels, tasks } from "../db/schema.ts";
+import { labels, projects, sections, taskLabels, tasks } from "../db/schema.ts";
 import { firstOccurrence } from "../quick-add/recurrence.ts";
 import { type AppTx, ensureLabels } from "./labels-store.ts";
 import { nextOccurrence } from "./next-occurrence.ts";
+import { lockProjectsShare } from "./project-store.ts";
 
 export type { AppTx } from "./labels-store.ts";
 
@@ -21,6 +24,7 @@ export type TaskRow = typeof tasks.$inferSelect;
 export type TaskExtras = {
 	labels: Label[];
 	subtasks: { done: number; total: number };
+	project?: ProjectRef | null;
 };
 
 export type NewTask = {
@@ -35,6 +39,8 @@ export type NewTaskFull = NewTask & {
 	description: string | null;
 	labels: string[];
 	parentId: string | null;
+	projectId?: string | null;
+	sectionId?: string | null;
 };
 
 export type TaskChanges = Partial<{
@@ -45,6 +51,8 @@ export type TaskChanges = Partial<{
 	recurrence: string | null;
 	priority: 1 | 2 | 3 | 4;
 	labels: string[];
+	projectId: string | null;
+	sectionId: string | null;
 }>;
 
 export type StoreRefusal = {
@@ -57,7 +65,11 @@ export type StoreRefusal = {
 		| "too-many-labels"
 		| "time-needs-date"
 		| "recurrence-needs-date"
-		| "rule-has-no-date";
+		| "rule-has-no-date"
+		| "project-missing"
+		| "section-missing"
+		| "section-needs-project"
+		| "conflict";
 	field?: string;
 };
 
@@ -65,6 +77,55 @@ export type StoreRefusal = {
 class StoreError extends Error {}
 
 class RuleHasNoDate extends Error {}
+
+/** A refusal raised inside a transaction so that it rolls back; the caller turns it back into the return value. */
+export class Refused extends Error {
+	readonly refusal: StoreRefusal;
+	constructor(refusal: StoreRefusal) {
+		super(refusal.refused);
+		this.refusal = refusal;
+	}
+}
+
+/** The project of a task changed between the unlocked read and the lock; the transaction is retried once. */
+export class ProjectChanged extends Error {}
+
+export class TaskConflict extends StoreError {
+	readonly statusCode = 409;
+	constructor() {
+		super("conflict");
+	}
+}
+
+export async function retryOnProjectChange<T>(
+	attempt: () => Promise<T>,
+): Promise<T | { refused: "conflict" }> {
+	try {
+		return await attempt();
+	} catch (error) {
+		if (!(error instanceof ProjectChanged)) {
+			throw error;
+		}
+	}
+	try {
+		return await attempt();
+	} catch (error) {
+		if (error instanceof ProjectChanged) {
+			return { refused: "conflict" };
+		}
+		throw error;
+	}
+}
+
+export function refusalOf(error: unknown): StoreRefusal {
+	if (error instanceof Refused) {
+		return error.refusal;
+	}
+	if (error instanceof RuleHasNoDate) {
+		return { refused: "rule-has-no-date", field: "recurrence" };
+	}
+	return hideQuery(error);
+}
 
 // Drizzle puts the query parameters, the title among them, into its error message.
 // Only the driver's error code is kept, so no title reaches a log or a response.
@@ -95,9 +156,62 @@ export function toTask(row: TaskRow, extras?: TaskExtras): Task {
 		parentId: row.parentId ?? null,
 		labels: extras?.labels ?? [],
 		subtasks: extras?.subtasks ?? { done: 0, total: 0 },
-		project: null,
-		sectionId: null,
+		project: extras?.project ?? null,
+		sectionId: row.sectionId ?? null,
 	};
+}
+
+export async function projectRefsOf(
+	q: AppDb | AppTx,
+	ids: string[],
+): Promise<Map<string, ProjectRef>> {
+	const result = new Map<string, ProjectRef>();
+	if (ids.length === 0) {
+		return result;
+	}
+	const rows = await q
+		.select({
+			taskId: tasks.id,
+			id: projects.id,
+			name: projects.name,
+			color: projects.color,
+		})
+		.from(projects)
+		.innerJoin(tasks, eq(tasks.projectId, projects.id))
+		.where(and(inArray(tasks.id, ids), isNull(projects.deletedAt)));
+	for (const { taskId, id, name, color } of rows) {
+		result.set(taskId, { id, name, color: color as ProjectColorName });
+	}
+	return result;
+}
+
+export async function readLiveTask(
+	q: AppDb | AppTx,
+	id: string,
+): Promise<TaskRow | null> {
+	const [row] = await q
+		.select()
+		.from(tasks)
+		.where(and(eq(tasks.id, id), isNull(tasks.deletedAt)));
+	return row ?? null;
+}
+
+export async function liveSectionOf(
+	tx: AppTx,
+	sectionId: string,
+	projectId: string,
+): Promise<boolean> {
+	const [found] = await tx
+		.select({ id: sections.id })
+		.from(sections)
+		.where(
+			and(
+				eq(sections.id, idKey(sectionId)),
+				eq(sections.projectId, projectId),
+				isNull(sections.deletedAt),
+			),
+		);
+	return found !== undefined;
 }
 
 // The routes accept upper-case UUIDs; Postgres returns them in lower case.
@@ -222,12 +336,28 @@ async function detailOf(
 	row: TaskRow,
 	today: string,
 ): Promise<TaskDetail> {
+	const refs = row.projectId
+		? await projectRefsOf(q, [row.id])
+		: new Map<string, ProjectRef>();
+	let section: { id: string; name: string } | null = null;
+	if (row.sectionId) {
+		const [found] = await q
+			.select({ id: sections.id, name: sections.name })
+			.from(sections)
+			.where(and(eq(sections.id, row.sectionId), isNull(sections.deletedAt)));
+		section = found ?? null;
+	}
+	const project = refs.get(row.id) ?? null;
 	if (row.parentId !== null) {
 		return {
-			...toTask(row),
+			...toTask(row, {
+				labels: [],
+				subtasks: { done: 0, total: 0 },
+				project,
+			}),
 			subtaskItems: [],
 			nextDueDate: null,
-			section: null,
+			section,
 		};
 	}
 	const [labelMap, countMap, items] = await Promise.all([
@@ -263,6 +393,7 @@ async function detailOf(
 		...toTask(row, {
 			labels: labelMap.get(row.id) ?? [],
 			subtasks: countMap.get(row.id) ?? { done: 0, total: 0 },
+			project,
 		}),
 		subtaskItems: items.map((item) => ({
 			id: item.id,
@@ -271,7 +402,7 @@ async function detailOf(
 			createdAt: item.createdAt.toISOString(),
 		})),
 		nextDueDate,
-		section: null,
+		section,
 	};
 }
 
@@ -340,28 +471,68 @@ export async function createTaskFull(
 				["dueTime", input.dueTime !== null],
 				["recurrence", input.recurrence !== null],
 				["priority", input.priority !== 4],
+				[
+					"projectId",
+					input.projectId !== undefined && input.projectId !== null,
+				],
+				[
+					"sectionId",
+					input.sectionId !== undefined && input.sectionId !== null,
+				],
 			] as const
 		).find(([, set]) => set)?.[0];
 		if (field !== undefined) {
 			return { refused: "subtask-field", field };
 		}
+	} else if (
+		input.sectionId !== undefined &&
+		input.sectionId !== null &&
+		(input.projectId === undefined || input.projectId === null)
+	) {
+		return { refused: "section-needs-project" };
 	}
 	if (mergeLabelNames(input.labels).length > LABELS_PER_TASK_MAX) {
 		return { refused: "too-many-labels", field: "labels" };
 	}
 	const parentId = input.parentId === null ? null : idKey(input.parentId);
-	return db
-		.transaction(async (tx): Promise<Task | StoreRefusal> => {
+	return retryOnProjectChange(() =>
+		db.transaction(async (tx): Promise<Task> => {
 			let position: number | undefined;
 			let parent: TaskRow | null = null;
+			let projectId: string | null = null;
+			let sectionId: string | null = null;
+			let project: ProjectRef | null = null;
 			if (parentId !== null) {
+				const seen = await readLiveTask(tx, parentId);
+				if (!seen) {
+					throw new Refused({ refused: "parent-missing" });
+				}
+				if (seen.parentId !== null) {
+					throw new Refused({ refused: "parent-is-subtask" });
+				}
+				const locked = seen.projectId
+					? await lockProjectsShare(tx, [seen.projectId])
+					: new Map<string, typeof projects.$inferSelect>();
 				parent = await lockTopLevel(tx, parentId);
 				if (!parent) {
-					return { refused: "parent-missing" };
+					throw new Refused({ refused: "parent-missing" });
 				}
 				if (parent.id !== parentId) {
-					return { refused: "parent-is-subtask" };
+					throw new Refused({ refused: "parent-is-subtask" });
 				}
+				if ((parent.projectId ?? null) !== (seen.projectId ?? null)) {
+					throw new ProjectChanged();
+				}
+				projectId = parent.projectId ?? null;
+				sectionId = parent.sectionId ?? null;
+				const lockedProject = projectId ? locked.get(idKey(projectId)) : null;
+				project = lockedProject
+					? {
+							id: lockedProject.id,
+							name: lockedProject.name,
+							color: lockedProject.color as ProjectColorName,
+						}
+					: null;
 				const [slots] = await tx
 					.select({
 						live: sql<number>`count(*) filter (where ${tasks.deletedAt} is null)`.mapWith(
@@ -374,13 +545,36 @@ export async function createTaskFull(
 					.from(tasks)
 					.where(eq(tasks.parentId, parent.id));
 				if ((slots?.live ?? 0) >= SUBTASKS_MAX) {
-					return { refused: "too-many-subtasks" };
+					throw new Refused({ refused: "too-many-subtasks" });
 				}
 				position = (slots?.last ?? 0) + 1;
+			} else if (input.projectId !== undefined && input.projectId !== null) {
+				const locked = await lockProjectsShare(tx, [input.projectId]);
+				const found = locked.get(idKey(input.projectId));
+				if (!found || found.archivedAt !== null) {
+					throw new Refused({ refused: "project-missing" });
+				}
+				if (
+					input.sectionId !== undefined &&
+					input.sectionId !== null &&
+					!(await liveSectionOf(tx, input.sectionId, found.id))
+				) {
+					throw new Refused({ refused: "section-missing" });
+				}
+				projectId = found.id;
+				sectionId =
+					input.sectionId !== undefined && input.sectionId !== null
+						? idKey(input.sectionId)
+						: null;
+				project = {
+					id: found.id,
+					name: found.name,
+					color: found.color as ProjectColorName,
+				};
 			}
 			const ensured = await ensureLabels(tx, input.labels);
 			if ("refused" in ensured) {
-				return { refused: "too-many-labels", field: "labels" };
+				throw new Refused({ refused: "too-many-labels", field: "labels" });
 			}
 			const newId = randomUUID();
 			const [row] = await tx
@@ -394,6 +588,8 @@ export async function createTaskFull(
 					recurrence: input.recurrence,
 					description: input.description,
 					parentId,
+					...(projectId !== null && { projectId }),
+					...(sectionId !== null && { sectionId }),
 					...(position !== undefined && { position }),
 					recurrenceAnchor: input.recurrence ? input.dueDate : null,
 				})
@@ -408,9 +604,12 @@ export async function createTaskFull(
 			return toTask(row, {
 				labels: [...ensured].sort(byLabelKey),
 				subtasks: { done: 0, total: 0 },
+				project,
 			});
-		})
-		.catch(hideQuery);
+		}),
+	)
+		.then((result) => result)
+		.catch(refusalOf);
 }
 
 export async function updateTask(

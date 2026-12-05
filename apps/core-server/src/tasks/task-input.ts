@@ -208,7 +208,7 @@ export type RefusalReply =
 	| { status: 404; body: { error: "not_found" } }
 	| {
 			status: 409;
-			body: { error: "too_many_subtasks" | "too_many_labels" };
+			body: { error: "too_many_subtasks" | "too_many_labels" | "conflict" };
 	  };
 
 export function refusalReply(refusal: StoreRefusal): RefusalReply {
@@ -229,6 +229,14 @@ export function refusalReply(refusal: StoreRefusal): RefusalReply {
 			return bad("body/dueTime must not be set without body/dueDate");
 		case "recurrence-needs-date":
 			return bad("body/recurrence must not be set without body/dueDate");
+		case "project-missing":
+			return bad("body/projectId must name a live project");
+		case "section-missing":
+			return bad("body/sectionId must name a section of the project");
+		case "section-needs-project":
+			return bad("body/sectionId must not be set without body/projectId");
+		case "conflict":
+			return { status: 409, body: { error: "conflict" } };
 		case "rule-has-no-date":
 			return bad(
 				"body/recurrence has no date between body/dueDate and 9999-12-31",
