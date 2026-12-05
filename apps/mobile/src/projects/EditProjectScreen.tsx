@@ -12,7 +12,7 @@ import {
 	parentOptions,
 } from "@waw/api-contract/today";
 import { type ProjectColor, theme } from "@waw/design-tokens";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { SAVE_ERROR_TEXT } from "../task-detail/useTaskDetail";
@@ -71,6 +71,13 @@ export function EditProjectScreen(
 	const [pending, setPending] = useState(false);
 	const [nameError, setNameError] = useState<string | undefined>();
 	const [failed, setFailed] = useState<string | null>(null);
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	const hasKids =
 		project !== null &&
@@ -98,8 +105,10 @@ export function EditProjectScreen(
 		} catch {
 			result = { ok: false, error: "invalid-response" };
 		}
-		setPending(false);
 		p.onChanged();
+		// Back left the screen while the request ran: refresh only.
+		if (!mounted.current) return result.ok;
+		setPending(false);
 		if (result.ok) {
 			p.onSaved();
 			return true;

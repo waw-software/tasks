@@ -278,6 +278,30 @@ test("REQ-002 Save is disabled with its label while saving", async () => {
 	await waitFor(() => expect(props.onSaved).toHaveBeenCalledTimes(1));
 });
 
+test("REQ-002 a save that answers after Back refreshes without navigating", async () => {
+	const { update, props } = editing(home);
+	let answer: (result: Reply<ProjectView>) => void = () => {};
+	update.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+	);
+	const view = await render(<EditProjectScreen {...props} />);
+
+	await fireEvent.changeText(nameField(), "House");
+	await fireEvent.press(button("Save"));
+	await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+
+	await view.unmount();
+	await act(async () => {
+		answer({ ok: true, value: home });
+	});
+
+	expect(props.onChanged).toHaveBeenCalledTimes(1);
+	expect(props.onSaved).not.toHaveBeenCalled();
+});
+
 test("REQ-002 a blank name shows 'Type a name for the project.' and sends nothing", async () => {
 	const { update, create, props } = editing(home);
 	await render(<EditProjectScreen {...props} />);
