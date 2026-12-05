@@ -195,7 +195,6 @@ const styles = StyleSheet.create({
 	content: {
 		gap: theme.space.sidebarGroupGap,
 		paddingTop: theme.space.sidebarBlock,
-		paddingHorizontal: theme.space.tabInline + theme.space.segmentIconGap,
 		paddingBottom: theme.space.detailBottom,
 	},
 	title: {

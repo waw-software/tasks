@@ -203,7 +203,6 @@ const styles = StyleSheet.create({
 	screen: { flex: 1, backgroundColor: theme.color.bg },
 	content: {
 		gap: theme.space.overlayGap,
-		paddingHorizontal: 20,
 		paddingBottom: theme.space.navigationBottom,
 	},
 	header: { flexDirection: "row", alignItems: "center", gap: 4 },
