@@ -65,6 +65,9 @@ const plainDetail = {
 	subtasks: { done: 0, total: 0 },
 	subtaskItems: [],
 	nextDueDate: null,
+	project: null,
+	sectionId: null,
+	section: null,
 };
 
 const camel = (column: string) =>

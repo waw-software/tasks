@@ -338,6 +338,8 @@ describe("task write routes", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(inserted[0]).toEqual({
@@ -936,6 +938,8 @@ describe("task write routes", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 		expect(inserted[0]).toEqual({
 			id: expect.any(String),
@@ -975,7 +979,24 @@ describe("task write routes", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
+	});
+
+	it("REQ-005 POST /tasks answers project null and sectionId null", async () => {
+		const { db } = fakeDb();
+
+		const res = await post(await start(db), "/tasks", bearer, {
+			title: "Buy milk",
+		});
+
+		expect(res.statusCode).toBe(201);
+		const body = res.json();
+		expect("project" in body).toBe(true);
+		expect("sectionId" in body).toBe(true);
+		expect(body.project).toBeNull();
+		expect(body.sectionId).toBeNull();
 	});
 
 	it("REQ-005 complete and uncomplete answer the four default keys", async () => {

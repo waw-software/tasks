@@ -190,6 +190,7 @@ describe("labels store", () => {
 				name: "Home",
 				color: "green",
 				openTasks: "2",
+				tasks: "2",
 			},
 		]);
 		const result = await listLabels(db);
@@ -205,6 +206,7 @@ describe("labels store", () => {
 				name: "Home",
 				color: "green",
 				openTasks: 2,
+				tasks: 2,
 			},
 		]);
 	});
