@@ -6,9 +6,10 @@ export type TabBarProps = {
 	activeTab: TabId;
 	onTabChange: (tab: TabId) => void;
 	onAdd?: () => void;
+	tabs?: readonly TabId[];
 };
 
-const tabs: readonly { id: TabId; label: string; path: string }[] = [
+const allTabs: readonly { id: TabId; label: string; path: string }[] = [
 	{
 		id: "today",
 		label: "Today",
@@ -61,7 +62,10 @@ export function TabBar({
 	activeTab,
 	onTabChange,
 	onAdd,
+	tabs,
 }: TabBarProps): React.JSX.Element {
+	const shown = tabs ?? allTabs.map((tab) => tab.id);
+	const visibleTabs = allTabs.filter((tab) => shown.includes(tab.id));
 	return (
 		<div
 			style={{
@@ -110,14 +114,14 @@ export function TabBar({
 				aria-label="Main"
 				style={{
 					display: "grid",
-					gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+					gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
 					padding: `${theme.space.tabTop}px ${theme.space.tabInline}px 0`,
 					borderTop: `${theme.size.controlBorder}px solid ${theme.color.divider}`,
 					backgroundColor: theme.color.bg,
 					pointerEvents: "auto",
 				}}
 			>
-				{tabs.map(({ id, label, path }) => {
+				{visibleTabs.map(({ id, label, path }) => {
 					const current = id === activeTab;
 					return (
 						<button

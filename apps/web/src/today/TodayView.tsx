@@ -214,6 +214,9 @@ function Lists({
 				color: label.color,
 			})),
 			...(subtasks !== undefined && subtasks.total > 0 ? { subtasks } : {}),
+			...(task.project
+				? { project: { name: task.project.name, color: task.project.color } }
+				: {}),
 			selected: task.id === openId,
 			...(onOpen ? { onOpen: () => onOpen(task.id) } : {}),
 		};

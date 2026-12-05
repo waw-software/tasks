@@ -1,5 +1,5 @@
 import { type LabelColor, type ProjectColor, theme } from "@waw/design-tokens";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "./Button.tsx";
 import { LabelChip } from "./LabelChip.tsx";
 import { ProjectMarker } from "./ProjectMarker.tsx";
@@ -13,19 +13,32 @@ export type SidebarLink = {
 	count?: number;
 };
 
+export type SidebarProjectLink = SidebarLink & {
+	color: ProjectColor;
+	depth?: 0 | 1;
+};
+
 export type SidebarProps = {
 	views: readonly SidebarLink[];
-	projects: readonly (SidebarLink & { color: ProjectColor })[];
-	labels: readonly (Omit<SidebarLink, "count"> & { color: LabelColor })[];
-	filters: readonly SidebarLink[];
+	projects: readonly SidebarProjectLink[];
+	archived?: readonly SidebarProjectLink[];
+	labels: readonly (Omit<SidebarLink, "count" | "href"> & {
+		href?: string;
+		color: LabelColor;
+	})[];
+	filters?: readonly SidebarLink[] | undefined;
 	activeId?: string;
 	serverStatus: {
 		label: string;
 		tone: "synced" | "offline" | "neutral";
 		href?: string;
+		onPress?: () => void;
+		expanded?: boolean;
 	};
+	wordmarkHeading?: boolean;
 	onAdd: () => void;
 	onNewProject?: () => void;
+	onEditLabel?: (id: string) => void;
 	onNavigate?: (id: string) => void;
 };
 
@@ -73,10 +86,12 @@ function NavLink({
 	activeId,
 	onNavigate,
 	style,
+	depth,
 	children,
 }: Navigation & {
 	link: SidebarLink;
 	style?: React.CSSProperties;
+	depth?: 0 | 1;
 	children: React.ReactNode;
 }): React.JSX.Element {
 	const current = link.id === activeId;
@@ -84,6 +99,7 @@ function NavLink({
 		<a
 			className="waw-sidebar-link"
 			href={link.href}
+			data-depth={depth}
 			aria-current={current ? "page" : undefined}
 			aria-label={countedName(link)}
 			onClick={(event) => {
@@ -163,7 +179,7 @@ function Group({
 	);
 }
 
-function Wordmark(): React.JSX.Element {
+function Wordmark({ heading }: { heading: boolean }): React.JSX.Element {
 	return (
 		<div
 			style={{
@@ -201,15 +217,27 @@ function Wordmark(): React.JSX.Element {
 					<path d="M20 6L9 17l-5-5" />
 				</svg>
 			</span>
-			<span
-				style={{
-					fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
-					fontSize: theme.type.sidebarWordmark,
-					fontWeight: theme.font.semibold,
-				}}
-			>
-				WAW Tasks
-			</span>
+			{heading ? (
+				<h1
+					style={{
+						margin: 0,
+						fontSize: theme.type.sidebarWordmark,
+						fontWeight: theme.font.semibold,
+					}}
+				>
+					WAW Tasks
+				</h1>
+			) : (
+				<span
+					style={{
+						fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
+						fontSize: theme.type.sidebarWordmark,
+						fontWeight: theme.font.semibold,
+					}}
+				>
+					WAW Tasks
+				</span>
+			)}
 		</div>
 	);
 }
@@ -218,6 +246,8 @@ function ServerStatus({
 	label,
 	tone,
 	href,
+	onPress,
+	expanded,
 }: SidebarProps["serverStatus"]): React.JSX.Element {
 	const style: React.CSSProperties = {
 		...rowStyle,
@@ -242,6 +272,28 @@ function ServerStatus({
 			<span>{label}</span>
 		</>
 	);
+	if (onPress) {
+		return (
+			<button
+				type="button"
+				className="waw-sidebar-link"
+				aria-expanded={expanded ?? false}
+				onClick={() => onPress()}
+				style={{
+					...style,
+					border: 0,
+					background: "transparent",
+					font: "inherit",
+					fontSize: theme.type.meta,
+					fontWeight: theme.font.medium,
+					textAlign: "start",
+					cursor: "pointer",
+				}}
+			>
+				{content}
+			</button>
+		);
+	}
 	if (href === undefined) {
 		return <div style={style}>{content}</div>;
 	}
@@ -255,15 +307,46 @@ function ServerStatus({
 export function Sidebar({
 	views,
 	projects,
+	archived,
 	labels,
 	filters,
 	activeId,
 	serverStatus,
+	wordmarkHeading,
 	onAdd,
 	onNewProject,
+	onEditLabel,
 	onNavigate,
 }: SidebarProps): React.JSX.Element {
+	const [archivedOpen, setArchivedOpen] = useState(false);
 	const navigation: Navigation = { activeId, onNavigate };
+	const projectRows = (links: readonly SidebarProjectLink[]) => (
+		<ul style={listStyle}>
+			{links.map((project) => {
+				const depth = project.depth ?? 0;
+				return (
+					<li key={project.id}>
+						<NavLink
+							{...navigation}
+							link={project}
+							depth={depth}
+							style={{
+								gap: theme.space.sidebarRowInline,
+								...(depth === 1
+									? {
+											paddingLeft: theme.space.sidebarRowInline * 2,
+										}
+									: {}),
+							}}
+						>
+							<ProjectMarker color={project.color} />
+							<RowContent link={project} />
+						</NavLink>
+					</li>
+				);
+			})}
+		</ul>
+	);
 	const rows = (links: readonly SidebarLink[]) => (
 		<ul style={listStyle}>
 			{links.map((link) => (
@@ -277,7 +360,7 @@ export function Sidebar({
 	);
 
 	return (
-		<aside
+		<div
 			style={
 				{
 					"--waw-bg-hover": theme.color.divider,
@@ -302,7 +385,7 @@ export function Sidebar({
 				} as React.CSSProperties
 			}
 		>
-			<Wordmark />
+			<Wordmark heading={wordmarkHeading ?? false} />
 			<div style={{ flexShrink: 0 }}>
 				<Button
 					label="Add task"
@@ -328,20 +411,32 @@ export function Sidebar({
 			>
 				<Group title="Views">{rows(views)}</Group>
 				<Group title="Projects">
-					<ul style={listStyle}>
-						{projects.map((project) => (
-							<li key={project.id}>
-								<NavLink
-									{...navigation}
-									link={project}
-									style={{ gap: theme.space.sidebarRowInline }}
-								>
-									<ProjectMarker color={project.color} />
-									<RowContent link={project} />
-								</NavLink>
-							</li>
-						))}
-					</ul>
+					{projectRows(projects)}
+					{archived?.length ? (
+						<>
+							<button
+								type="button"
+								className="waw-sidebar-link"
+								aria-expanded={archivedOpen}
+								onClick={() => setArchivedOpen((open) => !open)}
+								style={{
+									...rowStyle,
+									width: "100%",
+									border: 0,
+									background: "transparent",
+									font: "inherit",
+									fontSize: theme.type.meta,
+									fontWeight: theme.font.medium,
+									color: theme.color["ink-2"],
+									textAlign: "start",
+									cursor: "pointer",
+								}}
+							>
+								{`Archived (${archived.length})`}
+							</button>
+							{archivedOpen ? projectRows(archived) : null}
+						</>
+					) : null}
 					{onNewProject ? (
 						<Button
 							label="New project"
@@ -360,30 +455,62 @@ export function Sidebar({
 							gap: theme.space.sidebarChipGap,
 						}}
 					>
-						{labels.map((label) => (
-							<li key={label.id} style={{ maxWidth: "100%" }}>
-								<NavLink
-									{...navigation}
-									link={label}
-									style={{
-										justifyContent: "center",
-										minWidth: theme.size.touchTarget,
-										padding: `0 ${theme.space.sidebarChipGap}px`,
-									}}
-								>
-									<LabelChip
-										name={label.label}
-										color={label.color}
-										on="surface"
-									/>
-								</NavLink>
-							</li>
-						))}
+						{labels.map((label) => {
+							const chip = (
+								<LabelChip
+									name={label.label}
+									color={label.color}
+									on="surface"
+								/>
+							);
+							const chipStyle: React.CSSProperties = {
+								justifyContent: "center",
+								minWidth: theme.size.touchTarget,
+								padding: `0 ${theme.space.sidebarChipGap}px`,
+							};
+							let body = chip;
+							if (label.href !== undefined) {
+								body = (
+									<NavLink
+										{...navigation}
+										link={{ ...label, href: label.href }}
+										style={chipStyle}
+									>
+										{chip}
+									</NavLink>
+								);
+							} else if (onEditLabel) {
+								body = (
+									<button
+										type="button"
+										className="waw-sidebar-link"
+										onClick={() => onEditLabel(label.id)}
+										style={{
+											...rowStyle,
+											...chipStyle,
+											border: 0,
+											background: "transparent",
+											font: "inherit",
+											cursor: "pointer",
+										}}
+									>
+										{chip}
+									</button>
+								);
+							}
+							return (
+								<li key={label.id} style={{ maxWidth: "100%" }}>
+									{body}
+								</li>
+							);
+						})}
 					</ul>
 				</Group>
-				<Group title="Filters">{rows(filters)}</Group>
+				{filters === undefined ? null : (
+					<Group title="Filters">{rows(filters)}</Group>
+				)}
 			</nav>
 			<ServerStatus {...serverStatus} />
-		</aside>
+		</div>
 	);
 }
