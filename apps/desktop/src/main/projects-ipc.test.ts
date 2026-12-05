@@ -179,7 +179,7 @@ const BAD_NAMES: [string, unknown][] = [
 	["121 astral chars", "𝒜".repeat(121)],
 	["a control character", "a\u0007b"],
 	["a lone surrogate", "\uD800"],
-	["1025 units", "a".repeat(1025)],
+	["1025 units valid once trimmed", `${" ".repeat(1021)}Home`],
 	["a number", 1],
 	["null", null],
 ];
@@ -344,9 +344,30 @@ rows(
 	"to.sectionId",
 	BAD_IDS.map(([what, sectionId]) => [
 		what,
-		[ID, { projectId: null, sectionId }, DATE],
+		[ID, { projectId: ID_2, sectionId }, DATE],
 	]),
 );
+rows(CREATE, "input with an own __proto__ key on otherwise valid content", [
+	["", [JSON.parse('{"name":"Home","__proto__":{"pinned":true}}')]],
+]);
+rows(UPDATE, "patch with an own __proto__ key on otherwise valid content", [
+	["", [ID, JSON.parse('{"pinned":true,"__proto__":{"name":"x"}}')]],
+]);
+rows(
+	UPDATE_LABEL,
+	"patch with an own __proto__ key on otherwise valid content",
+	[["", [ID, JSON.parse('{"name":"money","__proto__":{"color":"red"}}')]]],
+);
+rows(MOVE, "to with an own __proto__ key on otherwise valid content", [
+	[
+		"",
+		[
+			ID,
+			JSON.parse('{"projectId":null,"sectionId":null,"__proto__":{}}'),
+			DATE,
+		],
+	],
+]);
 rows(MOVE, "to", [
 	["with a missing key", [ID, { projectId: ID_2 }, DATE]],
 	[
@@ -429,16 +450,25 @@ describe("registerProjectsHandlers", () => {
 		},
 	);
 
-	it("REQ-010 trust is checked before the argument count and before the payload is read", async () => {
-		const { invoke, log } = registered(false);
-		const { payload, reads } = inspected({ name: "Home" });
+	it.each([
+		[CREATE, (p: object) => [p], { name: "Home" }],
+		[UPDATE, (p: object) => [ID, p], { name: "Home" }],
+		[MOVE, (p: object) => [ID, p, DATE], { projectId: ID_2, sectionId: null }],
+		[UPDATE_LABEL, (p: object) => [ID, p], { name: "money" }],
+	] as const)(
+		"REQ-010 trust is checked before the argument count and before the payload is read: %s",
+		async (channel, build, content) => {
+			const { invoke, log } = registered(false);
+			const { payload, reads } = inspected({ ...content });
+			const args = build(payload);
 
-		await expectRefused(invoke(UPDATE, ID, payload), log);
-		await expectRefused(invoke(UPDATE, payload), log);
-		await expectRefused(invoke(UPDATE, ID, payload, "extra"), log);
+			await expectRefused(invoke(channel, ...args), log);
+			await expectRefused(invoke(channel, ...args.slice(1)), log);
+			await expectRefused(invoke(channel, ...args, "extra"), log);
 
-		expect(reads).toStrictEqual([]);
-	});
+			expect(reads).toStrictEqual([]);
+		},
+	);
 
 	it.each(MALFORMED)(
 		"REQ-010 every projects channel refuses malformed input (bad id, bad after, 121-char name, control char, bad colour, extra patch key, non-boolean pinned, bad date) with invalid-input: %s %s",
@@ -453,7 +483,7 @@ describe("registerProjectsHandlers", () => {
 		const { invoke, log } = registered(true);
 		const input = { name: "Home", color: "red", pinned: true };
 		const patch = { name: "Home", archived: true };
-		const to = { projectId: ID_2, sectionId: null };
+		const to = { projectId: ID_2, sectionId: ID };
 		const labelPatch = { name: "money", color: "violet" };
 		const calls: [string, unknown[], string][] = [
 			[LIST, [DATE], "list"],
@@ -491,7 +521,7 @@ describe("registerProjectsHandlers", () => {
 			["createSection", ID, "Errands"],
 			["renameSection", ID, "Errands"],
 			["removeSection", ID],
-			["move", ID, { projectId: ID_2, sectionId: null }, DATE],
+			["move", ID, { projectId: ID_2, sectionId: ID }, DATE],
 			["updateLabel", ID, { name: "money", color: "violet" }],
 			["removeLabel", ID],
 		]);
@@ -510,6 +540,16 @@ describe("registerProjectsHandlers", () => {
 		["a 120-char name on create", CREATE, [{ name: "a".repeat(120) }]],
 		["a 120-astral-char name on create", CREATE, [{ name: "𝒜".repeat(120) }]],
 		["a 120-char name on update", UPDATE, [ID, { name: "a".repeat(120) }]],
+		[
+			"a 1024-unit name valid once trimmed",
+			CREATE,
+			[{ name: `${" ".repeat(1020)}Home` }],
+		],
+		[
+			"move to a project",
+			MOVE,
+			[ID, { projectId: ID_2, sectionId: null }, DATE],
+		],
 		["a 120-char section name", CREATE_SECTION, [ID, "a".repeat(120)]],
 		["a 120-char section rename", RENAME_SECTION, [ID, "a".repeat(120)]],
 		["sections(null)", SECTIONS, [null]],
@@ -603,9 +643,29 @@ describe("wireConnection: projects calls", () => {
 
 		shutdown.onBeforeQuit({ preventDefault: () => undefined });
 
+		const watched = {
+			[CREATE]: inspected({ name: "Home" }),
+			[UPDATE]: inspected({ name: "Home" }),
+			[MOVE]: inspected({ projectId: ID_2, sectionId: null }),
+			[UPDATE_LABEL]: inspected({ name: "money" }),
+		};
+		const watchedArgs: Record<string, unknown[]> = {
+			[CREATE]: [watched[CREATE].payload],
+			[UPDATE]: [ID, watched[UPDATE].payload],
+			[MOVE]: [ID, watched[MOVE].payload, DATE],
+			[UPDATE_LABEL]: [ID, watched[UPDATE_LABEL].payload],
+		};
 		for (const [channel, , args] of CHANNELS) {
-			await expect(invoke(channel, ...args)).rejects.toThrow(/^refused$/);
+			await expect(
+				invoke(channel, ...(watchedArgs[channel] ?? args)),
+			).rejects.toThrow(/^refused$/);
 		}
 		expect(log).toStrictEqual([["list", DATE]]);
+		expect(Object.values(watched).map((entry) => entry.reads)).toStrictEqual([
+			[],
+			[],
+			[],
+			[],
+		]);
 	});
 });

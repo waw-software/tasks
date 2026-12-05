@@ -518,6 +518,68 @@ describe("createBrowserProjectsPort", () => {
 			expect(result).toEqual({ ok: true, value: row.value });
 		},
 	);
+
+	const invalid = { ok: false, error: "invalid-response" };
+	const decodeRows: {
+		name: string;
+		call: (port: ProjectsBridge) => Promise<unknown>;
+		method: string;
+		answer: { status: number; body: unknown };
+		result: unknown;
+	}[] = [
+		{
+			name: "list drops a key the project does not own",
+			call: (port) => port.list(FIXTURE_DATE),
+			method: "GET",
+			answer: {
+				status: 200,
+				body: {
+					projects: [{ ...project, secret: "x" }],
+					counts: { inbox: 1, today: 2 },
+				},
+			},
+			result: {
+				ok: true,
+				value: { projects: [project], counts: { inbox: 1, today: 2 } },
+			},
+		},
+		{
+			name: "create refuses a colour outside the six",
+			call: (port) => port.create({ name: "Home" }),
+			method: "POST",
+			answer: { status: 201, body: { ...project, color: "pink" } },
+			result: invalid,
+		},
+		{
+			name: "sections refuses a page whose sections is not a list",
+			call: (port) => port.sections(null),
+			method: "GET",
+			answer: { status: 200, body: { sections: "x", next: null } },
+			result: invalid,
+		},
+		{
+			name: "cascade refuses a negative count",
+			call: (port) => port.cascade(projectId),
+			method: "GET",
+			answer: {
+				status: 200,
+				body: { tasks: -1, sections: 0, subProjects: 0 },
+			},
+			result: invalid,
+		},
+	];
+
+	it.each(decodeRows.map((row) => [row.name, row] as const))(
+		"REQ-010 the projects port decodes replies: %s",
+		async (_name, row) => {
+			const { calls, fetcher } = fakeFetcher(row.answer);
+
+			const result = await row.call(createBrowserProjectsPort(origin, fetcher));
+
+			expectCookieRequest(calls[0]?.init, row.method);
+			expect(result).toStrictEqual(row.result);
+		},
+	);
 });
 
 const parseBody = { text: "Buy milk tomorrow", date: "2026-11-22" };
