@@ -216,6 +216,66 @@ test("REQ-004 the add button shows on a live project's screen and not on an arch
 	expect(addButton()).toBeNull();
 });
 
+test("REQ-002 Edit project of a project gone from the list returns to Browse", async () => {
+	const given = fakes();
+	const view = await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	await press("Home");
+	await press("Edit project");
+	expect(screen.queryByRole("button", { name: "Browse" })).toBeNull();
+
+	const without = {
+		...navSnapshot,
+		projects: navSnapshot.projects && {
+			...navSnapshot.projects,
+			projects: navSnapshot.projects.projects.filter(
+				(p) => p.id !== homeRef.id,
+			),
+		},
+	};
+	await view.rerender(
+		<MobileNav
+			{...given.props}
+			nav={{ ...given.props.nav, snapshot: without }}
+		/>,
+	);
+	await act(async () => {});
+
+	expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Today" })).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
+	expect(screen.queryByText("Edit project")).toBeNull();
+});
+
+test("REQ-002 the delete label dev action confirms only the label it names", async () => {
+	const given = fakes();
+	const removeLabel = jest.fn(async () => ({ ok: true as const, value: null }));
+	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
+	const props: MobileNavProps = {
+		...given.props,
+		projects: {
+			...given.props.projects,
+			removeLabel,
+			updateLabel: jest.fn(),
+		} as unknown as ProjectsBridge,
+		labels: async () => ({ ok: true, value: navSnapshot.labels }),
+		actions,
+	};
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
+
+	await act(async () => {
+		actions.current?.deleteLabel("calls");
+	});
+	await act(async () => {
+		actions.current?.deleteLabel("money");
+	});
+	await act(async () => {});
+
+	expect(removeLabel).not.toHaveBeenCalled();
+});
+
 test("REQ-004 Today stays mounted under Browse", async () => {
 	await renderNav();
 	expect(screen.getByTestId("today")).toBeOnTheScreen();

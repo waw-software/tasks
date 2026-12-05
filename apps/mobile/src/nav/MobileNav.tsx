@@ -226,16 +226,16 @@ function makeNavActions(c: ActionContext): NavActions {
 			return write(() => c.p.projects.updateLabel(label.id, { name: to }));
 		},
 		deleteLabel: (name) => {
+			const label = c.p.nav.snapshot.labels.find(
+				(l) => nameKey(l.name) === nameKey(name),
+			);
+			if (label === undefined) return false;
 			const open = c.labelEdit();
-			if (open === null || !open.deleting) {
-				const label = c.p.nav.snapshot.labels.find(
-					(l) => nameKey(l.name) === nameKey(name),
-				);
-				if (label === undefined) return false;
-				c.setLabelEdit({ id: label.id, deleting: true });
-				return true;
+			if (open?.deleting && open.id === label.id) {
+				return c.labelActions.current?.confirmDelete() ?? false;
 			}
-			return c.labelActions.current?.confirmDelete() ?? false;
+			c.setLabelEdit({ id: label.id, deleting: true });
+			return true;
 		},
 	};
 }
@@ -329,6 +329,16 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 				: s,
 		);
 	}
+
+	// An edited project that left the list (deleted elsewhere): the entry has nothing to show.
+	const editedId = typeof top === "object" && "edit" in top ? top.edit : null;
+	const editedGone =
+		list !== null &&
+		editedId !== null &&
+		!list.projects.some((row) => row.id === editedId);
+	useEffect(() => {
+		if (editedGone) setState({ tab: "browse", stack: [] });
+	}, [editedGone]);
 
 	const editing =
 		typeof top === "object" && "edit" in top
