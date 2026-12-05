@@ -12,6 +12,7 @@ import {
 	type PairingResult,
 	parsePairingLink,
 	probeHealth,
+	type ProjectsBridge,
 	reconcileLimitedAck,
 	type TaskDetailBridge,
 	type TasksBridge,
@@ -29,11 +30,26 @@ import type {
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
 import { issuePairingLink } from "./pairing-client.js";
 import {
+	createProject,
+	createSection,
+	deleteProject,
+	deleteSection,
+	getCascadeCounts,
+	getInbox,
+	getProjectTasks,
+	listProjects,
+	listSections,
+	renameSection,
+	updateProject,
+} from "./projects-client.js";
+import {
 	completeTask,
 	createLabel,
+	deleteLabel,
 	deleteTask,
 	getTask,
 	listLabels,
+	updateLabel,
 	updateTask,
 } from "./task-detail-client.js";
 import {
@@ -376,6 +392,101 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				bound(
 					(request, signal, serverUrl, auth) =>
 						createLabel(request, signal, serverUrl, auth, name),
+					{ refuseToken: true },
+				),
+		}),
+
+		projects: Object.freeze<ProjectsBridge>({
+			list: (date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						listProjects(request, signal, serverUrl, auth, date),
+					{ refuseToken: true },
+				),
+			sections: (after) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						listSections(request, signal, serverUrl, auth, after),
+					{ refuseToken: true },
+				),
+			tasks: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						getProjectTasks(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+			cascade: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						getCascadeCounts(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+			inbox: () =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						getInbox(request, signal, serverUrl, auth),
+					{ refuseToken: true },
+				),
+			create: (input) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createProject(request, signal, serverUrl, auth, input),
+					{ refuseToken: true },
+				),
+			update: (id, patch) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						updateProject(request, signal, serverUrl, auth, id, patch),
+					{ refuseToken: true },
+				),
+			remove: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						deleteProject(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+			createSection: (projectId, name) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createSection(request, signal, serverUrl, auth, projectId, name),
+					{ refuseToken: true },
+				),
+			renameSection: (id, name) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						renameSection(request, signal, serverUrl, auth, id, name),
+					{ refuseToken: true },
+				),
+			removeSection: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						deleteSection(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+			move: (taskId, to, date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						updateTask(
+							request,
+							signal,
+							serverUrl,
+							auth,
+							taskId,
+							{ projectId: to.projectId, sectionId: to.sectionId },
+							date,
+						),
+					{ refuseToken: true },
+				),
+			updateLabel: (id, patch) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						updateLabel(request, signal, serverUrl, auth, id, patch),
+					{ refuseToken: true },
+				),
+			removeLabel: (id) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						deleteLabel(request, signal, serverUrl, auth, id),
 					{ refuseToken: true },
 				),
 		}),

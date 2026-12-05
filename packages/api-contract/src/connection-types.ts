@@ -7,6 +7,7 @@ import type {
 	HealthResponse,
 	LimitedAck,
 	PairingBridge,
+	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
 } from "./connect.js";
@@ -82,6 +83,8 @@ export type ClientConnection = DesktopBridge["connect"] & {
 	tasks: TasksBridge;
 	/** Task detail calls with the active credential. */
 	taskDetail: TaskDetailBridge;
+	/** Projects calls with the active credential. */
+	projects: ProjectsBridge;
 	/** The pairing call with the active credential. */
 	pairing: PairingBridge;
 };
