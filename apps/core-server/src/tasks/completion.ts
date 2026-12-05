@@ -201,11 +201,33 @@ export async function uncompleteTask(
 	id: string,
 ): Promise<CompleteTaskReply | null> {
 	const key = idKey(id);
-	return db
-		.transaction(async (tx) => {
+	const attempt = () =>
+		db.transaction(async (tx) => {
+			const seen = await readLiveTask(tx, key);
+			if (!seen) {
+				return null;
+			}
+			let nextSeen: TaskRow | null = null;
+			if (seen.parentId === null) {
+				nextSeen = seen.nextOccurrenceId
+					? await readLiveTask(tx, seen.nextOccurrenceId)
+					: null;
+				await lockProjectsShare(
+					tx,
+					[seen.projectId, nextSeen?.projectId ?? null].filter(
+						(v): v is string => !!v,
+					),
+				);
+			}
 			const top = await lockTopLevel(tx, key);
 			if (!top) {
 				return null;
+			}
+			if (
+				top.id === key &&
+				(top.projectId ?? null) !== (seen.projectId ?? null)
+			) {
+				throw new ProjectChanged();
 			}
 			if (top.id !== key) {
 				const sub = await lockSubtask(tx, key, top.id);
@@ -244,6 +266,9 @@ export async function uncompleteTask(
 			if (row.nextOccurrenceId) {
 				kept = await liveRow(tx, row.nextOccurrenceId, true);
 			}
+			if (kept && (kept.projectId ?? null) !== (nextSeen?.projectId ?? null)) {
+				throw new ProjectChanged();
+			}
 			if (kept) {
 				// "Untouched" is decided by the database: updated_at still equals created_at.
 				const [removed] = await tx
@@ -272,6 +297,10 @@ export async function uncompleteTask(
 				}
 			}
 			return replyOf(tx, row, kept);
-		})
-		.catch(hideQuery);
+		});
+	const result = await retryOnProjectChange(attempt).catch(hideQuery);
+	if (result !== null && "refused" in result) {
+		throw new TaskConflict();
+	}
+	return result;
 }
