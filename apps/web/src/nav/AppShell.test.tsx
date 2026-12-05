@@ -779,8 +779,12 @@ test("REQ-004 AC-20 reads through the nav bridges do not refresh", async () => {
 });
 
 const NEW_PROJECT_ID = "00000000-0000-4000-8000-0000000000d1";
-const homeView = galleryProjectList.projects[0];
-if (homeView === undefined) throw new Error("the gallery list lost Home");
+function homeProject(): ProjectListView["projects"][number] {
+	const project = galleryProjectList.projects[0];
+	if (project === undefined) throw new Error("the gallery list lost Home");
+	return project;
+}
+const homeView = homeProject();
 
 /** A shell whose bridges answer what the P12 panels need; the writes are `vi.fn`s. */
 function editRig(
