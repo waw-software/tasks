@@ -8,7 +8,11 @@ import type {
 } from "@waw/api-contract/connect";
 import type { InboxView, ProjectTasksView } from "@waw/api-contract/today";
 import { Text, View } from "react-native";
-import { homeRef, homeTasksFixture } from "../task-detail/task-detail-fixtures";
+import {
+	archivedTasksFixture,
+	homeRef,
+	homeTasksFixture,
+} from "../task-detail/task-detail-fixtures";
 import { inboxData, navSnapshot } from "../today/today-fixtures";
 import { MobileNav, type MobileNavProps, NAV_TABS } from "./MobileNav";
 
@@ -189,12 +193,26 @@ test("REQ-004 AC-20 an unreachable project load reports not reachable", async ()
 	expect(given.refresh.mock.calls.length).toBeGreaterThan(refreshes);
 });
 
-test("REQ-004 the add button is hidden on a project screen", async () => {
-	await renderNav();
+test("REQ-004 the add button shows on a live project's screen and not on an archived one", async () => {
+	const given = fakes();
+	const props: MobileNavProps = { ...given.props, place: { current: null } };
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
 	await press("Browse");
 	await press("Home");
 
 	expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+	expect(addButton()).toBeOnTheScreen();
+
+	await press("Back");
+	given.projectTasks.mockResolvedValue({
+		ok: true,
+		value: archivedTasksFixture,
+	});
+	await press("Archived (1)");
+	await press("Old");
+
+	expect(screen.getByRole("header", { name: "Old" })).toBeOnTheScreen();
 	expect(addButton()).toBeNull();
 });
 

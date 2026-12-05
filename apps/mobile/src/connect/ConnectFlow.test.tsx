@@ -2530,7 +2530,9 @@ describe("ConnectFlow projects editing", () => {
 				"Couldn't add the task. The project is no longer available.",
 			),
 		).toBeOnTheScreen();
-		expect(screen.getByLabelText("New task").props.value).toBe("Buy milk");
+		expect(screen.getByLabelText("New task")).toHaveTextContent("Buy milk", {
+			exact: true,
+		});
 	});
 
 	it("REQ-004 the add button shows on a live project's screen and not on an archived one", async () => {
