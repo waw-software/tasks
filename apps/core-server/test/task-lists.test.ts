@@ -296,9 +296,12 @@ describe("task lists", () => {
 
 		const sections = statements.find((s) => kindOf(s.text) === "sections");
 		if (!sections) throw new Error("the sections statement is missing");
-		expect(sections.text).toMatch(/"parent_id" is null/);
-		expect(sections.text).toMatch(/"deleted_at" is null/);
-		expect(sections.text).toMatch(/"section_id"/);
+		expect(sections.text).toMatch(/from "tasks"/);
+		expect(sections.text).toMatch(/("tasks"\.)?"parent_id" is null/);
+		expect(sections.text).toMatch(/("tasks"\.)?"section_id"/);
+		expect(
+			sections.text.match(/"deleted_at" is null/g)?.length ?? 0,
+		).toBeGreaterThanOrEqual(2);
 		expect(sections.text).not.toMatch(/"completed_at"/);
 		expect(sections.text).toMatch(/count\(/);
 	});

@@ -757,19 +757,33 @@ test("REQ-002 AC-07 section 'Bills' with 2 open tasks (one with a subtask), 1 co
 		const bills = await createSection(api, home.id, "Bills");
 		const repairs = await createSection(api, home.id, "Repairs");
 		const inBills = { projectId: home.id, sectionId: bills.id };
+		const billsCount = async () =>
+			(
+				await expectBody<ProjectTasks>(
+					"ProjectTasksSchema",
+					await get(origin, `/projects/${home.id}/tasks`, auth),
+					200,
+				)
+			).sections.find((s) => s.id === bills.id)?.tasks;
 
 		const open = [
 			await createTask(api, { ...inBills, title: "Open 1" }),
 			await createTask(api, { ...inBills, title: "Open 2" }),
 		];
+		expect(await billsCount()).toBe(2);
 		const subtask = await createTask(api, {
 			title: "Sub 1",
 			parentId: open[0]?.id,
 		});
+		expect(await billsCount()).toBe(2);
 		const finished = await createTask(api, { ...inBills, title: "Finished" });
+		expect(await billsCount()).toBe(3);
 		await expectCompleted(await completeOn(api, finished.id, "2026-11-22"));
+		expect(await billsCount()).toBe(3);
 		const removed = await createTask(api, { ...inBills, title: "Removed" });
+		expect(await billsCount()).toBe(4);
 		expect((await del(origin, `/tasks/${removed.id}`, auth)).status).toBe(204);
+		expect(await billsCount()).toBe(3);
 		const elsewhere = await createTask(api, {
 			projectId: home.id,
 			sectionId: repairs.id,
