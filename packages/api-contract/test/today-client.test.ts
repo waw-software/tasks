@@ -4,6 +4,7 @@ import { DEVICE_TOKEN_ID_PATTERN } from "../src/credential-patterns.js";
 import type { ConnectReply } from "../src/reply.js";
 import { TODAY_GROUP_LIMITS } from "../src/tasks.js";
 import {
+	createTaskBody,
 	decodeTask,
 	decodeToday,
 	fetchToday,
@@ -39,12 +40,14 @@ const TASK = {
 
 const DONE_TASK = { ...TASK, completedAt: COMPLETED_AT };
 
-/** What decodeTask fills for a task that carries no M7 key. */
+/** The keys decodeTask fills for a task that carries no M7 or M8 key. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 
 /** `task` as decodeTask returns it when the server sent no M7 key. */
@@ -189,6 +192,16 @@ function manyTasks(length: number) {
 }
 
 const INVALID = { ok: false, error: "invalid-response" };
+
+/** UTF-8 bytes of a string, by code point (independent of the code under test). */
+function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (const character of text) {
+		const code = character.codePointAt(0) ?? 0;
+		bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
 
 describe("today decoders", () => {
 	it("REQ-010 AC-36 a Today reply with an added top-level field, an added group field and an added task field decodes unchanged", () => {
@@ -369,7 +382,9 @@ describe("today decoders", () => {
 			"labels",
 			"parentId",
 			"priority",
+			"project",
 			"recurrence",
+			"sectionId",
 			"subtasks",
 			"title",
 		]);
@@ -400,6 +415,8 @@ describe("today decoders", () => {
 			parentId: null,
 			labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
 			subtasks: { done: 1, total: 2 },
+			project: null,
+			sectionId: null,
 		});
 	});
 
@@ -417,6 +434,8 @@ describe("today decoders", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 	});
 
@@ -436,6 +455,8 @@ describe("today decoders", () => {
 				parentId: null,
 				labels: [{ id: OTHER_ID, name: "money", color: "amber" }],
 				subtasks: { done: 0, total: 3 },
+				project: null,
+				sectionId: null,
 			},
 		]);
 	});
@@ -544,6 +565,232 @@ describe("today decoders", () => {
 		expect(decodeTask(M7_TASK)).not.toBeNull();
 		expect(decodeTask({ ...M7_TASK, ...key })).toBeNull();
 	});
+
+	it("REQ-010 AC-36 an M7 task decodes with project null and sectionId null", () => {
+		const expected = { ...M7_TASK, project: null, sectionId: null };
+
+		expect(decodeTask(M7_TASK)).toStrictEqual(expected);
+		expect(
+			decodeTask({ ...M7_TASK, project: null, sectionId: null }),
+		).toStrictEqual(expected);
+	});
+
+	it("an M8 task decodes project {id,name,color}", () => {
+		const m8Task = {
+			...M7_TASK,
+			project: { id: OTHER_ID, name: "Home", color: "blue", added: 1 },
+			sectionId: ID,
+		};
+
+		const decoded = decodeTask(m8Task);
+
+		expect(decoded?.project).toStrictEqual({
+			id: OTHER_ID,
+			name: "Home",
+			color: "blue",
+		});
+		expect(decoded?.sectionId).toBe(ID);
+		for (const bad of [
+			{ project: { id: OTHER_ID, name: "Home", color: "pink" } },
+			{ project: { id: "x", name: "Home", color: "blue" } },
+			{ project: "Home" },
+			{ sectionId: "x" },
+		]) {
+			expect(decodeTask({ ...m8Task, ...bad })).toBeNull();
+		}
+
+		// A literal copy of decodeTask as it was in M7 (458c795): an M7 client keeps working on an M8 task.
+		const taskId = new RegExp(DEVICE_TOKEN_ID_PATTERN);
+		const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/;
+		const timeOfDay = /^([01]\d|2[0-3]):[0-5]\d$/;
+		const dateTime =
+			/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+		const labelHues = ["green", "blue", "amber", "violet"];
+		const isObject = (value: unknown): value is Record<string, unknown> =>
+			typeof value === "object" && value !== null && !Array.isArray(value);
+		const isTaskId = (value: unknown): value is string =>
+			typeof value === "string" && taskId.test(value);
+		const isPriority = (value: unknown): value is 1 | 2 | 3 | 4 =>
+			value === 1 || value === 2 || value === 3 || value === 4;
+		const isCalendarDate = (value: unknown): value is string => {
+			const parts = typeof value === "string" ? calendarDate.exec(value) : null;
+			if (parts === null) return false;
+			const year = Number(parts[1]);
+			const month = Number(parts[2]) - 1;
+			const day = Number(parts[3]);
+			const date = new Date(0);
+			date.setUTCFullYear(year, month, day);
+			return (
+				year > 0 &&
+				date.getUTCFullYear() === year &&
+				date.getUTCMonth() === month &&
+				date.getUTCDate() === day
+			);
+		};
+		const isDateTime = (value: unknown): value is string =>
+			typeof value === "string" &&
+			dateTime.test(value) &&
+			isCalendarDate(value.slice(0, 10)) &&
+			Number.isFinite(Date.parse(value));
+		const isTime = (value: unknown): value is string =>
+			typeof value === "string" && timeOfDay.test(value);
+		const decodeCountM7 = (value: unknown): number | null => {
+			if (typeof value !== "number") return null;
+			if (!Number.isSafeInteger(value) || value < 0) return null;
+			return value === 0 ? 0 : value;
+		};
+		const decodeLabelM7 = (value: unknown) => {
+			if (!isObject(value)) return null;
+			const { id, name, color } = value;
+			if (
+				!isTaskId(id) ||
+				typeof name !== "string" ||
+				typeof color !== "string"
+			) {
+				return null;
+			}
+			return { id, name, color: labelHues.includes(color) ? color : "green" };
+		};
+		const decodeLabelsM7 = (value: unknown) => {
+			if (!Array.isArray(value)) return null;
+			const decoded: { id: string; name: string; color: string }[] = [];
+			for (const item of value as unknown[]) {
+				const label = decodeLabelM7(item);
+				if (label === null) return null;
+				decoded.push(label);
+			}
+			return decoded;
+		};
+		const decodeSubtaskCountM7 = (value: unknown) => {
+			if (!isObject(value)) return null;
+			const done = decodeCountM7(value.done);
+			const total = decodeCountM7(value.total);
+			return done === null || total === null ? null : { done, total };
+		};
+		function decodeTaskM7(value: unknown) {
+			if (!isObject(value)) return null;
+			const { id, title, priority, dueDate, completedAt, createdAt } = value;
+			const dueTime = value.dueTime ?? null;
+			const recurrence = value.recurrence ?? null;
+			const description =
+				value.description === undefined ? null : value.description;
+			const parentId = value.parentId === undefined ? null : value.parentId;
+			const labels =
+				value.labels === undefined ? [] : decodeLabelsM7(value.labels);
+			const subtasks =
+				value.subtasks === undefined
+					? { done: 0, total: 0 }
+					: decodeSubtaskCountM7(value.subtasks);
+			if (
+				!isTaskId(id) ||
+				typeof title !== "string" ||
+				!isPriority(priority) ||
+				!(dueDate === null || isCalendarDate(dueDate)) ||
+				!(dueTime === null || isTime(dueTime)) ||
+				!(recurrence === null || typeof recurrence === "string") ||
+				!(completedAt === null || isDateTime(completedAt)) ||
+				!isDateTime(createdAt) ||
+				!(description === null || typeof description === "string") ||
+				!(parentId === null || isTaskId(parentId)) ||
+				labels === null ||
+				subtasks === null
+			) {
+				return null;
+			}
+			return {
+				id,
+				title,
+				priority,
+				dueDate,
+				dueTime,
+				recurrence,
+				completedAt,
+				createdAt,
+				description,
+				parentId,
+				labels,
+				subtasks,
+			};
+		}
+
+		expect(decodeTaskM7(m8Task)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+			description: "Bring the can",
+			parentId: null,
+			labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
+			subtasks: { done: 1, total: 2 },
+		});
+	});
+
+	it("createTaskBody writes projectId only when set", () => {
+		expect(createTaskBody({ title: "Pay" })).toBe('{"title":"Pay"}');
+		expect(createTaskBody({ title: "Pay", projectId: OTHER_ID })).toBe(
+			`{"title":"Pay","projectId":"${OTHER_ID}"}`,
+		);
+		expect(
+			createTaskBody({ title: "Pay", parentId: ID, projectId: OTHER_ID }),
+		).toBe(`{"title":"Pay","parentId":"${ID}","projectId":"${OTHER_ID}"}`);
+	});
+
+	it("worst-case Today (1,220 tasks as above) is under TODAY_MAX_REPLY_BYTES and decodes", () => {
+		const glyph = "\u{1D49C}";
+		const stamp = "2026-11-20T09:00:00.000Z";
+		const id = (index: number) =>
+			`3f2b8c1e-9a4d-4e7b-8c2a-${index.toString(16).padStart(12, "0")}`;
+		const worstTask = (index: number) => ({
+			id: id(index),
+			title: glyph.repeat(500),
+			priority: 4,
+			dueDate: "2026-11-22",
+			dueTime: "23:59",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=31",
+			completedAt: stamp,
+			createdAt: stamp,
+			parentId: null,
+			labels: Array.from({ length: 20 }, (_, label) => ({
+				id: id(100_000 + label),
+				name: glyph.repeat(64),
+				color: "violet",
+			})),
+			subtasks: { done: 100, total: 100 },
+			project: { id: id(1), name: glyph.repeat(120), color: "violet" },
+			sectionId: id(9),
+		});
+		const group = (length: number, from: number) => ({
+			tasks: Array.from({ length }, (_, index) => worstTask(from + index)),
+			count: length,
+		});
+		const worst = {
+			date: "2026-11-22",
+			overdue: group(500, 0),
+			today: group(500, 1_000),
+			completed: group(200, 2_000),
+			tomorrow: group(20, 3_000),
+			progress: { done: 200, total: 1200, left: 1000 },
+		};
+
+		const size = utf8Bytes(JSON.stringify(worst));
+		const decoded = decodeToday(worst);
+
+		expect(size).toBeGreaterThan(11_500_000);
+		expect(size).toBeLessThan(TODAY_MAX_REPLY_BYTES);
+		expect(decoded?.overdue.tasks).toHaveLength(500);
+		expect(decoded?.today.tasks).toHaveLength(500);
+		expect(decoded?.completed.tasks).toHaveLength(200);
+		expect(decoded?.tomorrow.tasks).toHaveLength(20);
+		expect(decoded?.today.tasks[0]?.project).toStrictEqual({
+			id: id(1),
+			name: glyph.repeat(120),
+			color: "violet",
+		});
+	}, 30_000);
 });
 
 describe("today requests", () => {

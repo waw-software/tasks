@@ -7,6 +7,7 @@ import {
 	emptyData,
 	fixtureTask,
 	mixedData,
+	projectsData,
 	readySnapshot,
 } from "./today-fixtures.ts";
 
@@ -532,6 +533,28 @@ test("REQ-004 unchecking a completed row animates it out of the expanded group",
 	const row = onlyLeaving(container);
 	expect(row.textContent).toContain("Water the plants");
 	expect(row.closest('[data-group="completed"]')).not.toBeNull();
+});
+
+test("REQ-004 AC-15 a project task row shows Home with the red marker; an Inbox task none", () => {
+	renderView(readySnapshot(projectsData), {
+		showCompleted: true,
+		projectMarkers: true,
+	});
+
+	const project = rowOf("Pay rent").querySelector('[data-part="project"]');
+	expect(project?.textContent).toBe("Home");
+	expect(
+		project?.querySelector("[data-color]")?.getAttribute("data-color"),
+	).toBe("red");
+	expect(
+		rowOf("Water the plants").querySelector('[data-part="project"]'),
+	).toBeNull();
+});
+
+test("REQ-010 AC-34 without projectMarkers a task with a project shows no project marker", () => {
+	renderView(readySnapshot(projectsData), { showCompleted: true });
+
+	expect(rowOf("Pay rent").querySelector('[data-part="project"]')).toBeNull();
 });
 
 test("REQ-004 AC-16 the empty card shows TOMORROW when tomorrow has tasks", () => {

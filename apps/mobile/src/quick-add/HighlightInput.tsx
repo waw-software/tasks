@@ -93,6 +93,21 @@ function content(
 				</Text>
 			);
 		}
+		if (kind === "project" && segment.color !== undefined) {
+			return (
+				<Text
+					// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
+					key={index}
+					testID="segment-project"
+					style={{
+						backgroundColor: theme.color.surface,
+						color: theme.project[segment.color],
+					}}
+				>
+					{segment.text}
+				</Text>
+			);
+		}
 		if (kind === null || kind === "project" || kind === "label") {
 			// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
 			return <Text key={index}>{segment.text}</Text>;

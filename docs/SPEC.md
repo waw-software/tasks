@@ -116,12 +116,12 @@ Proposed:
 
 ## 4. Data model
 
-Tables (the set is Decided; column names are Proposed):
+Tables (the set is Decided; column names are Proposed, except those marked Decided):
 
 | Table | Holds |
 | --- | --- |
-| `projects` | id, name, color, parent_id, position, pinned, archived_at |
-| `sections` | id, project_id, name, position |
+| `projects` | id, name, color, parent_id, position, pinned, archived_at, deleted_at, created_at, updated_at. Decided ([ADR 0009](decisions/0009-projects-sections-soft-delete.md)) |
+| `sections` | id, project_id, name, position, deleted_at, created_at, updated_at. Decided ([ADR 0009](decisions/0009-projects-sections-soft-delete.md)) |
 | `tasks` | id, title, description, project_id (null means Inbox), section_id, parent_id (subtask), priority (1 to 4), due_date, due_time, recurrence, position, completed_at, deleted_at, next_occurrence_id, recurrence_anchor, created_by |
 | `labels` | id, name (unique ignoring case), color (green, blue, amber or violet) |
 | `task_labels` | task_id, label_id |
@@ -140,6 +140,13 @@ Task columns added in M7:
 - `next_occurrence_id`: the next occurrence that completing this recurring task created.
 - `recurrence_anchor`: the date the recurrence pattern is anchored on, so the 31st and 29 February do not drift.
 
+Task columns added in M8 (Decided, [ADR 0009](decisions/0009-projects-sections-soft-delete.md)):
+
+- `project_id`: the project the task is in; null means Inbox.
+- `section_id`: the section of that project, or null for "No section". A composite foreign key `(section_id, project_id)` to `sections` keeps a section inside its project, and the check `tasks_section_needs_project` refuses a section without a project.
+
+Projects have a case-insensitive unique name among live rows (`projects_name_key`), and so do sections within a project (`sections_name_key`); a project name is 1 to 120 characters, one of six colours (red, blue, green, amber, violet, black), and `parent_id` never equals its own id. Existing tasks have a null project.
+
 `created_by` records who made the task: the user or a named bot. The Inbox design shows "Added by Accountant in WAW Bot". (Decided that this is shown; the column is Proposed.)
 
 ## 5. Behaviour details
@@ -156,7 +163,7 @@ Proposed:
 Decided (M7):
 
 - Recurrence needs a due date.
-- Completing a recurring task completes that row and creates a new row for the next occurrence, in the same transaction ([ADR 0008](decisions/0008-recurring-task-next-occurrence.md)). The new row copies the title, description, priority, time, recurrence and labels, and the subtasks unchecked.
+- Completing a recurring task completes that row and creates a new row for the next occurrence, in the same transaction ([ADR 0008](decisions/0008-recurring-task-next-occurrence.md)). The new row copies the title, description, priority, time, recurrence, project, section and labels, and the subtasks unchecked (with the project and section too). When the project was archived meanwhile, the new row is created in it and stays hidden with it.
 - The next date is the pattern's next date after the later of the due date and today. It is never in the past; missed occurrences are skipped. It is computed from `recurrence_anchor`, so the 31st and 29 February do not drift.
 - Unchecking a task removes its next occurrence when nothing changed on it since it was created; otherwise both stay.
 - Deleting the next occurrence stops the series: completing the already completed task again creates nothing. Unchecking and checking it again creates a new next occurrence.
@@ -207,9 +214,32 @@ Decided (M7). The fields and their behaviour are in [REQ-002](requirements.md) a
 - Delete is in the "…" menu, with a confirm "Delete “<title>”?" that names the number of subtasks. A subtask is deleted without a confirm. Delete is soft and cannot be undone.
 - A next occurrence is unchanged since it was created when it is open, not deleted, and its `updated_at` equals its `created_at`. Every edit, completion or label change of a task, and every change to one of its subtasks, sets the task's `updated_at`. Uncheck removes the next occurrence only when it is unchanged.
 
+### 5.7 Projects, sections and Inbox (Decided, M8)
+
+The data model and the delete cascade are in [ADR 0009](decisions/0009-projects-sections-soft-delete.md).
+
+- Deleting a project deletes it, its tasks with their subtasks, its sections and its sub-projects softly, in one transaction. The confirm counts only what exists ("Its 5 tasks, 2 sections and 1 sub-project will be deleted."). There is no undo.
+- Inbox is the tasks with no project. It cannot be renamed, coloured, archived or deleted and has no sections or sub-projects. It lists every open top-level task without a project, whatever its date, under "N to sort"; the reply lists at most 500 and counts them all.
+- A project name is 1 to 120 characters without control characters, unique ignoring case among live projects (the first spelling is kept). A server has at most 500 projects, archived ones included. Colours rotate through the six. `#name` in quick add matches exactly, ignoring case.
+- An unknown or archived `#name` stays in the title, unhighlighted. Quick add defaults to the project being viewed (no section), to Inbox from Inbox and from Today; a `#project` token wins. There is no section syntax.
+- A project has one level of sub-projects: a sub-project has none, and a project that has some cannot become one. They are listed indented and expanded; a parent's view and count show only its own tasks; the parent picker lists live top-level projects except the project itself.
+- Archiving hides a project from the lists, the Move picker, the parent picker and quick-add matching, and its open tasks from Today, Inbox and every count. Today hides them in every group, completed today, tomorrow and the progress included (D3). An archived project opens read-only with "Unarchive"; archiving a parent archives its sub-projects. A collapsed "Archived (N)" row ends Projects.
+- Order: pinned projects first in the same list, then creation order within each group. There is no reorder in M8.
+- A section exists only in a project; its name is 1 to 120 characters, unique ignoring case within the project; a project has at most 200. Sections are in creation order, with "No section" last and only when the project has sections. Deleting a section deletes its tasks softly after a confirm. Subtasks follow their parent.
+- Move takes a top-level task with all its subtasks to Inbox, a live project or a section of one. Moving a recurring task moves only that row.
+- A project view lists all open top-level tasks (the reply lists at most 500 and counts them all). Within a section, dated tasks come first by date and time, then undated ones, ties broken by priority and then creation. A collapsed "N completed · Show" lists at most 200 completed tasks, newest first; the header count is the open tasks. Today rows show the project name and colour square, and nothing for Inbox tasks.
+- Navigation: under 700 px a tab bar with Today and Browse; from 700 px a sidebar with Add task, Inbox, Today, Projects, Labels and the server status. "Pair a phone" and "Sign out" sit in a menu on the status row. Web hash URLs are `#/inbox`, `#/today` and `#/project/<id>`, also in the desktop app.
+- Counts are open, live, top-level tasks: Inbox its own, each project its own, Today overdue plus today. Labels show no count. Counts refresh after every change in the client. The status shows the host of the server URL with "connected" or "not reachable" from the last request.
+- Edit label opens from a label chip: name, the four colours, Save and "Delete label". The confirm reads "Delete @money? It is removed from 6 tasks; the tasks stay." Renaming to an existing name ignoring case is refused; a change of case alone is allowed. There is no merge.
+- D1: deleting a label deletes the row for good, and `task_labels` cascades; the tasks stay.
+- D2: until the project views ship, `#/inbox` and `#/project/<id>` redirect to Today.
+- D3: see archiving above.
+- `GET /sections` pages by `after` and `limit`; its reply's `next` is the last id of the page when a further section exists, and null otherwise.
+- A project change by a second concurrent write (a task PATCH, complete or uncomplete that touches the project) is a 409 `{ "error": "conflict" }`.
+
 ## 6. API sketch (Proposed)
 
-REST, JSON, token in the `Authorization` header. The task routes also accept the browser session cookie ([ADR 0006](decisions/0006-web-session-on-task-routes.md)).
+REST, JSON, token in the `Authorization` header. The task, project, section, Inbox and label routes also accept the browser session cookie ([ADR 0006](decisions/0006-web-session-on-task-routes.md), [ADR 0009](decisions/0009-projects-sections-soft-delete.md)).
 
 - `GET /health`
 - `GET /sync?after=<sequence>` and `POST /sync` (batch of client operations)
@@ -221,9 +251,21 @@ REST, JSON, token in the `Authorization` header. The task routes also accept the
   - `POST /tasks/:id/complete` and `/uncomplete` take an optional `{ date }` body (the client's local today) and answer the task with `nextOccurrence` (the next row or null).
   - Refusals on every task route: an unknown key in a `PATCH` body is a 400; an empty string for `dueDate`, `dueTime` or `recurrence` is a 400 (null clears); a `text/plain` body is a 415, `complete` and `uncomplete` included.
 - `GET /today?date=<YYYY-MM-DD>&tz=<IANA zone>` returns the Today groups (overdue, today, completed today, tomorrow), each with its listed tasks and its full count, and the progress. Its tasks are top-level and live, and carry their labels and subtask counts but no `description` (the detail carries it). It lists at most 500, 500, 200 and 20 tasks in those groups. An impossible date, an unknown zone, or a date whose local day (its start and end in UTC) or next calendar day falls outside the years 0001 to 9999 is a 400 `invalid_query`.
-- `GET|POST /projects`, `PATCH|DELETE /projects/:id`
-- `GET|POST /sections`, `PATCH|DELETE /sections/:id`
-- `GET|POST /labels`, `PATCH|DELETE /labels/:id`. `GET|POST /labels` come in M7: `GET` lists labels with their number of open tasks, sorted ignoring case; `POST` takes `{ name }` and answers 201 for a new label, 200 with the existing label (first spelling) for a name that exists ignoring case, 409 `too_many_labels` for the 501st. `PATCH|DELETE /labels/:id` stay in M8.
+- Projects (M8):
+  - `GET /projects?date=<YYYY-MM-DD>` lists the live projects with their open task counts and the counts of Inbox and Today; without `date` the server's UTC date is used.
+  - `POST /projects` takes `{ name, color?, parentId?, pinned? }` and answers 201; a missing `color` takes the next of the six in turn. 409 `too_many_projects` for the 501st, 409 `name_taken` for a name that exists ignoring case.
+  - `PATCH /projects/:id` takes `name`, `color`, `parentId` (null moves it to the top level), `pinned` and `archived`, at least one. 409 `name_taken` or `parent_archived`. An archived project accepts only `archived`.
+  - `DELETE /projects/:id` deletes the project, its sub-projects, sections and tasks softly and answers 204.
+  - `GET /projects/:id/tasks` returns the project's open and completed tasks and its sections, an archived project included. `GET /projects/:id/cascade` returns the counts of tasks, sections and sub-projects a delete would remove. A deleted or unknown project is a 404.
+  - `GET /inbox` lists the open top-level tasks without a project.
+- Sections (M8):
+  - `GET /sections?after=<id>&limit=<1..500>` pages the live sections of live, non-archived projects; `next` is null unless a further section exists.
+  - `POST /sections` takes `{ projectId, name }`, 409 `too_many_sections` for the 201st in a project and `name_taken`.
+  - `PATCH /sections/:id` takes `{ name }`. `DELETE /sections/:id` deletes the section and its tasks softly and answers 204.
+- Task keys (M8): `POST /tasks` also takes `projectId` and `sectionId` (a section needs its project; a subtask takes neither and copies its parent's). `PATCH /tasks/:id` takes `projectId` (null moves the task to Inbox) and `sectionId`, and moves the task's subtasks with it. A project change that meets a concurrent one is a 409 `conflict`.
+- Labels:
+  - `GET|POST /labels` come in M7: `GET` lists labels with their number of open tasks, sorted ignoring case; `POST` takes `{ name }` and answers 201 for a new label, 200 with the existing label (first spelling) for a name that exists ignoring case, 409 `too_many_labels` for the 501st.
+  - From M8 `GET /labels` also carries `tasks`, the number of live tasks with the label, completed ones and those of archived projects included. `PATCH /labels/:id` takes `name` and `color`, at least one; 409 `name_taken`. `DELETE /labels/:id` deletes the label for good and answers 204. A missing label is a 404.
 - `GET|POST /filters`, `PATCH|DELETE /filters/:id`, `GET /filters/:id/tasks`
 - `POST /parse` with `{ text, date }` (no other keys; `date` is the client's local today) returns the structured result of a quick-add string, so every client parses the same way: `text`, `title`, `dueDate`, `dueTime`, `recurrence` (`rule`, `text`), `priority`, `project`, `labels`, and `tokens` (`kind`, `start`, `end` as UTF-16 offsets into `text`). `text` is 1 to 1000 code points without control characters or lone surrogates and `date` a real calendar date; a body over 8192 bytes is a 413, a non-JSON body a 415, and every other refusal a 400 in Fastify's validation shape. It writes nothing.
 - `POST /tokens` creates a device or bot token
@@ -256,6 +298,5 @@ Work in vertical slices. Each slice includes the API, the screen and a test.
 ## 9. Open questions
 
 - Reminders: local notifications only in v1, or a push relay from the start? (To settle in M14.)
-- How are deleted projects handled: delete their tasks or move them to Inbox?
 
 The tech stack is settled in [the stack decision](decisions/0001-project-stack.md).

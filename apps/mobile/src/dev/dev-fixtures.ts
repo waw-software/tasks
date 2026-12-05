@@ -27,6 +27,7 @@ export function localServer(): {
 export const DEV_SUBTASK_TITLE = "Call the landlord";
 export const DEV_NEW_LABEL = "bills";
 export const DEV_QUICK_ADD_LABEL = "errands";
+export const DEV_PROJECT_TASK = "Fix the gate";
 
 // What the screen captures show, as in the mockups.
 export const FIXTURE_SERVER_URL = "https://tasks.example.com";
@@ -37,7 +38,13 @@ export const fixtureProbe: ClientConnection["probe"] = async () => ({
 		serverUrl: FIXTURE_SERVER_URL,
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		},
 	},
 });

@@ -95,7 +95,8 @@ async function withSignedIn(
 	});
 }
 
-async function openPairDialog(page: Page): Promise<void> {
+async function openPairDialog(page: Page, origin: string): Promise<void> {
+	await page.getByRole("button", { name: new URL(origin).host }).click();
 	await page.getByRole("button", { name: "Pair a phone", exact: true }).click();
 	await expect(pairDialog(page)).toBeVisible();
 	await expect(
@@ -112,7 +113,7 @@ async function closeDialog(page: Page, label: string): Promise<void> {
 
 test("REQ-007 AC-28 web: open Pair a phone, the shown link redeems once, the second redeem is 401", async () => {
 	await withSignedIn({ width: 1440, height: 900 }, async (page, origin) => {
-		await openPairDialog(page);
+		await openPairDialog(page, origin);
 		const link = await shownLink(page);
 		expect(link !== null, "the dialog shows a pairing link").toBe(true);
 		if (link === null) {
@@ -143,7 +144,7 @@ test("REQ-007 AC-28 web: open Pair a phone, the shown link redeems once, the sec
 
 test("REQ-007 New code gives another link", async () => {
 	await withSignedIn({ width: 1440, height: 900 }, async (page, origin) => {
-		await openPairDialog(page);
+		await openPairDialog(page, origin);
 		const first = await shownLink(page);
 		if (first === null) {
 			throw new Error("no pairing link in the dialog");
@@ -170,15 +171,23 @@ test("REQ-007 New code gives another link", async () => {
 	});
 });
 
-test("REQ-007 AC-28 web at 390 px: the top bar fits and Pair a phone opens a sheet", async () => {
-	await withSignedIn({ width: 390, height: 844 }, async (page) => {
+test("REQ-007 AC-28 web at 390 px: the page fits, and Pair a phone from Browse opens a sheet", async () => {
+	await withSignedIn({ width: 390, height: 844 }, async (page, origin) => {
 		expect(
 			await page.evaluate(
 				() => document.documentElement.scrollWidth <= window.innerWidth,
 			),
 			"the page does not overflow horizontally",
 		).toBe(true);
-		for (const name of ["Pair a phone", "Add task", "Sign out"]) {
+		await expect(
+			page.getByRole("button", { name: "Add task", exact: true }),
+		).toBeVisible();
+		await page
+			.getByRole("navigation", { name: "Main" })
+			.getByRole("button", { name: "Browse", exact: true })
+			.click();
+		await page.getByRole("button", { name: new URL(origin).host }).click();
+		for (const name of ["Pair a phone", "Sign out"]) {
 			await expect(
 				page.getByRole("button", { name, exact: true }),
 			).toBeVisible();

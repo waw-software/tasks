@@ -23,6 +23,7 @@ interface Label {
 
 interface LabelWithCount extends Label {
 	openTasks: number;
+	tasks: number;
 }
 
 interface Task {
@@ -329,7 +330,7 @@ test("REQ-003 AC-13 complete a monthly task with subtasks and labels, see the ne
 		);
 
 		expect(await expectLabelList(await get(origin, "/labels", auth))).toEqual([
-			{ ...money, openTasks: 1 },
+			{ ...money, openTasks: 1, tasks: 2 },
 		]);
 
 		const reopened = await expectCompleted(
@@ -339,7 +340,7 @@ test("REQ-003 AC-13 complete a monthly task with subtasks and labels, see the ne
 		expect(reopened.nextOccurrence).toBeNull();
 		await expectNotFound(await get(origin, `/tasks/${next.id}`, auth));
 		expect(await expectLabelList(await get(origin, "/labels", auth))).toEqual([
-			{ ...money, openTasks: 1 },
+			{ ...money, openTasks: 1, tasks: 1 },
 		]);
 	});
 });
@@ -408,8 +409,14 @@ test("REQ-002 labels and subtasks round trip", async () => {
 			}),
 		);
 		expect(await expectLabelList(await get(origin, "/labels", auth))).toEqual([
-			{ id: expect.any(String), name: "home", color: "blue", openTasks: 0 },
-			{ ...money, openTasks: 1 },
+			{
+				id: expect.any(String),
+				name: "home",
+				color: "blue",
+				openTasks: 0,
+				tasks: 0,
+			},
+			{ ...money, openTasks: 1, tasks: 1 },
 		]);
 
 		const deleted = await del(origin, `/tasks/${plan.id}`, auth);
@@ -419,8 +426,14 @@ test("REQ-002 labels and subtasks round trip", async () => {
 		await expectNotFound(await get(origin, `/tasks/${first.id}`, auth));
 		await expectNotFound(await get(origin, `/tasks/${second.id}`, auth));
 		expect(await expectLabelList(await get(origin, "/labels", auth))).toEqual([
-			{ id: expect.any(String), name: "home", color: "blue", openTasks: 0 },
-			{ ...money, openTasks: 0 },
+			{
+				id: expect.any(String),
+				name: "home",
+				color: "blue",
+				openTasks: 0,
+				tasks: 0,
+			},
+			{ ...money, openTasks: 0, tasks: 0 },
 		]);
 	});
 });

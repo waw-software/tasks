@@ -1,4 +1,5 @@
 import type {
+	ProjectListView,
 	TaskView,
 	TodayData,
 	TodaySnapshot,
@@ -84,6 +85,103 @@ export const mixedData: TodayData = {
 	]),
 	tomorrow: groupOf(tomorrowTasks),
 	progress: { done: 2, total: 7, left: 5 },
+};
+
+export const PROJECT_IDS = {
+	home: "00000000-0000-4000-8000-0000000000c1",
+	work: "00000000-0000-4000-8000-0000000000c2",
+	personal: "00000000-0000-4000-8000-0000000000c3",
+	garden: "00000000-0000-4000-8000-0000000000c4",
+	old: "00000000-0000-4000-8000-0000000000c5",
+};
+
+const homeRef = { id: PROJECT_IDS.home, name: "Home", color: "red" } as const;
+const workRef = { id: PROJECT_IDS.work, name: "Work", color: "blue" } as const;
+const personalRef = {
+	id: PROJECT_IDS.personal,
+	name: "Personal",
+	color: "green",
+} as const;
+
+// Personal is pinned, so the rows read Personal, Home, Garden (a sub-project of
+// Home), Work; Old is archived.
+export const galleryProjectList: ProjectListView = {
+	counts: { inbox: 3, today: 5 },
+	projects: [
+		{
+			id: PROJECT_IDS.home,
+			name: "Home",
+			color: "red",
+			parentId: null,
+			pinned: false,
+			archivedAt: null,
+			createdAt: "2026-10-01T08:00:00.000Z",
+			openTasks: 5,
+		},
+		{
+			id: PROJECT_IDS.work,
+			name: "Work",
+			color: "blue",
+			parentId: null,
+			pinned: false,
+			archivedAt: null,
+			createdAt: "2026-10-02T08:00:00.000Z",
+			openTasks: 9,
+		},
+		{
+			id: PROJECT_IDS.personal,
+			name: "Personal",
+			color: "green",
+			parentId: null,
+			pinned: true,
+			archivedAt: null,
+			createdAt: "2026-10-03T08:00:00.000Z",
+			openTasks: 4,
+		},
+		{
+			id: PROJECT_IDS.garden,
+			name: "Garden",
+			color: "amber",
+			parentId: PROJECT_IDS.home,
+			pinned: false,
+			archivedAt: null,
+			createdAt: "2026-10-04T08:00:00.000Z",
+			openTasks: 1,
+		},
+		{
+			id: PROJECT_IDS.old,
+			name: "Old",
+			color: "black",
+			parentId: null,
+			pinned: false,
+			archivedAt: "2026-11-01T08:00:00.000Z",
+			createdAt: "2026-10-05T08:00:00.000Z",
+			openTasks: 2,
+		},
+	],
+};
+
+const projectOfTask: Record<string, TaskView["project"]> = {
+	[fixtureId(1)]: workRef,
+	[fixtureId(2)]: homeRef,
+	[fixtureId(3)]: workRef,
+	[fixtureId(4)]: homeRef,
+	[fixtureId(5)]: personalRef,
+};
+
+function withProjects(tasks: TaskView[]): TaskView[] {
+	return tasks.map((task) => ({
+		...task,
+		project: projectOfTask[task.id] ?? null,
+	}));
+}
+
+export const projectsData: TodayData = {
+	...mixedData,
+	overdue: groupOf(withProjects(mixedData.overdue.tasks)),
+	today: groupOf(withProjects(mixedData.today.tasks)),
+	completed: groupOf(withProjects(mixedData.completed.tasks)),
+	tomorrow: groupOf(withProjects(mixedData.tomorrow.tasks)),
 };
 
 const allDoneTitles = [

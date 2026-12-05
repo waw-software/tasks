@@ -1,16 +1,38 @@
+import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
+import { PROJECT_COLORS } from "../src/project-fields.js";
 import {
+	CascadeCountsSchema,
 	CompleteTaskBodySchema,
 	CompleteTaskReplySchema,
 	ConflictSchema,
 	CreateLabelBodySchema,
+	CreateProjectBodySchema,
+	CreateSectionBodySchema,
 	CreateTaskBodySchema,
+	InboxListSchema,
+	LabelIdParamsSchema,
 	LabelListSchema,
 	LabelWithCountSchema,
+	ListTaskSchema,
+	ProjectIdParamsSchema,
+	ProjectListQuerySchema,
+	ProjectListSchema,
+	ProjectRefSchema,
+	ProjectSchema,
+	ProjectTasksSchema,
+	SectionIdParamsSchema,
+	SectionPageQuerySchema,
+	SectionPageSchema,
+	SectionSchema,
 	TaskDetailQuerySchema,
 	TaskDetailSchema,
 	TaskSchema,
+	TodayTaskSchema,
+	UpdateLabelBodySchema,
+	UpdateProjectBodySchema,
+	UpdateSectionBodySchema,
 	UpdateTaskBodySchema,
 } from "../src/tasks.js";
 
@@ -30,10 +52,38 @@ const task = {
 	parentId: null,
 	labels: [{ id: otherId, name: "money", color: "green" }],
 	subtasks: { done: 0, total: 2 },
+	project: null,
+	sectionId: null,
 };
+
+const project = {
+	id,
+	name: "Home",
+	color: "red",
+	parentId: null,
+	pinned: false,
+	archivedAt: null,
+	createdAt: "2026-11-29T10:00:00.000Z",
+	openTasks: 3,
+};
+
+const section = {
+	id: otherId,
+	projectId: id,
+	name: "Bills",
+	createdAt: "2026-11-29T10:00:00.000Z",
+};
+
+const projectSection = { ...section, tasks: 2 };
+
+const { description: _description, ...listTask } = task;
+
+const many = <T>(item: T, count: number): T[] =>
+	Array.from({ length: count }, () => item);
 
 const detail = {
 	...task,
+	section: null,
 	subtaskItems: [
 		{
 			id: otherId,
@@ -84,16 +134,391 @@ describe("task schemas", () => {
 			minLength: 1,
 		});
 		expect(Object.keys(properties).at(-1)).toBe("title");
-		expect(Object.keys(properties)).toStrictEqual([
+		expect(Object.keys(properties).sort()).toStrictEqual([
+			"description",
 			"dueDate",
 			"dueTime",
-			"recurrence",
-			"priority",
-			"description",
 			"labels",
 			"parentId",
+			"priority",
+			"projectId",
+			"recurrence",
+			"sectionId",
 			"title",
 		]);
+	});
+
+	it("REQ-010 AC-36 an M7 create body still validates", () => {
+		const m7 = {
+			title: "Plan",
+			dueDate: "2026-12-01",
+			dueTime: "09:30",
+			recurrence: "FREQ=WEEKLY;BYDAY=MO",
+			priority: 2,
+			description: "Notes",
+			labels: ["money"],
+			parentId: id,
+		};
+
+		expect(Value.Check(CreateTaskBodySchema, m7)).toBe(true);
+		expect(
+			Value.Check(CreateTaskBodySchema, {
+				...m7,
+				projectId: id,
+				sectionId: otherId,
+			}),
+		).toBe(true);
+		expect(Value.Check(CreateTaskBodySchema, { ...m7, projectId: "x" })).toBe(
+			false,
+		);
+	});
+
+	it("REQ-002 UpdateTaskBodySchema takes projectId and sectionId or null", () => {
+		expect(Value.Check(UpdateTaskBodySchema, { projectId: null })).toBe(true);
+		expect(Value.Check(UpdateTaskBodySchema, { sectionId: otherId })).toBe(
+			true,
+		);
+		expect(Value.Check(UpdateTaskBodySchema, { projectId: 5 })).toBe(false);
+	});
+
+	it("REQ-002 UpdateProjectBodySchema refuses {} and an unknown key", () => {
+		expect(Value.Check(UpdateProjectBodySchema, {})).toBe(false);
+		expect(
+			Value.Check(UpdateProjectBodySchema, { name: "Home", extra: 1 }),
+		).toBe(false);
+		expect(Value.Check(UpdateProjectBodySchema, { parentId: null })).toBe(true);
+		expect(Value.Check(UpdateProjectBodySchema, { archived: true })).toBe(true);
+		expect(Value.Check(UpdateProjectBodySchema, { color: "pink" })).toBe(false);
+	});
+
+	it("REQ-002 CreateProjectBodySchema", () => {
+		expect(Value.Check(CreateProjectBodySchema, { name: "Home" })).toBe(true);
+		expect(
+			Value.Check(CreateProjectBodySchema, {
+				name: "Home",
+				color: "black",
+				parentId: id,
+				pinned: true,
+			}),
+		).toBe(true);
+		expect(Value.Check(CreateProjectBodySchema, {})).toBe(false);
+		expect(
+			Value.Check(CreateProjectBodySchema, { name: "Home", extra: 1 }),
+		).toBe(false);
+		expect(
+			Value.Check(CreateProjectBodySchema, { name: "x".repeat(1025) }),
+		).toBe(false);
+	});
+
+	it("REQ-002 section and label edit bodies", () => {
+		expect(
+			Value.Check(CreateSectionBodySchema, { projectId: id, name: "Bills" }),
+		).toBe(true);
+		expect(Value.Check(CreateSectionBodySchema, { name: "Bills" })).toBe(false);
+		expect(Value.Check(UpdateSectionBodySchema, { name: "Bills" })).toBe(true);
+		expect(Value.Check(UpdateSectionBodySchema, {})).toBe(false);
+		expect(
+			Value.Check(UpdateSectionBodySchema, { name: "Bills", extra: 1 }),
+		).toBe(false);
+		expect(Value.Check(UpdateLabelBodySchema, {})).toBe(false);
+		expect(Value.Check(UpdateLabelBodySchema, { color: "green" })).toBe(true);
+		expect(Value.Check(UpdateLabelBodySchema, { color: "red" })).toBe(false);
+		expect(Value.Check(UpdateLabelBodySchema, { name: "bad name" })).toBe(
+			false,
+		);
+		expect(Value.Check(UpdateLabelBodySchema, { name: "ok", extra: 1 })).toBe(
+			false,
+		);
+	});
+
+	it("REQ-002 ProjectListSchema and SectionPageSchema accept a reply with an added key", () => {
+		const list = { projects: [project], counts: { inbox: 1, today: 2 } };
+
+		expect(Value.Check(ProjectListSchema, list)).toBe(true);
+		expect(Value.Check(ProjectListSchema, { ...list, future: 1 })).toBe(true);
+		expect(
+			Value.Check(ProjectListSchema, {
+				...list,
+				projects: [{ ...project, future: 1 }],
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectListSchema, {
+				...list,
+				projects: [{ ...project, color: "pink" }],
+			}),
+		).toBe(false);
+
+		for (const next of [null, otherId]) {
+			const page = { sections: [section], next };
+
+			expect(Value.Check(SectionPageSchema, page)).toBe(true);
+			expect(Value.Check(SectionPageSchema, { ...page, future: 1 })).toBe(true);
+			expect(
+				Value.Check(SectionPageSchema, {
+					...page,
+					sections: [{ ...section, future: 1 }],
+				}),
+			).toBe(true);
+		}
+	});
+
+	it("ProjectTasksSchema requires tasks on sections; SectionPageSchema does not", () => {
+		const projectTasks = {
+			project,
+			sections: [{ ...section, tasks: 0 }, projectSection],
+			tasks: [],
+			count: 0,
+			completed: { tasks: [], count: 0 },
+		};
+
+		expect(Value.Check(ProjectTasksSchema, projectTasks)).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, { ...projectTasks, sections: [section] }),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				sections: [{ ...section, tasks: -1 }],
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(SectionPageSchema, { sections: [section], next: null }),
+		).toBe(true);
+	});
+
+	it("REQ-002 SectionPageQuerySchema refuses limit 0 and 501", () => {
+		expect(Value.Check(SectionPageQuerySchema, { limit: 0 })).toBe(false);
+		expect(Value.Check(SectionPageQuerySchema, { limit: 501 })).toBe(false);
+		expect(Value.Check(SectionPageQuerySchema, { limit: 1 })).toBe(true);
+		expect(Value.Check(SectionPageQuerySchema, { limit: 500 })).toBe(true);
+		expect(Value.Check(SectionPageQuerySchema, {})).toBe(true);
+		expect(Value.Check(SectionPageQuerySchema, { after: "x" })).toBe(false);
+	});
+
+	it("REQ-002 list replies cap their arrays", () => {
+		const projectTasks = {
+			project,
+			sections: [projectSection],
+			tasks: [listTask],
+			count: 1,
+			completed: { tasks: [listTask], count: 1 },
+		};
+
+		expect(
+			Value.Check(InboxListSchema, { tasks: many(listTask, 500), count: 500 }),
+		).toBe(true);
+		expect(
+			Value.Check(InboxListSchema, { tasks: many(listTask, 501), count: 501 }),
+		).toBe(false);
+		expect(Value.Check(ProjectTasksSchema, projectTasks)).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				tasks: many(listTask, 500),
+				count: 500,
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				completed: { tasks: many(listTask, 200), count: 200 },
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				sections: many(projectSection, 200),
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectListSchema, {
+				projects: many(project, 500),
+				counts: { inbox: 0, today: 0 },
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(SectionPageSchema, {
+				sections: many(section, 500),
+				next: otherId,
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(SectionPageSchema, {
+				sections: many(section, 501),
+				next: otherId,
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				tasks: many(listTask, 501),
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				completed: { tasks: many(listTask, 201), count: 201 },
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				sections: many(projectSection, 201),
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectListSchema, {
+				projects: many(project, 501),
+				counts: { inbox: 0, today: 0 },
+			}),
+		).toBe(false);
+	});
+
+	it("REQ-002 ProjectListQuerySchema takes an optional date", () => {
+		expect(Value.Check(ProjectListQuerySchema, {})).toBe(true);
+		expect(Value.Check(ProjectListQuerySchema, { date: "2026-12-05" })).toBe(
+			true,
+		);
+		expect(Value.Check(ProjectListQuerySchema, { date: "2026-12-5" })).toBe(
+			false,
+		);
+		expect(Value.Check(ProjectListQuerySchema, { date: 5 })).toBe(false);
+	});
+
+	it.each([
+		"id",
+		"name",
+		"color",
+		"parentId",
+		"pinned",
+		"archivedAt",
+		"createdAt",
+		"openTasks",
+	])("REQ-002 ProjectSchema refuses a project without %s", (key) => {
+		const { [key]: _removed, ...rest } = project as Record<string, unknown>;
+
+		expect(Value.Check(ProjectSchema, project)).toBe(true);
+		expect(Value.Check(ProjectSchema, rest)).toBe(false);
+		expect(Value.Check(ProjectSchema, { ...project, openTasks: -1 })).toBe(
+			false,
+		);
+		expect(Value.Check(ProjectSchema, { ...project, pinned: "yes" })).toBe(
+			false,
+		);
+	});
+
+	it("REQ-002 ProjectSchema colour is the six PROJECT_COLORS literals, in order", () => {
+		const colors = (
+			ProjectSchema.properties.color as unknown as {
+				anyOf: { const: string }[];
+			}
+		).anyOf.map((literal) => literal.const);
+		const color: Static<typeof ProjectSchema>["color"] = "red";
+
+		expect(colors).toStrictEqual([
+			"red",
+			"blue",
+			"green",
+			"amber",
+			"violet",
+			"black",
+		]);
+		expect(colors).toStrictEqual([...PROJECT_COLORS]);
+		expect(color).toBe("red");
+		expect(Value.Check(ProjectSchema, { ...project, color: "black" })).toBe(
+			true,
+		);
+		expect(Value.Check(ProjectSchema, { ...project, color: "pink" })).toBe(
+			false,
+		);
+	});
+
+	it.each(["id", "projectId", "name", "createdAt"])(
+		"REQ-002 SectionSchema refuses a section without %s",
+		(key) => {
+			const { [key]: _removed, ...rest } = section as Record<string, unknown>;
+
+			expect(Value.Check(SectionSchema, section)).toBe(true);
+			expect(Value.Check(SectionSchema, rest)).toBe(false);
+		},
+	);
+
+	it("REQ-002 ProjectRefSchema", () => {
+		const ref = { id, name: "Home", color: "black" };
+
+		expect(Value.Check(ProjectRefSchema, ref)).toBe(true);
+		for (const key of ["id", "name", "color"]) {
+			const { [key]: _removed, ...rest } = ref as Record<string, unknown>;
+
+			expect(Value.Check(ProjectRefSchema, rest), key).toBe(false);
+		}
+		expect(Value.Check(ProjectRefSchema, { ...ref, color: "pink" })).toBe(
+			false,
+		);
+		expect(
+			Value.Check(TaskSchema, { ...task, project: { id, name: "Home" } }),
+		).toBe(false);
+	});
+
+	it("REQ-002 list replies require their counts and cursors", () => {
+		const projectTasks = {
+			project,
+			sections: [projectSection],
+			tasks: [listTask],
+			count: 1,
+			completed: { tasks: [listTask], count: 1 },
+		};
+		const { counts: _counts, ...noCounts } = {
+			projects: [project],
+			counts: { inbox: 1, today: 2 },
+		};
+		const { completed: _completed, ...noCompleted } = projectTasks;
+		const { count: _count, ...noCount } = projectTasks;
+
+		expect(Value.Check(ProjectListSchema, noCounts)).toBe(false);
+		expect(
+			Value.Check(ProjectListSchema, {
+				projects: [project],
+				counts: { inbox: 1 },
+			}),
+		).toBe(false);
+		expect(Value.Check(SectionPageSchema, { sections: [section] })).toBe(false);
+		expect(Value.Check(ProjectTasksSchema, noCompleted)).toBe(false);
+		expect(Value.Check(ProjectTasksSchema, noCount)).toBe(false);
+		expect(Value.Check(InboxListSchema, { tasks: [listTask] })).toBe(false);
+	});
+
+	it("REQ-002 ListTaskSchema is the Today task shape", () => {
+		expect(ListTaskSchema).toStrictEqual(TodayTaskSchema);
+		expect(Value.Check(ListTaskSchema, listTask)).toBe(true);
+	});
+
+	it("REQ-002 CascadeCountsSchema", () => {
+		expect(
+			Value.Check(CascadeCountsSchema, {
+				tasks: 5,
+				sections: 2,
+				subProjects: 1,
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(CascadeCountsSchema, {
+				tasks: -1,
+				sections: 2,
+				subProjects: 1,
+			}),
+		).toBe(false);
+	});
+
+	it.each([
+		["ProjectIdParamsSchema", ProjectIdParamsSchema],
+		["SectionIdParamsSchema", SectionIdParamsSchema],
+		["LabelIdParamsSchema", LabelIdParamsSchema],
+	])("REQ-002 id params: %s", (_name, schema) => {
+		expect(Value.Check(schema, { id })).toBe(true);
+		expect(Value.Check(schema, { id: `urn:uuid:${id}` })).toBe(false);
+		expect(Value.Check(schema, { id: "x" })).toBe(false);
 	});
 
 	it("REQ-002 CreateTaskBodySchema accepts description, labels and parentId", () => {
@@ -174,9 +599,16 @@ describe("task schemas", () => {
 		expect(Value.Check(CompleteTaskBodySchema, body)).toBe(valid);
 	});
 
-	it("REQ-002 TaskSchema accepts an M7 task and a task with an added key", () => {
+	it("REQ-002 TaskSchema accepts an M8 task and one with an added key", () => {
 		expect(Value.Check(TaskSchema, task)).toBe(true);
 		expect(Value.Check(TaskSchema, { ...task, future: 1 })).toBe(true);
+		expect(
+			Value.Check(TaskSchema, {
+				...task,
+				project: { id, name: "Home", color: "red" },
+				sectionId: otherId,
+			}),
+		).toBe(true);
 		expect(
 			Value.Check(TaskSchema, {
 				...task,
@@ -185,14 +617,18 @@ describe("task schemas", () => {
 		).toBe(false);
 	});
 
-	it.each(["description", "parentId", "labels", "subtasks"])(
-		"REQ-002 TaskSchema refuses a task without %s",
-		(key) => {
-			const { [key]: _removed, ...rest } = task as Record<string, unknown>;
+	it.each([
+		"description",
+		"parentId",
+		"labels",
+		"subtasks",
+		"project",
+		"sectionId",
+	])("REQ-002 TaskSchema refuses a task without %s", (key) => {
+		const { [key]: _removed, ...rest } = task as Record<string, unknown>;
 
-			expect(Value.Check(TaskSchema, rest)).toBe(false);
-		},
-	);
+		expect(Value.Check(TaskSchema, rest)).toBe(false);
+	});
 
 	it.each([
 		["a negative done", { done: -1, total: 0 }],
@@ -201,7 +637,7 @@ describe("task schemas", () => {
 		expect(Value.Check(TaskSchema, { ...task, subtasks })).toBe(false);
 	});
 
-	it.each(["subtaskItems", "nextDueDate"])(
+	it.each(["subtaskItems", "nextDueDate", "section"])(
 		"REQ-002 TaskDetailSchema refuses a detail without %s",
 		(key) => {
 			const { [key]: _removed, ...rest } = detail as Record<string, unknown>;
@@ -213,12 +649,18 @@ describe("task schemas", () => {
 	it("REQ-002 LabelWithCountSchema and LabelListSchema", () => {
 		const label = { id: otherId, name: "money", color: "green" };
 
+		expect(
+			Value.Check(LabelWithCountSchema, { ...label, openTasks: 0, tasks: 0 }),
+		).toBe(true);
 		expect(Value.Check(LabelWithCountSchema, { ...label, openTasks: 0 })).toBe(
-			true,
-		);
-		expect(Value.Check(LabelWithCountSchema, { ...label, openTasks: -1 })).toBe(
 			false,
 		);
+		expect(
+			Value.Check(LabelWithCountSchema, { ...label, openTasks: -1, tasks: 0 }),
+		).toBe(false);
+		expect(
+			Value.Check(LabelWithCountSchema, { ...label, openTasks: 0, tasks: -1 }),
+		).toBe(false);
 		expect(Value.Check(LabelListSchema, { labels: [] })).toBe(true);
 	});
 
@@ -233,6 +675,11 @@ describe("task schemas", () => {
 	it.each([
 		["too_many_subtasks", true],
 		["too_many_labels", true],
+		["too_many_projects", true],
+		["too_many_sections", true],
+		["name_taken", true],
+		["parent_archived", true],
+		["conflict", true],
 		["not_found", false],
 	])("REQ-002 ConflictSchema: %s", (error, valid) => {
 		expect(Value.Check(ConflictSchema, { error })).toBe(valid);

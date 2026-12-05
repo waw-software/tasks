@@ -2,9 +2,12 @@ import type { SetupClaimResponse } from "@waw/api-contract";
 import type {
 	DesktopBridge,
 	PairingBridge,
+	ProjectsBridge,
+	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
+	breadcrumbText,
 	type LabelCountView,
 	type ManualFields,
 	quickAddHint,
@@ -27,6 +30,9 @@ import {
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
+import type { ShellPanel } from "./nav/AppShell.tsx";
+import { AppShell } from "./nav/AppShell.tsx";
+import type { Route } from "./nav/route.ts";
 import { PairPhoneDialog } from "./pair/PairPhoneDialog.tsx";
 import {
 	galleryPairing,
@@ -43,9 +49,11 @@ import {
 	labelsFixture,
 	m6Fixture,
 	plainFixture,
+	projectFixture,
 	type QuickAddFixture,
 	sampleToday,
 } from "./quick-add/quick-add-fixtures.ts";
+import type { QuickAddRequests } from "./quick-add/useQuickAdd.ts";
 import { Setup } from "./Setup.tsx";
 import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
 import { LabelPicker } from "./task-detail/LabelPicker.tsx";
@@ -57,16 +65,24 @@ import {
 import { TaskDetailView } from "./task-detail/TaskDetailView.tsx";
 import { TaskEditView } from "./task-detail/TaskEditView.tsx";
 import {
+	archivedTasksFixture,
 	DETAIL_TODAY,
 	galleryLabels,
+	homeTasksFixture,
+	inboxFixture,
 	payRentDetail,
+	payRentInHome,
+	sectionPages,
 	weeklyReportDetail,
 } from "./task-detail/task-detail-fixtures.ts";
 import { TodayView } from "./today/TodayView.tsx";
 import {
 	allDoneData,
 	emptyData,
+	galleryProjectList,
 	mixedData,
+	PROJECT_IDS,
+	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures.ts";
 import { Button } from "./ui/Button.tsx";
@@ -132,18 +148,113 @@ function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				projectMarkers
 				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
 			/>
 		</Shell>
 	);
 }
 
+const never = <T,>(): Promise<T> => new Promise<T>(() => {});
+
+function NavGallery({
+	route,
+	menuOpen,
+	initialMoveTaskId,
+	initialPanel,
+}: {
+	route?: Route;
+	menuOpen?: boolean;
+	initialMoveTaskId?: string;
+	initialPanel?: ShellPanel;
+}) {
+	const [tasks] = useState<TasksBridge>(() => ({
+		today: async () => ({ ok: true, value: { ...projectsData } }),
+		setCompleted: () => never(),
+		parse: () => never(),
+		cancelParse: async () => {},
+		create: () => never(),
+	}));
+	const [detail] = useState(() => ({
+		bridge: {
+			get: () => never(),
+			update: () => never(),
+			remove: () => never(),
+			complete: () => never(),
+			addSubtask: () => never(),
+			labels: async () => ({ ok: true as const, value: galleryLabels }),
+			createLabel: () => never(),
+		} satisfies TaskDetailBridge,
+		today: () => DETAIL_TODAY,
+	}));
+	const [projects] = useState<ProjectsBridge>(() => ({
+		list: async () => ({ ok: true, value: galleryProjectList }),
+		sections: async (after) => ({
+			ok: true,
+			value: (after === null ? sectionPages[0] : sectionPages[1]) as never,
+		}),
+		tasks: async (id) => ({
+			ok: true,
+			value: id === PROJECT_IDS.old ? archivedTasksFixture : homeTasksFixture,
+		}),
+		cascade: async () => ({
+			ok: true,
+			value: { tasks: 5, sections: 2, subProjects: 1 },
+		}),
+		inbox: async () => ({ ok: true, value: inboxFixture }),
+		create: () => never(),
+		update: () => never(),
+		remove: () => never(),
+		createSection: () => never(),
+		renameSection: () => never(),
+		removeSection: () => never(),
+		move: async () => ({ ok: true, value: payRentInHome }),
+		updateLabel: () => never(),
+		removeLabel: () => never(),
+	}));
+	const [requests] = useState<QuickAddRequests>(() => ({
+		subscribe: () => () => {},
+	}));
+	const [pairing] = useState<PairingBridge>(() => ({ issue: () => never() }));
+	return (
+		<AppShell
+			host="home-server"
+			today={() => DETAIL_TODAY}
+			hasCapability={() => true}
+			tasks={tasks}
+			detail={detail}
+			projects={projects}
+			quickAdd={{ requests, open: () => {} }}
+			pairing={pairing}
+			onUnauthorized={async () => {}}
+			onSignOut={() => {}}
+			signOutPending={false}
+			limited={false}
+			onCheckAgain={() => {}}
+			{...(initialPanel
+				? {
+						initialPanel,
+						panelSeed: {
+							list: galleryProjectList,
+							labels: galleryLabels,
+						},
+					}
+				: {})}
+			{...(route ? { route } : {})}
+			{...(menuOpen ? { initialStatusMenuOpen: true } : {})}
+			{...(initialMoveTaskId ? { initialMoveTaskId } : {})}
+		/>
+	);
+}
+
 function QuickAddGallery({
 	fixture,
 	labels,
+	projects,
 }: {
 	fixture: QuickAddFixture;
 	labels?: LabelCountView[];
+	projects?: boolean;
 }) {
 	const [text, setText] = useState(fixture.text);
 	const [manual, setManual] = useState<ManualFields>({});
@@ -177,7 +288,7 @@ function QuickAddGallery({
 					today={sampleToday}
 					hintText={quickAddHint({
 						labels: labels !== undefined,
-						projects: false,
+						projects: projects === true,
 						desktop,
 					})}
 					{...(desktop ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {})}
@@ -244,10 +355,15 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 	const overlay = useViewportBelow(DETAIL_BESIDE_FROM);
 	const view = (layout: "panel" | "full") => (
 		<TaskDetailView
-			detail={payRentDetail}
+			detail={payRentInHome}
 			today={DETAIL_TODAY}
 			layout={layout}
 			next={null}
+			breadcrumb={{
+				text: breadcrumbText(payRentInHome.project, payRentInHome.section),
+				color: payRentInHome.project?.color ?? null,
+				onPress: () => {},
+			}}
 			onClose={() => {}}
 			onTitleSave={() => {}}
 			onDescriptionSave={() => {}}
@@ -530,6 +646,16 @@ export default function App() {
 			/>
 		);
 	}
+	if (galleryEnabled && hash === "#/gallery/quick-add-project") {
+		return (
+			<QuickAddGallery
+				key={hash}
+				fixture={projectFixture}
+				labels={galleryLabels}
+				projects
+			/>
+		);
+	}
 	if (galleryEnabled && hash === "#/gallery/quick-add-plain") {
 		return <QuickAddGallery key={hash} fixture={plainFixture} />;
 	}
@@ -553,6 +679,81 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/priority-labels") {
 		return <PriorityLabelsGallery key={hash} />;
+	}
+	if (
+		galleryEnabled &&
+		(hash === "#/gallery/main" || hash === "#/gallery/today-tabs")
+	) {
+		return <NavGallery key={hash} route={{ name: "today" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/browse") {
+		return <NavGallery key={hash} route={{ name: "browse" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/inbox") {
+		return <NavGallery key={hash} route={{ name: "inbox" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/project") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "project", id: PROJECT_IDS.home }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/archived") {
+		return (
+			<NavGallery key={hash} route={{ name: "project", id: PROJECT_IDS.old }} />
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/move-picker") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "inbox" }}
+				initialMoveTaskId={inboxFixture.tasks[0]?.id as string}
+			/>
+		);
+	}
+	const homeRoute: Route = { name: "project", id: PROJECT_IDS.home };
+	if (
+		galleryEnabled &&
+		(hash === "#/gallery/project-edit" || hash === "#/gallery/edit-project")
+	) {
+		return (
+			<NavGallery
+				key={hash}
+				route={homeRoute}
+				initialPanel={{ kind: "edit-project", id: PROJECT_IDS.home }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/delete-project") {
+		return (
+			<NavGallery
+				key={hash}
+				route={homeRoute}
+				initialPanel={{
+					kind: "edit-project",
+					id: PROJECT_IDS.home,
+					confirmDelete: true,
+				}}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/edit-label") {
+		const first = galleryLabels[0];
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "today" }}
+				{...(first
+					? { initialPanel: { kind: "edit-label", id: first.id } }
+					: {})}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/status-menu") {
+		return <NavGallery key={hash} route={{ name: "today" }} menuOpen />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });

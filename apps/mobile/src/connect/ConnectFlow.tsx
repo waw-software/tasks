@@ -8,26 +8,31 @@ import {
 	type ConnectResult,
 	capabilitiesFromHealth,
 	evaluateServerCompatibility,
+	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
 } from "@waw/api-contract/connect";
-import { localToday } from "@waw/api-contract/today";
+import { localToday, projectRows } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import {
 	type MutableRefObject,
 	type RefObject,
 	useCallback,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
+import { MobileNav, type NavActions } from "../nav/MobileNav";
+import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
 import {
 	type TaskDetailActions,
 	TaskDetailHost,
+	type TaskDetailMove,
 } from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
 import { Banner } from "../ui/Banner";
@@ -72,6 +77,8 @@ export type FlowControl = {
 	quickAdd?: QuickAddActions;
 	/** Present only while a task detail is open; for the dev actions. */
 	detail?: TaskDetailActions;
+	/** Present only while the shell has the capability projects; for the dev actions. */
+	nav?: NavActions;
 };
 
 type Screen =
@@ -184,6 +191,178 @@ function ShellWithToday({
 	);
 }
 
+/** With the capability projects: Today and Browse under a tab bar. */
+function ShellWithNav({
+	tasks,
+	projects,
+	serverUrl,
+	detail,
+	hasCapability,
+	onUnauthorized,
+	todayActions,
+	quickAddActions,
+	detailActions,
+	navActions,
+	openTaskId,
+	onOpenTask,
+	shell,
+}: {
+	tasks: TasksBridge;
+	projects: ProjectsBridge;
+	serverUrl: string;
+	/** Present only with the capability task-detail. */
+	detail: TaskDetailBridge | null;
+	hasCapability(name: string): boolean;
+	onUnauthorized(): Promise<void>;
+	todayActions: RefObject<TodayActions | null>;
+	quickAddActions: MutableRefObject<QuickAddActions | null>;
+	detailActions: MutableRefObject<TaskDetailActions | null>;
+	navActions: MutableRefObject<NavActions | null>;
+	openTaskId: string | null;
+	onOpenTask(id: string | null): void;
+	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
+}): React.JSX.Element {
+	// One write bumps once: the wrapped bridges bump, the Inbox bumps through onChanged.
+	const [changes, setChanges] = useState(0);
+	const bump = useCallback(() => setChanges((c) => c + 1), []);
+	const nav = useNav({
+		projects,
+		labels: detail ? detail.labels : async () => ({ ok: true, value: [] }),
+		serverUrl,
+		today: localTodayNow,
+		onUnauthorized: () => void onUnauthorized(),
+	});
+	const { reportFailure } = nav;
+	const navTasks = useMemo(
+		() => withNavReports(tasks, { onWrite: bump, onFailure: reportFailure }),
+		[tasks, bump, reportFailure],
+	);
+	// Inbox bumps through its own onChanged: its bridge only reports failures.
+	const inboxTasks = useMemo(
+		() =>
+			withNavReports(tasks, { onWrite: () => {}, onFailure: reportFailure }),
+		[tasks, reportFailure],
+	);
+	const navDetail = useMemo(
+		() =>
+			detail
+				? withDetailReports(detail, { onWrite: bump, onFailure: reportFailure })
+				: null,
+		[detail, bump, reportFailure],
+	);
+	const placeRef = useRef<string | null>(null);
+	const listRef = useRef(nav.snapshot.projects);
+	listRef.current = nav.snapshot.projects;
+	const move = useMemo<TaskDetailMove>(
+		() => ({
+			list: () => listRef.current,
+			sections: projects,
+			onMove: async (taskId, to) => {
+				const r = await answered(() =>
+					projects.move(taskId, to, localTodayNow()),
+				);
+				if (!r.ok) {
+					if (r.error === "unreachable" || r.error === "invalid-response")
+						reportFailure(r.error);
+					if (r.error === "unauthorized") void onUnauthorized();
+				}
+				todayActions.current?.refresh();
+				bump();
+				return r;
+			},
+		}),
+		[projects, reportFailure, onUnauthorized, todayActions, bump],
+	);
+	const qa = useQuickAdd({
+		tasks: navTasks,
+		hasCapability,
+		today: localTodayNow,
+		onUnauthorized,
+		onAdded: () => todayActions.current?.refresh(),
+		...(navDetail ? { detail: navDetail } : {}),
+		projects: {
+			choices: () =>
+				listRef.current
+					? projectRows(listRef.current).map(({ id, name, color }) => ({
+							id,
+							name,
+							color,
+						}))
+					: [],
+			defaultProjectId: () => placeRef.current,
+			isLive: async (id) => {
+				const r = await answered(() => projects.list(localTodayNow()));
+				return r.ok ? projectRows(r.value).some((row) => row.id === id) : null;
+			},
+		},
+	});
+	useEffect(() => {
+		quickAddActions.current = qa.actions;
+		return () => {
+			quickAddActions.current = null;
+		};
+	}, [qa.actions, quickAddActions]);
+	return (
+		<View style={styles.fill}>
+			{/* Today stays mounted under the detail: a write refreshes its live store. */}
+			<View style={openTaskId === null ? styles.fill : styles.hidden}>
+				<MobileNav
+					nav={nav}
+					projects={projects}
+					tasks={inboxTasks}
+					labels={
+						detail ? detail.labels : async () => ({ ok: true, value: [] })
+					}
+					place={placeRef}
+					actions={navActions}
+					today={
+						<TodayScreen
+							tasks={navTasks}
+							onUnauthorized={onUnauthorized}
+							actions={todayActions}
+							projectMarkers
+							{...(detail
+								? {
+										detail: {
+											completionDate: localTodayNow,
+											onOpen: onOpenTask,
+										},
+									}
+								: {})}
+						/>
+					}
+					shell={{
+						...shell,
+						...(qa.notice === null ? {} : { notice: qa.notice }),
+					}}
+					onAdd={qa.actions.open}
+					changes={changes}
+					onChanged={() => {
+						todayActions.current?.refresh();
+						bump();
+					}}
+					completionDate={localTodayNow}
+					onUnauthorized={onUnauthorized}
+					{...(detail ? { onOpenTask } : {})}
+				/>
+				<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
+			</View>
+			{navDetail && openTaskId !== null ? (
+				<TaskDetailHost
+					bridge={navDetail}
+					move={move}
+					id={openTaskId}
+					today={localTodayNow}
+					onChanged={() => todayActions.current?.refresh()}
+					onUnauthorized={onUnauthorized}
+					onClose={() => onOpenTask(null)}
+					actions={detailActions}
+				/>
+			) : null}
+		</View>
+	);
+}
+
 export function ConnectFlow({
 	start,
 	camera,
@@ -204,6 +383,7 @@ export function ConnectFlow({
 	const todayActions = useRef<TodayActions | null>(null);
 	const quickAddActions = useRef<QuickAddActions | null>(null);
 	const detailActions = useRef<TaskDetailActions | null>(null);
+	const navActions = useRef<NavActions | null>(null);
 	// Held here, not in the shell: the control the dev actions read follows it.
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	// A ref: a second code or press can come before the next render.
@@ -472,6 +652,29 @@ export function ConnectFlow({
 								}),
 					}
 				: {}),
+			...(showsToday(screen) &&
+			screen.name === "shell" &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("projects")
+				? {
+						nav: {
+							openBrowse: () => navActions.current?.openBrowse(),
+							openInbox: () => navActions.current?.openInbox(),
+							openProject: (n) => navActions.current?.openProject(n) ?? false,
+							moveFirstInbox: (p, s) =>
+								navActions.current?.moveFirstInbox(p, s) ?? false,
+							addSection: (n) => navActions.current?.addSection(n) ?? false,
+							archiveOpenProject: () =>
+								navActions.current?.archiveOpenProject() ?? false,
+							unarchiveOpenProject: () =>
+								navActions.current?.unarchiveOpenProject() ?? false,
+							deleteOpenProject: () =>
+								navActions.current?.deleteOpenProject() ?? false,
+							renameLabel: (f, t) =>
+								navActions.current?.renameLabel(f, t) ?? false,
+							deleteLabel: (n) => navActions.current?.deleteLabel(n) ?? false,
+						},
+					}
+				: {}),
 		});
 	});
 
@@ -566,6 +769,29 @@ export function ConnectFlow({
 			};
 			if (showsToday(screen) && startup.current) {
 				const { hasCapability } = capabilitiesFromHealth(screen.view.health);
+				if (hasCapability("projects")) {
+					return (
+						<ShellWithNav
+							tasks={startup.current.connection.tasks}
+							projects={startup.current.connection.projects}
+							serverUrl={screen.view.serverUrl}
+							detail={
+								hasCapability("task-detail")
+									? startup.current.connection.taskDetail
+									: null
+							}
+							hasCapability={hasCapability}
+							onUnauthorized={recheckToday}
+							todayActions={todayActions}
+							quickAddActions={quickAddActions}
+							detailActions={detailActions}
+							navActions={navActions}
+							openTaskId={openTaskId}
+							onOpenTask={setOpenTaskId}
+							shell={shellProps}
+						/>
+					);
+				}
 				return (
 					<ShellWithToday
 						tasks={startup.current.connection.tasks}

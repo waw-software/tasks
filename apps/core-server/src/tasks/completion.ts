@@ -3,7 +3,9 @@ import type { CompleteTaskReply } from "@waw/api-contract";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AppDb } from "../auth/device-store.ts";
 import { tasks } from "../db/schema.ts";
+import { LABELS_LOCK_KEY } from "./labels-store.ts";
 import { nextOccurrence } from "./next-occurrence.ts";
+import { lockProjectsShare } from "./project-store.ts";
 import {
 	type AppTx,
 	hideQuery,
@@ -13,7 +15,12 @@ import {
 	lockChildren,
 	lockSubtask,
 	lockTopLevel,
+	ProjectChanged,
+	projectRefsOf,
+	readLiveTask,
+	retryOnProjectChange,
 	subtaskCounts,
+	TaskConflict,
 	type TaskRow,
 	toTask,
 	touchTopLevel,
@@ -38,13 +45,19 @@ async function replyOf(
 	next: TaskRow | null,
 ): Promise<CompleteTaskReply> {
 	const ids = next ? [row.id, next.id] : [row.id];
-	const [labelMap, countMap] = await Promise.all([
+	const projected = [row, next].filter((r) => r?.projectId);
+	const [labelMap, countMap, refs] = await Promise.all([
 		labelsOf(tx, ids),
 		subtaskCounts(tx, ids),
+		projectRefsOf(
+			tx,
+			projected.map((r) => (r as TaskRow).id),
+		),
 	]);
 	const extrasOf = (r: TaskRow) => ({
 		labels: labelMap.get(r.id) ?? [],
 		subtasks: countMap.get(r.id) ?? { done: 0, total: 0 },
+		project: refs.get(r.id) ?? null,
 	});
 	return {
 		...toTask(row, extrasOf(row)),
@@ -78,11 +91,14 @@ async function createNext(
 			dueTime: row.dueTime,
 			recurrence: row.recurrence,
 			recurrenceAnchor: anchor,
+			projectId: row.projectId,
+			sectionId: row.sectionId,
 		})
 		.returning();
 	if (!next) {
 		throw new Error("task query failed");
 	}
+	await tx.execute(sql`select pg_advisory_xact_lock(${LABELS_LOCK_KEY})`);
 	const labelMap = await labelsOf(tx, [row.id]);
 	await linkLabels(tx, newId, labelMap.get(row.id) ?? []);
 	const children = await tx
@@ -97,6 +113,8 @@ async function createNext(
 				title: child.title,
 				position: child.position,
 				parentId: newId,
+				projectId: row.projectId,
+				sectionId: row.sectionId,
 			})),
 		);
 	}
@@ -114,11 +132,25 @@ export async function completeTask(
 	today: string,
 ): Promise<CompleteTaskReply | null> {
 	const key = idKey(id);
-	return db
-		.transaction(async (tx) => {
+	const attempt = () =>
+		db.transaction(async (tx) => {
+			const seen = await readLiveTask(tx, key);
+			if (!seen) {
+				return null;
+			}
+			if (seen.parentId === null && seen.projectId) {
+				await lockProjectsShare(tx, [seen.projectId]);
+			}
 			const top = await lockTopLevel(tx, key);
 			if (!top) {
 				return null;
+			}
+			if (
+				top.id === key &&
+				seen.parentId === null &&
+				(top.projectId ?? null) !== (seen.projectId ?? null)
+			) {
+				throw new ProjectChanged();
 			}
 			if (top.id !== key) {
 				const sub = await lockSubtask(tx, key, top.id);
@@ -155,8 +187,12 @@ export async function completeTask(
 			}
 			const next = linked ?? (await createNext(tx, row, today));
 			return replyOf(tx, row, next);
-		})
-		.catch(hideQuery);
+		});
+	const result = await retryOnProjectChange(attempt).catch(hideQuery);
+	if (result !== null && "refused" in result) {
+		throw new TaskConflict();
+	}
+	return result;
 }
 
 /** Reopens a task; an untouched next occurrence it created is removed. Resolves null for an unknown or deleted id. */
@@ -165,11 +201,33 @@ export async function uncompleteTask(
 	id: string,
 ): Promise<CompleteTaskReply | null> {
 	const key = idKey(id);
-	return db
-		.transaction(async (tx) => {
+	const attempt = () =>
+		db.transaction(async (tx) => {
+			const seen = await readLiveTask(tx, key);
+			if (!seen) {
+				return null;
+			}
+			let nextSeen: TaskRow | null = null;
+			if (seen.parentId === null) {
+				nextSeen = seen.nextOccurrenceId
+					? await readLiveTask(tx, seen.nextOccurrenceId)
+					: null;
+				await lockProjectsShare(
+					tx,
+					[seen.projectId, nextSeen?.projectId ?? null].filter(
+						(v): v is string => !!v,
+					),
+				);
+			}
 			const top = await lockTopLevel(tx, key);
 			if (!top) {
 				return null;
+			}
+			if (
+				top.id === key &&
+				(top.projectId ?? null) !== (seen.projectId ?? null)
+			) {
+				throw new ProjectChanged();
 			}
 			if (top.id !== key) {
 				const sub = await lockSubtask(tx, key, top.id);
@@ -208,6 +266,9 @@ export async function uncompleteTask(
 			if (row.nextOccurrenceId) {
 				kept = await liveRow(tx, row.nextOccurrenceId, true);
 			}
+			if (kept && (kept.projectId ?? null) !== (nextSeen?.projectId ?? null)) {
+				throw new ProjectChanged();
+			}
 			if (kept) {
 				// "Untouched" is decided by the database: updated_at still equals created_at.
 				const [removed] = await tx
@@ -236,6 +297,10 @@ export async function uncompleteTask(
 				}
 			}
 			return replyOf(tx, row, kept);
-		})
-		.catch(hideQuery);
+		});
+	const result = await retryOnProjectChange(attempt).catch(hideQuery);
+	if (result !== null && "refused" in result) {
+		throw new TaskConflict();
+	}
+	return result;
 }

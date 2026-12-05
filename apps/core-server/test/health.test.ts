@@ -25,11 +25,17 @@ describe("GET /health", () => {
 		expect(res.headers["content-type"]).toMatch(/^application\/json/);
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 	});
 
-	it("REQ-001 AC-01 lists task-detail", async () => {
+	it("REQ-001 AC-01 /health lists connect, today, quick-add, task-detail, projects", async () => {
 		const res = await getHealth();
 
 		expect(res.json().capabilities).toEqual([
@@ -37,6 +43,7 @@ describe("GET /health", () => {
 			"today",
 			"quick-add",
 			"task-detail",
+			"projects",
 		]);
 	});
 
@@ -67,7 +74,13 @@ describe("GET /health", () => {
 
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
 	});
@@ -78,7 +91,13 @@ describe("GET /health", () => {
 		expect(res.statusCode).toBe(200);
 		expect(res.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 	});
 

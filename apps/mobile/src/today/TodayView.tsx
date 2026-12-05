@@ -20,6 +20,8 @@ export type TodayViewProps = {
 	onRetry(): void;
 	/** Given with the capability task-detail: the title opens the task. */
 	onOpen?(id: string): void;
+	/** Given with the capability projects: a row shows its project. */
+	projectMarkers?: boolean;
 };
 
 const LOADING = "Loading…";
@@ -50,8 +52,12 @@ function TomorrowRow({ task }: { task: TaskView }): React.JSX.Element {
 function detailProps(
 	task: TaskView,
 	onOpen: TodayViewProps["onOpen"],
-): Pick<TaskRowProps, "labels" | "subtasks" | "onOpen"> {
+	projectMarkers: boolean | undefined,
+): Pick<TaskRowProps, "labels" | "subtasks" | "onOpen" | "project"> {
 	return {
+		...(projectMarkers === true && task.project
+			? { project: { name: task.project.name, color: task.project.color } }
+			: {}),
 		labels: (task.labels ?? []).map((label) => ({
 			name: `@${label.name}`,
 			color: label.color,
@@ -73,6 +79,7 @@ function Lists({
 	onShowCompleted,
 	onToggle,
 	onOpen,
+	projectMarkers,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
@@ -93,7 +100,7 @@ function Lists({
 								priority={task.priority}
 								checked={false}
 								{...(scheduleText !== undefined ? { scheduleText } : {})}
-								{...detailProps(task, onOpen)}
+								{...detailProps(task, onOpen, projectMarkers)}
 								onCheckedChange={() => onToggle(task.id, true)}
 							/>
 						);
@@ -151,7 +158,7 @@ function Lists({
 									title={task.title}
 									priority={task.priority}
 									checked
-									{...detailProps(task, onOpen)}
+									{...detailProps(task, onOpen, projectMarkers)}
 									onCheckedChange={() => onToggle(task.id, false)}
 								/>
 							)),

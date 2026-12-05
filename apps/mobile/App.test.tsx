@@ -95,6 +95,10 @@ jest.mock("./src/connect/startup", () => ({
 				cancelParse: () => mockCancelParse(),
 				create: (input: unknown) => mockCreate(input),
 			},
+			projects: {
+				list: async () => ({ ok: false, error: "unreachable" }),
+				inbox: async () => ({ ok: false, error: "unreachable" }),
+			},
 			taskDetail: {
 				get: (id: string, date: string) => mockDetailGet(id, date),
 				update: async () => ({ ok: false, error: "unreachable" }),
@@ -125,7 +129,13 @@ const restored = {
 		serverUrl: "https://tasks.example",
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		},
 		persisted: true,
 		limitedAccepted: false,
@@ -233,7 +243,7 @@ describe("App", () => {
 	it("REQ-007 AC-28: starts on the app when a connection is restored", async () => {
 		await render(<App />);
 
-		expect(screen.getByRole("button", { name: "Sign out" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
 		expect(heading("Connect to your server")).toBeNull();
 		expect(mockLoad).toHaveBeenCalledTimes(1);
 	});
@@ -255,11 +265,63 @@ describe("App", () => {
 
 			await fireEvent.press(screen.getByRole("button", { name: leave }));
 
-			expect(
-				screen.getByRole("button", { name: "Sign out" }),
-			).toBeOnTheScreen();
+			expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
 		},
 	);
+
+	it("REQ-004 galleryRoute maps today-tabs, browse and inbox", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/today-tabs`)).toBe("today-tabs");
+		expect(galleryRoute(`${base}/browse`)).toBe("browse");
+		expect(galleryRoute(`${base}/inbox`)).toBe("inbox");
+		expect(galleryRoute(`${base}/today`)).toBe("today");
+	});
+
+	it("REQ-004 galleryRoute maps project, archived and move-picker", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/project`)).toBe("project");
+		expect(galleryRoute(`${base}/archived`)).toBe("archived");
+		expect(galleryRoute(`${base}/move-picker`)).toBe("move-picker");
+		expect(galleryRoute(`${base}/project?from=test#top`)).toBe("project");
+		for (const url of [
+			`${base}/projects`,
+			`${base}/projectx`,
+			`${base}/project/more`,
+			`${base}/archivedx`,
+			`${base}/archived/more`,
+			`${base}/move-pickerx`,
+			`${base}/move-picker/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/project",
+			"exp://127.0.0.1:8081/?next=/--/gallery/archived",
+			"exp://127.0.0.1:8081/?next=/--/gallery/move-picker",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
+	it("REQ-004 the gallery routes edit-project, delete-project, edit-label and quick-add-project open their gallery sections", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		for (const name of [
+			"edit-project",
+			"delete-project",
+			"edit-label",
+			"quick-add-project",
+		]) {
+			expect(galleryRoute(`${base}/${name}`)).toBe(name);
+			expect(galleryRoute(`${base}/${name}?from=test#top`)).toBe(name);
+			for (const url of [
+				`${base}/${name}x`,
+				`${base}/${name}/more`,
+				`exp://127.0.0.1:8081/?next=/--/gallery/${name}`,
+				`exp://127.0.0.1:8081/#/--/gallery/${name}`,
+			]) {
+				expect(galleryRoute(url)).toBeNull();
+			}
+		}
+	});
 
 	it("REQ-007 AC-28: a dev screen link at start opens its fixture", async () => {
 		jest

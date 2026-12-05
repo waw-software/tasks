@@ -11,7 +11,9 @@ import {
 	type LabelCountView,
 	labelKey,
 	type ManualFields,
+	matchProject,
 	type ParseView,
+	type ProjectChoice,
 	type QuickAddChip,
 	type QuickAddToken,
 	type QuickAddTokenKind,
@@ -38,10 +40,18 @@ export const TITLE_ERROR_TEXT: Record<TitleError, string> = {
 	"control-character": "The title has characters that cannot be saved.",
 	malformed: "The title has characters that cannot be saved.",
 };
+export const PROJECT_GONE_TEXT =
+	"Couldn't add the task. The project is no longer available.";
 export const ADDED_MS = 4000;
 
 /** Requests to open the dialog from outside the shell button (P16's desktop shortcut). */
 export type QuickAddRequests = { subscribe(listener: () => void): () => void };
+
+/** The live projects #project may name, and the project a task lands in without one; both read on each call. */
+export type QuickAddProjects = {
+	choices(): ProjectChoice[];
+	defaultProjectId(): string | null;
+};
 
 export type UseQuickAddOptions = {
 	tasks: TasksBridge;
@@ -53,7 +63,16 @@ export type UseQuickAddOptions = {
 	shortcutHint?: boolean;
 	/** With task-detail: the label list, the calendar and Repeat come from it. */
 	detail?: TaskDetailBridge;
+	/** With it, #project matches these projects; without it quick add ignores the projects capability. */
+	projects?: QuickAddProjects;
 };
+
+/** A caller without `projects` stays as in M7 on a server that lists projects. */
+function withoutProjects(
+	has: (name: string) => boolean,
+): (name: string) => boolean {
+	return (name) => name !== "projects" && has(name);
+}
 
 export type QuickAdd = {
 	open: boolean;
@@ -84,17 +103,18 @@ function segmentsOf(
 	text: string,
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
+	project: ProjectChoice | null,
 ): HighlightSegment[] {
 	if (!quickAdd || applied === null) return highlightSegments(text, [], shown);
 	if (applied.text === text) {
-		return highlightSegments(text, applied.tokens, shown);
+		return highlightSegments(text, applied.tokens, shown, project);
 	}
 	if (!parsing) return highlightSegments(text, [], shown);
 	const prefix = commonPrefixLength(applied.text, text);
 	const kept: QuickAddToken[] = applied.tokens.filter(
 		(token) => token.end <= prefix,
 	);
-	return highlightSegments(text, kept, shown);
+	return highlightSegments(text, kept, shown, project);
 }
 
 function finalChips(
@@ -104,13 +124,14 @@ function finalChips(
 	today: string,
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
+	project: ProjectChoice | null,
 ): QuickAddChip[] {
 	if (!quickAdd) return [];
 	const input = taskInputOf(applied, text, manual, shown, true);
 	if ("error" in input) return [];
 	const base =
 		applied !== null && applied.text === text
-			? quickAddChips(applied, today, shown)
+			? quickAddChips(applied, today, shown, project)
 			: [];
 	const chips: QuickAddChip[] = [];
 	if (manual.dueDate === undefined) {
@@ -232,7 +253,11 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	};
 
 	const quickAdd = options.hasCapability("quick-add");
-	const shown = shownKinds(options.hasCapability);
+	const shown = shownKinds(
+		options.projects
+			? options.hasCapability
+			: withoutProjects(options.hasCapability),
+	);
 	const detailUi = quickAdd && options.hasCapability("task-detail");
 	const labelsOn = shown.has("label") && options.detail !== undefined;
 
@@ -306,7 +331,9 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		const submittedManual = manualRef.current;
 		const o = optionsRef.current;
 		const isQuickAdd = o.hasCapability("quick-add");
-		const kinds = shownKinds(o.hasCapability);
+		const kinds = shownKinds(
+			o.projects ? o.hasCapability : withoutProjects(o.hasCapability),
+		);
 		const finish = () => {
 			pendingRef.current = false;
 			if (mountedRef.current) setPending(false);
@@ -334,12 +361,21 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			view = reply.ok && reply.value.text === submitted ? reply.value : null;
 		}
 
+		// The choices are read now: a project archived or deleted meanwhile no longer matches.
+		let projectId: string | null | undefined;
+		if (o.projects) {
+			const matched =
+				view === null ? null : matchProject(view, o.projects.choices());
+			if (matched !== null) view = matched.view;
+			projectId = matched?.project?.id ?? o.projects.defaultProjectId();
+		}
 		const input = taskInputOf(
 			view,
 			submitted,
 			submittedManual,
 			kinds,
 			isQuickAdd,
+			projectId,
 		);
 		if ("error" in input) {
 			setError(TITLE_ERROR_TEXT[input.error]);
@@ -369,15 +405,27 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			await optionsRef.current.onUnauthorized();
 		}
 		if (mountedRef.current && sameSession) {
-			setError(result.error === "unreachable" ? UNREACHABLE_TEXT : FAILED_TEXT);
+			setError(
+				result.error === "unreachable"
+					? UNREACHABLE_TEXT
+					: input.projectId !== undefined && result.error !== "unauthorized"
+						? PROJECT_GONE_TEXT
+						: FAILED_TEXT,
+			);
 		}
 		finish();
 	};
 
 	const today = options.today();
+	// Read on every render, so a list that arrives after the parse re-matches #project.
+	const matched: { view: ParseView | null; project: ProjectChoice | null } =
+		options.projects && applied !== null
+			? matchProject(applied, options.projects.choices())
+			: { view: applied, project: null };
+	const matchedView = matched.view;
 	const input = quickAdd
 		? taskInputOf(
-				applied,
+				matchedView,
 				text,
 				manual.dueDate === undefined ? {} : { dueDate: manual.dueDate },
 				shown,
@@ -394,7 +442,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 				};
 
 	const typedInput = quickAdd
-		? taskInputOf(applied, text, {}, shown, quickAdd)
+		? taskInputOf(matchedView, text, {}, shown, quickAdd)
 		: null;
 	const typedLabels =
 		typedInput === null || "error" in typedInput
@@ -454,7 +502,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 
 	const detailView: Pick<QuickAddViewProps, "calendar" | "repeat"> = detailUi
 		? (() => {
-				const full = taskInputOf(applied, text, manual, shown, quickAdd);
+				const full = taskInputOf(matchedView, text, manual, shown, quickAdd);
 				const rule = "error" in full ? null : (full.recurrence ?? null);
 				return {
 					calendar: {
@@ -471,8 +519,23 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		...detailView,
 		text,
 		onTextChange,
-		segments: segmentsOf(applied, parsing, text, shown, quickAdd),
-		chips: finalChips(applied, text, manual, today, shown, quickAdd),
+		segments: segmentsOf(
+			matchedView,
+			parsing,
+			text,
+			shown,
+			quickAdd,
+			matched.project,
+		),
+		chips: finalChips(
+			matchedView,
+			text,
+			manual,
+			today,
+			shown,
+			quickAdd,
+			matched.project,
+		),
 		manual,
 		onManualChange,
 		showTime: quickAdd,

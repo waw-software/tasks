@@ -8,7 +8,9 @@ import {
 	type ManualDateChoice,
 	type ManualFields,
 	manualDueDate,
+	matchProject,
 	type ParseView,
+	type ProjectChoice,
 	type QuickAddChip,
 	type QuickAddTokenKind,
 	quickAddChips,
@@ -54,7 +56,36 @@ export type UseQuickAddOptions = {
 	onAdded(): void;
 	/** Present only with the capability task-detail. */
 	detail?: TaskDetailBridge;
+	/** Present when #project is understood; without it quick add is as before. */
+	projects?: {
+		choices(): ProjectChoice[];
+		/** The open live project's id; null otherwise. */
+		defaultProjectId(): string | null;
+		/** A re-read: true live, false gone, null could not check. */
+		isLive?(projectId: string): Promise<boolean | null>;
+	};
 };
+
+export const PROJECT_GONE_TEXT =
+	"Couldn't add the task. The project is no longer available.";
+
+/** The token kinds shown: #project only when the app passes its live projects. */
+function shownOf(options: UseQuickAddOptions): ReadonlySet<QuickAddTokenKind> {
+	const kinds = shownKinds(options.hasCapability);
+	if (options.projects !== undefined) return kinds;
+	return new Set([...kinds].filter((kind) => kind !== "project"));
+}
+
+/** The parse with only a #project that names a live project; null view stays null. */
+function matchedOf(
+	options: UseQuickAddOptions,
+	view: ParseView | null,
+): { view: ParseView | null; project: ProjectChoice | null } {
+	if (view === null || options.projects === undefined) {
+		return { view, project: null };
+	}
+	return matchProject(view, options.projects.choices());
+}
 
 export type QuickAdd = {
 	sheet: QuickAddSheetProps;
@@ -71,12 +102,18 @@ export function understoodChips(
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
 	today: string,
+	project?: ProjectChoice | null,
 ): QuickAddChip[] {
 	if (!quickAdd) return [];
 	const parsed = view !== null && view.text === text ? view : null;
 	const kinds = new Set<QuickAddTokenKind>();
 	if (parsed !== null) {
-		for (const segment of highlightSegments(text, parsed.tokens, shown)) {
+		for (const segment of highlightSegments(
+			text,
+			parsed.tokens,
+			shown,
+			project,
+		)) {
 			if (segment.kind !== null) kinds.add(segment.kind);
 		}
 	}
@@ -118,7 +155,7 @@ export function understoodChips(
 	}
 	const seen = new Set<string>();
 	if (parsed !== null) {
-		for (const chip of quickAddChips(parsed, today, shown)) {
+		for (const chip of quickAddChips(parsed, today, shown, project)) {
 			if (chip.kind === "project" || chip.kind === "label") chips.push(chip);
 			if (chip.kind === "label")
 				seen.add(labelKey(chip.text.replace(/^@/, "")));
@@ -214,7 +251,7 @@ function createMachine(
 		if (m.live) m.rerender();
 	};
 	const quickAdd = () => m.options.hasCapability("quick-add");
-	const shown = () => shownKinds(m.options.hasCapability);
+	const shown = () => shownOf(m.options);
 
 	const cancelParse = () => {
 		m.seq += 1;
@@ -253,7 +290,18 @@ function createMachine(
 
 	const create = () => {
 		const { text, manual, view } = m.state;
-		const input = taskInputOf(view, text, manual, shown(), quickAdd());
+		const matched = matchedOf(
+			m.options,
+			view !== null && view.text === text ? view : null,
+		);
+		const input = taskInputOf(
+			matched.view,
+			text,
+			manual,
+			shown(),
+			quickAdd(),
+			matched.project?.id ?? m.options.projects?.defaultProjectId() ?? null,
+		);
 		if ("error" in input) {
 			set({ error: TITLE_ERROR_TEXT[input.error], pending: false });
 			return;
@@ -284,7 +332,25 @@ function createMachine(
 				} else if (result.error === "unreachable") {
 					fail(connectErrorText("unreachable"), current);
 				} else {
-					fail(FAILED_TEXT, current);
+					const { projectId } = input;
+					const isLive = m.options.projects?.isLive;
+					if (projectId === undefined || isLive === undefined) {
+						fail(FAILED_TEXT, current);
+						return;
+					}
+					isLive(projectId).then(
+						(live) => {
+							if (m.live) {
+								fail(
+									live === false ? PROJECT_GONE_TEXT : FAILED_TEXT,
+									current && mine === m.gen,
+								);
+							}
+						},
+						() => {
+							if (m.live) fail(FAILED_TEXT, current && mine === m.gen);
+						},
+					);
 				}
 			},
 			() => {
@@ -425,21 +491,22 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 
 	const { state } = machine;
 	const quickAdd = options.hasCapability("quick-add");
-	const shown = shownKinds(options.hasCapability);
-	const { text, view } = state;
+	const shown = shownOf(options);
+	const { text } = state;
+	const { view, project } = matchedOf(options, state.view);
 
 	let segments: HighlightSegment[];
 	if (!quickAdd || view === null) {
 		segments = highlightSegments(text, [], shown);
 	} else if (view.text === text) {
-		segments = highlightSegments(text, view.tokens, shown);
+		segments = highlightSegments(text, view.tokens, shown, project);
 	} else {
 		const kept = view.tokens.filter(
 			(token) =>
 				text.slice(token.start, token.end) ===
 				view.text.slice(token.start, token.end),
 		);
-		segments = highlightSegments(text, kept, shown);
+		segments = highlightSegments(text, kept, shown, project);
 	}
 
 	const fresh = quickAdd && view !== null && view.text === text ? view : null;
@@ -455,6 +522,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			shown,
 			quickAdd,
 			state.day,
+			project,
 		),
 		manual: state.manual,
 		onManualChange: machine.onManualChange,
@@ -462,7 +530,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		today: state.day,
 		hintText: quickAddHint({
 			labels: options.hasCapability("task-detail"),
-			projects: options.hasCapability("projects"),
+			projects: shown.has("project"),
 			desktop: false,
 		}),
 		pending: state.pending,

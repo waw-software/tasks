@@ -22,6 +22,8 @@ export type TodayScreenProps = {
 	actions?: { current: TodayActions | null };
 	/** Given with the capability task-detail. */
 	detail?: { completionDate(): string; onOpen(id: string): void };
+	/** Given with the capability projects: a row shows its project. */
+	projectMarkers?: boolean;
 };
 
 // The view shows this one as "Something went wrong" with Retry.
@@ -32,6 +34,7 @@ export function TodayScreen({
 	onUnauthorized,
 	actions,
 	detail,
+	projectMarkers,
 }: TodayScreenProps): React.JSX.Element {
 	const completionDate = detail?.completionDate;
 	const options = useMemo(
@@ -124,6 +127,7 @@ export function TodayScreen({
 			onToggle={toggle}
 			onRetry={refresh}
 			{...(detail ? { onOpen: detail.onOpen } : {})}
+			{...(projectMarkers !== undefined ? { projectMarkers } : {})}
 		/>
 	);
 }

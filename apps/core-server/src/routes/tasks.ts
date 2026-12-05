@@ -34,7 +34,7 @@ import {
 	toPriority,
 	utcToday,
 } from "../tasks/task-input.ts";
-import { createTaskFull } from "../tasks/task-store.ts";
+import { createTaskFull, TaskConflict } from "../tasks/task-store.ts";
 
 // The body of complete/uncomplete is optional. ajv drops extra keys and coerces types, so
 // the raw body is checked first; a body that is not an object is left to the schema.
@@ -103,6 +103,8 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 				priority,
 				labels,
 				parentId,
+				projectId,
+				sectionId,
 			} = request.body;
 			// The raw value is bounded by bodyLimit.
 			const checked = checkTaskTitle(title);
@@ -154,6 +156,8 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 				description: description?.ok ? description.description : null,
 				labels: labels ?? [],
 				parentId: parentId ?? null,
+				projectId: projectId ?? null,
+				sectionId: sectionId ?? null,
 			});
 			if ("refused" in result) {
 				const refusal = refusalReply(result);
@@ -179,6 +183,7 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 						401: UnauthorizedSchema,
 						403: SessionForbiddenSchema,
 						404: TaskNotFoundSchema,
+						409: ConflictSchema,
 					},
 				},
 			},
@@ -189,10 +194,18 @@ const tasksRoutes: FastifyPluginAsync<AppOptions> = async (
 						.code(400)
 						.send(badRequest("body/date must be a real calendar date"));
 				}
-				const task =
-					action === "complete"
-						? await completeTask(db, request.params.id, date ?? utcToday())
-						: await uncompleteTask(db, request.params.id);
+				let task: Awaited<ReturnType<typeof completeTask>>;
+				try {
+					task =
+						action === "complete"
+							? await completeTask(db, request.params.id, date ?? utcToday())
+							: await uncompleteTask(db, request.params.id);
+				} catch (error) {
+					if (error instanceof TaskConflict) {
+						return reply.code(409).send({ error: "conflict" as const });
+					}
+					throw error;
+				}
 				if (!task) {
 					return reply.code(404).send({ error: "not_found" as const });
 				}

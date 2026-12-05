@@ -1,11 +1,15 @@
+import type { ProjectsBridge } from "@waw/api-contract/connect";
 import {
 	type HighlightSegment,
 	highlightSegments,
 	type LabelCountView,
 	type ManualFields,
 	type ParseView,
+	type ProjectChoice,
 	type QuickAddChip,
 	quickAddChips,
+	quickAddHint,
+	type SectionsPort,
 	shownKinds,
 	type TodayData,
 } from "@waw/api-contract/today";
@@ -19,7 +23,14 @@ import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
+import { EditLabelSheet } from "./labels/EditLabelSheet";
+import { BrowseScreen } from "./nav/BrowseScreen";
+import { NavFrame } from "./nav/MobileNav";
 import OverlaysGallery from "./OverlaysGallery";
+import { EditProjectScreen } from "./projects/EditProjectScreen";
+import { InboxList } from "./projects/InboxScreen";
+import { MoveSheet } from "./projects/MoveSheet";
+import { ProjectList } from "./projects/ProjectScreen";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
 import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
@@ -27,14 +38,23 @@ import { PriorityLabelsScreen } from "./task-detail/PriorityLabelsScreen";
 import { RepeatScreen } from "./task-detail/RepeatScreen";
 import { TaskDetailScreen } from "./task-detail/TaskDetailScreen";
 import {
+	archivedTasksFixture,
 	DETAIL_TODAY,
-	payRentDetail,
+	homeTasksFixture,
+	moveList,
+	payRentInHome,
+	sectionPages,
 } from "./task-detail/task-detail-fixtures";
 import { TodayView } from "./today/TodayView";
 import {
 	allDoneData,
 	emptyData,
+	FIXTURE_DATE,
+	inboxData,
 	mixedData,
+	navList,
+	navSnapshot,
+	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures";
 import { Banner } from "./ui/Banner";
@@ -192,8 +212,18 @@ export type GallerySection =
 	| "today"
 	| "today-done"
 	| "today-empty"
+	| "today-tabs"
+	| "browse"
+	| "inbox"
+	| "project"
+	| "archived"
+	| "move-picker"
 	| "quick-add"
 	| "quick-add-plain"
+	| "quick-add-project"
+	| "edit-project"
+	| "delete-project"
+	| "edit-label"
 	| "task-detail"
 	| "delete-task"
 	| "due-picker"
@@ -211,8 +241,18 @@ const titles: Record<GallerySection, string> = {
 	today: "Today",
 	"today-done": "Today",
 	"today-empty": "Today",
+	"today-tabs": "Today",
+	browse: "Browse",
+	inbox: "Inbox",
+	project: "Project",
+	archived: "Project",
+	"move-picker": "Inbox",
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
+	"quick-add-project": "New task",
+	"edit-project": "Edit project",
+	"delete-project": "Edit project",
+	"edit-label": "Browse",
 	"task-detail": "Task",
 	"delete-task": "Task",
 	"due-picker": "Due date",
@@ -276,6 +316,98 @@ const quickAddFixtures: Record<
 	},
 };
 
+const homeProject = navList.projects.find(({ name }) => name === "Home");
+const homeChoice: ProjectChoice | null =
+	homeProject === undefined
+		? null
+		: { id: homeProject.id, name: homeProject.name, color: homeProject.color };
+
+const projectsShown = shownKinds((name) =>
+	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+);
+
+const projectQuickAddFixture: QuickAddFixture = {
+	segments: highlightSegments(
+		sampleText,
+		sampleParse.tokens,
+		projectsShown,
+		homeChoice,
+	),
+	chips: quickAddChips(sampleParse, sampleToday, projectsShown, homeChoice),
+	showTime: true,
+};
+
+const galleryProjects: Pick<
+	ProjectsBridge,
+	"create" | "update" | "remove" | "cascade"
+> = {
+	create: async () => {
+		throw new Error("gallery fixture");
+	},
+	update: async () => {
+		throw new Error("gallery fixture");
+	},
+	remove: async () => ({ ok: true, value: null }),
+	cascade: async () => ({
+		ok: true,
+		value: { tasks: 5, sections: 2, subProjects: 1 },
+	}),
+};
+
+const galleryLabelBridge: Pick<ProjectsBridge, "updateLabel" | "removeLabel"> =
+	{
+		updateLabel: async () => {
+			throw new Error("gallery fixture");
+		},
+		removeLabel: async () => ({ ok: true, value: null }),
+	};
+
+function EditProjectGallery({ deleting }: { deleting: boolean }) {
+	const [confirm, setConfirm] = useState(deleting);
+	if (homeProject === undefined) return null;
+	return (
+		<EditProjectScreen
+			mode={{ kind: "edit", project: homeProject }}
+			list={navList}
+			projects={galleryProjects}
+			deleting={confirm}
+			onDeletingChange={setConfirm}
+			onBack={() => {}}
+			onSaved={() => {}}
+			onDeleted={() => {}}
+			onChanged={() => {}}
+			onUnauthorized={async () => {}}
+		/>
+	);
+}
+
+function EditLabelGallery() {
+	const [deleting, setDeleting] = useState(false);
+	const label = navSnapshot.labels?.find(({ name }) => name === "money");
+	if (label === undefined) return null;
+	return (
+		<>
+			<NavGallery section="browse" />
+			<EditLabelSheet
+				open
+				label={label}
+				bridge={galleryLabelBridge}
+				labels={async () => ({
+					ok: true,
+					value: [{ ...label, openTasks: 6 }],
+				})}
+				deleting={deleting}
+				onDeletingChange={setDeleting}
+				onClose={() => {}}
+				onSaved={() => {}}
+				onDeleted={() => {}}
+				onChanged={() => {}}
+				onUnauthorized={async () => {}}
+			/>
+		</>
+	);
+}
+
 function TaskDetailGallery({
 	confirm,
 	onBack,
@@ -286,9 +418,10 @@ function TaskDetailGallery({
 	return (
 		<>
 			<TaskDetailScreen
-				detail={payRentDetail}
+				detail={payRentInHome}
 				today={DETAIL_TODAY}
 				next={null}
+				breadcrumb={{ text: "Home / Bills", color: "red", onPress() {} }}
 				onClose={onBack}
 				onTitleSave={() => {}}
 				onDescriptionSave={() => {}}
@@ -305,8 +438,8 @@ function TaskDetailGallery({
 			{confirm ? (
 				<DeleteTaskConfirm
 					open
-					title={payRentDetail.title}
-					subtasks={payRentDetail.subtaskItems.length}
+					title={payRentInHome.title}
+					subtasks={payRentInHome.subtaskItems.length}
 					onCancel={() => {}}
 					onConfirm={() => {}}
 				/>
@@ -459,12 +592,44 @@ export default function Gallery({
 		return <QuickAddGallery fixture={quickAddFixtures[section]} />;
 	}
 
+	if (section === "quick-add-project") {
+		return (
+			<QuickAddGallery
+				fixture={projectQuickAddFixture}
+				hintText={quickAddHint({
+					labels: true,
+					projects: true,
+					desktop: false,
+				})}
+			/>
+		);
+	}
+
+	if (section === "edit-project" || section === "delete-project") {
+		return <EditProjectGallery deleting={section === "delete-project"} />;
+	}
+
+	if (section === "edit-label") {
+		return <EditLabelGallery />;
+	}
+
 	if (
 		section === "today" ||
 		section === "today-done" ||
 		section === "today-empty"
 	) {
 		return <TodayGallery data={todayData[section]} />;
+	}
+
+	if (
+		section === "today-tabs" ||
+		section === "browse" ||
+		section === "inbox" ||
+		section === "project" ||
+		section === "archived" ||
+		section === "move-picker"
+	) {
+		return <NavGallery section={section} />;
 	}
 
 	if (section === "navigation") {
@@ -522,7 +687,124 @@ function TodayGallery({ data }: { data: TodayData }) {
 	);
 }
 
-function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
+// Answers the section pages at once, so the move picker is full when photographed.
+const sectionsPort: SectionsPort = {
+	sections: async (after) => {
+		const page = after === null ? sectionPages[0] : sectionPages[1];
+		if (!page) throw new Error("fixture changed");
+		return { ok: true, value: page };
+	},
+};
+
+function NavGallery({
+	section,
+}: {
+	section:
+		| "today-tabs"
+		| "browse"
+		| "inbox"
+		| "project"
+		| "archived"
+		| "move-picker";
+}) {
+	const [snapshot] = useState(() => readySnapshot(projectsData));
+	const [showCompleted, setShowCompleted] = useState(false);
+	return (
+		<NavFrame
+			tab={section === "today-tabs" ? "today" : "browse"}
+			onTabChange={() => {}}
+			{...(section === "browse" ||
+			section === "project" ||
+			section === "archived"
+				? {}
+				: { onAdd: () => {} })}
+		>
+			<ConnectedShell
+				limited={false}
+				persisted
+				onSignOut={() => {}}
+				signOutPending={false}
+				onCheckAgain={() => {}}
+				nav
+			>
+				{section === "today-tabs" ? (
+					<TodayView
+						snapshot={snapshot}
+						showCompleted={showCompleted}
+						onShowCompleted={setShowCompleted}
+						onToggle={() => {}}
+						onRetry={() => {}}
+						projectMarkers
+					/>
+				) : null}
+				{section === "browse" ? (
+					<BrowseScreen
+						snapshot={navSnapshot}
+						onOpenInbox={() => {}}
+						onRetry={() => {}}
+						onSignOut={() => {}}
+						signOutPending={false}
+					/>
+				) : null}
+				{section === "inbox" || section === "move-picker" ? (
+					<InboxList
+						load={{ status: "ready", inbox: inboxData }}
+						today={FIXTURE_DATE}
+						completeFailed={false}
+						pending={new Set()}
+						onBack={() => {}}
+						onRetry={() => {}}
+						onComplete={() => {}}
+						{...(section === "move-picker" ? { onMove: () => {} } : {})}
+					/>
+				) : null}
+				{section === "move-picker" ? (
+					<MoveSheet
+						open
+						list={moveList}
+						sections={sectionsPort}
+						current={{ projectId: null, sectionId: null }}
+						onMove={async () => ({ ok: true, value: null })}
+						onClose={() => {}}
+					/>
+				) : null}
+				{section === "project" || section === "archived" ? (
+					<ProjectList
+						load={{
+							status: "ready",
+							view:
+								section === "project" ? homeTasksFixture : archivedTasksFixture,
+						}}
+						today={FIXTURE_DATE}
+						pending={new Set()}
+						completeFailed={false}
+						onBack={() => {}}
+						onRetry={() => {}}
+						onComplete={() => {}}
+						{...(section === "project"
+							? {
+									addSection: async () => null,
+									sectionMenu: () => ({
+										deleteText: "",
+										onRename: async () => null,
+										onDelete: async () => null,
+									}),
+								}
+							: { onUnarchive: async () => null })}
+					/>
+				) : null}
+			</ConnectedShell>
+		</NavFrame>
+	);
+}
+
+function QuickAddGallery({
+	fixture,
+	hintText = QUICK_ADD_HINT,
+}: {
+	fixture: QuickAddFixture;
+	hintText?: string;
+}) {
 	const [text, setText] = useState(sampleText);
 	const [manual, setManual] = useState<ManualFields>({});
 	const unchanged = text === sampleText;
@@ -539,7 +821,7 @@ function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
 				onManualChange={setManual}
 				showTime={fixture.showTime}
 				today={sampleToday}
-				hintText={QUICK_ADD_HINT}
+				hintText={hintText}
 				pending={false}
 				onSubmit={() => {}}
 				onCancel={() => {}}

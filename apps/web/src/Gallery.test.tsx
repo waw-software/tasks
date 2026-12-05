@@ -3,6 +3,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -384,7 +385,10 @@ test("REQ-004 AC-20 presentation: wide navigation shows the sidebar", () => {
 		"#/gallery",
 	);
 	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
-	const sidebar = within(screen.getByRole("complementary"));
+	const sidebar = within(
+		screen.getByRole("navigation", { name: "Sidebar" })
+			.parentElement as HTMLElement,
+	);
 	for (const name of [
 		"Inbox, 3 tasks",
 		"Today, 5 tasks",
@@ -561,6 +565,56 @@ test("the quick-add-labels route opens only in a gallery build", () => {
 	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
 });
 
+test("REQ-005 AC-22 AC-23 gallery quick-add-project at 1440: #Home with the red marker in the field, the chip Home with the marker, @money green, the #project hint", () => {
+	openGalleryRoute("#/gallery/quick-add-project", 1440);
+
+	const dialog = screen.getByRole("dialog", { name: "New task" });
+	const project = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] span[data-kind="project"]',
+	);
+	expect(project?.textContent).toBe("#Home");
+	expect(project?.getAttribute("data-color")).toBe("red");
+	expect(
+		project?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+	const chip = dialog.querySelector<HTMLElement>('li[data-kind="project"]');
+	expect(chip?.textContent).toBe("Home");
+	expect(chip?.getAttribute("data-color")).toBe("red");
+	expect(
+		chip?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+	const label = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] [data-kind="label"]',
+	);
+	expect(label?.textContent).toBe("@money");
+	expect(label?.getAttribute("data-color")).toBe("green");
+	expect(
+		within(dialog).getByText(
+			"Type it the way you say it: dates, p1 to p4, #project, @label.",
+		),
+	).toBeDefined();
+});
+
+test("gallery quick-add-project at 390 is the sheet with heading New task", () => {
+	openGalleryRoute("#/gallery/quick-add-project", 390);
+
+	expect(screen.getByRole("heading", { name: "New task" })).toBeDefined();
+	expect(
+		document.querySelector('li[data-kind="project"][data-color="red"]')
+			?.textContent,
+	).toBe("Home");
+});
+
+test("the quick-add-project route opens only in a gallery build", () => {
+	const fetchOff = openGalleryRoute("#/gallery/quick-add-project", 1440, false);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(fetchOff).not.toHaveBeenCalled();
+	cleanup();
+
+	openGalleryRoute("#/gallery/quick-add-project", 1440);
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
+});
+
 test("REQ-002 AC-08 gallery task-detail at 1440: the Today row Pay rent shows @money, 1 of 3 subtasks and is selected", () => {
 	openGalleryRoute("#/gallery/task-detail", 1440);
 
@@ -648,6 +702,227 @@ test("gallery priority-labels at 390", () => {
 	expect(screen.getByRole("button", { name: "New label" })).toBeDefined();
 	expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
 	expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+});
+
+test("REQ-004 AC-20 #/gallery/main at 1440: sidebar, Today with project markers, h1 WAW Tasks", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/main", 1440);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	const sidebar = within(
+		await screen.findByRole("navigation", { name: "Sidebar" }),
+	);
+	expect(
+		await sidebar.findByRole("link", { name: "Inbox, 3 tasks" }),
+	).toBeDefined();
+	expect(sidebar.getByRole("button", { name: "New project" })).toBeDefined();
+	expect(heading(2, "Today")).toBeDefined();
+	const project = (await screen.findByRole("checkbox", { name: "Pay rent" }))
+		.closest('[data-part="row"]')
+		?.querySelector('[data-part="project"]');
+	expect(project?.textContent).toBe("Home");
+	expect(
+		project?.querySelector("[data-color]")?.getAttribute("data-color"),
+	).toBe("red");
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today and Browse with Add task", () => {
+	const fetchStub = openGalleryRoute("#/gallery/today-tabs", 390);
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Browse"]);
+	expect(screen.getByRole("button", { name: "Add task" })).toBeDefined();
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Today")).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/browse at 390: Browse with home-server · connected", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/browse", 390);
+
+	expect(heading(2, "Browse")).toBeDefined();
+	expect(
+		await screen.findByRole("button", { name: "home-server · connected" }),
+	).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 #/gallery/status-menu at 1440: the status popover is open with Pair a phone and Sign out", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/status-menu", 1440);
+
+	const status = await screen.findByRole("button", {
+		name: "home-server · connected",
+	});
+	expect(status.getAttribute("aria-expanded")).toBe("true");
+	expect(screen.getByRole("button", { name: "Pair a phone" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-06 #/gallery/inbox at 390: Inbox, 3 to sort, the note, No date and Move", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/inbox", 390);
+
+	expect(heading(2, "Inbox")).toBeDefined();
+	expect(await screen.findByText("3 to sort")).toBeDefined();
+	expect(
+		screen.getByText(
+			"Everything you capture without a project lands here. Sort it when you have a minute.",
+		),
+	).toBeDefined();
+	expect(screen.getByText("Idea: a weekly review routine")).toBeDefined();
+	expect(screen.getAllByText("No date").length).toBeGreaterThan(0);
+	expect(screen.getAllByRole("button", { name: "Move" })).toHaveLength(3);
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-07 #/gallery/project at 390: Home, 5 tasks, Bills 2, Repairs 2, No section 1, Add section", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/project", 390);
+
+	expect(await screen.findByRole("heading", { name: "Home" })).toBeDefined();
+	expect(screen.getByText("5 tasks")).toBeDefined();
+	for (const [name, count] of [
+		["Bills", "2"],
+		["Repairs", "2"],
+		["No section", "1"],
+	]) {
+		const header = screen.getByText(name as string).parentElement;
+		expect(header?.textContent).toContain(count as string);
+	}
+	expect(screen.getByRole("button", { name: "Add section" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-07 #/gallery/archived at 1440: the banner and Unarchive, no checkboxes", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/archived", 1440);
+
+	expect(await screen.findByText("This project is archived.")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Unarchive" })).toBeDefined();
+	expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+	expect(screen.queryByRole("button", { name: "Add section" })).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test.each([1440, 390])(
+	"REQ-002 AC-12 #/gallery/move-picker at %i: Move to with Inbox, Home and Bills",
+	async (width) => {
+		const fetchStub = openGalleryRoute("#/gallery/move-picker", width);
+
+		const picker = within(
+			await screen.findByRole("dialog", { name: "Move to" }),
+		);
+		expect(picker.getByRole("heading", { name: "Move to" })).toBeDefined();
+		expect(picker.getByText("Inbox")).toBeDefined();
+		expect(picker.getByText("Home")).toBeDefined();
+		expect(await picker.findByText("Bills")).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
+test("REQ-002 AC-12 gallery task-detail at 1440 shows the breadcrumb Home / Bills", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	expect(screen.getByRole("button", { name: "Home / Bills" })).toBeDefined();
+});
+
+test("the P11 gallery routes open only in a gallery build", async () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/inbox", 390, "3 to sort"],
+		["#/gallery/project", 390, "Add section"],
+		["#/gallery/archived", 1440, "This project is archived."],
+		["#/gallery/move-picker", 1440, "Move to"],
+	];
+	for (const [hash, width, text] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByText(text)).toBeNull();
+		expect(screen.queryByRole("button", { name: text })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		await waitFor(() =>
+			expect(
+				screen.queryByText(text) ??
+					screen.queryByRole("button", { name: text }),
+			).not.toBeNull(),
+		);
+		cleanup();
+	}
+});
+
+test("REQ-002 #/gallery/project-edit at 1440: the Edit project panel beside the Home project", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/project-edit", 1440);
+
+	expect(heading(1, "Edit project")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Archive" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Delete project" })).toBeDefined();
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Home" }),
+	).toBeDefined();
+	expect(document.querySelector("dialog[open]")).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 #/gallery/edit-project at 390: the full-screen Edit project with Save and Pin to the top of Browse", () => {
+	const fetchStub = openGalleryRoute("#/gallery/edit-project", 390);
+
+	expect(heading(1, "Edit project")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Save" })).toBeDefined();
+	expect(screen.getByLabelText("Pin to the top of Browse")).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 #/gallery/delete-project at 1440: the confirm 'Delete “Home”?' with the counts in its body", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/delete-project", 1440);
+
+	expect(heading(1, "Delete “Home”?")).toBeDefined();
+	const dialog = within(
+		await screen.findByRole("dialog", { name: "Delete “Home”?" }),
+	);
+	expect(
+		await dialog.findByText(
+			"Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+		),
+	).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Delete" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test.each([390, 1440])(
+	"REQ-004 #/gallery/edit-label at %i: the Edit label panel",
+	(width) => {
+		const fetchStub = openGalleryRoute("#/gallery/edit-label", width);
+
+		expect(heading(1, "Edit label")).toBeDefined();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDefined();
+		expect(screen.getByRole("button", { name: "Delete label" })).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
+test("the P12 gallery routes open only in a gallery build", async () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/project-edit", 1440, "Edit project"],
+		["#/gallery/edit-project", 390, "Edit project"],
+		["#/gallery/delete-project", 1440, "Delete “Home”?"],
+		["#/gallery/edit-label", 390, "Edit label"],
+		["#/gallery/edit-label", 1440, "Edit label"],
+	];
+	for (const [hash, width, name] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByRole("heading", { name })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		await waitFor(() =>
+			expect(screen.queryByRole("heading", { level: 1, name })).not.toBeNull(),
+		);
+		cleanup();
+	}
 });
 
 test("the M7 picker routes open only in a gallery build", () => {

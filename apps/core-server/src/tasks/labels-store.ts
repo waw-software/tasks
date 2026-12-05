@@ -4,13 +4,15 @@ import {
 	LABEL_HUES,
 	LABELS_MAX,
 	type Label,
+	type LabelHue,
 	type LabelWithCount,
 	labelKey,
 	mergeLabelNames,
 } from "@waw/api-contract";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { AppDb } from "../auth/device-store.ts";
 import { labels, taskLabels, tasks } from "../db/schema.ts";
+import { visibleTask } from "./visible.ts";
 
 /** drizzle's transaction type for AppDb. task-store.ts imports and re-exports it. */
 export type AppTx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
@@ -19,6 +21,8 @@ export type AppTx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
 export const LABELS_LOCK_KEY = 72_026_207;
 
 type Refused = { refused: "too-many-labels" };
+
+export type LabelRefusal = { refused: "not-found" | "name-taken" };
 
 // Drizzle puts the query parameters, label names among them, into its error message.
 // Only the driver's error code is kept, so no name reaches a log or a response.
@@ -112,6 +116,82 @@ export function createLabel(
 		.catch(hideQuery);
 }
 
+function isNameTaken(error: unknown): boolean {
+	const candidates = [error, (error as { cause?: unknown }).cause];
+	return candidates.some((candidate) => {
+		const found = candidate as { code?: unknown; constraint?: unknown } | null;
+		return found?.code === "23505" && found.constraint === "labels_name_key";
+	});
+}
+
+// T11: a rename or a recolour changes the label row only; the label lock orders it with creation.
+export async function updateLabel(
+	db: AppDb,
+	id: string,
+	changes: { name?: string; color?: LabelHue },
+): Promise<Label | LabelRefusal> {
+	if (changes.name !== undefined) assertNames([changes.name]);
+	if (
+		changes.color !== undefined &&
+		!(LABEL_HUES as readonly string[]).includes(changes.color)
+	) {
+		throw new Error("invalid label color");
+	}
+	const labelId = id.toLowerCase();
+	return db
+		.transaction(async (tx): Promise<Label | LabelRefusal> => {
+			await tx.execute(sql`select pg_advisory_xact_lock(${LABELS_LOCK_KEY})`);
+			const [current] = await tx
+				.select({ id: labels.id, name: labels.name, color: labels.color })
+				.from(labels)
+				.where(eq(labels.id, labelId));
+			if (!current) return { refused: "not-found" };
+			if (changes.name !== undefined) {
+				const [other] = await tx
+					.select({ id: labels.id })
+					.from(labels)
+					.where(
+						and(
+							sql`lower(${labels.name}) = lower(${changes.name})`,
+							ne(labels.id, labelId),
+						),
+					)
+					.limit(1);
+				if (other) return { refused: "name-taken" };
+			}
+			const set: { name?: string; color?: LabelHue } = {};
+			if (changes.name !== undefined) set.name = changes.name;
+			if (changes.color !== undefined) set.color = changes.color;
+			if (Object.keys(set).length === 0) return current as Label;
+			const [updated] = await tx
+				.update(labels)
+				.set(set)
+				.where(eq(labels.id, labelId))
+				.returning({ id: labels.id, name: labels.name, color: labels.color });
+			if (!updated) throw new Error("label query failed");
+			return updated as Label;
+		})
+		.catch((error: unknown): LabelRefusal => {
+			if (isNameTaken(error)) return { refused: "name-taken" };
+			return hideQuery(error);
+		});
+}
+
+// D1: deleting a label deletes its row; task_labels cascades by foreign key, tasks are untouched.
+export function deleteLabel(db: AppDb, id: string): Promise<boolean> {
+	const labelId = id.toLowerCase();
+	return db
+		.transaction(async (tx) => {
+			await tx.execute(sql`select pg_advisory_xact_lock(${LABELS_LOCK_KEY})`);
+			const rows = await tx
+				.delete(labels)
+				.where(eq(labels.id, labelId))
+				.returning({ id: labels.id });
+			return rows.length > 0;
+		})
+		.catch(hideQuery);
+}
+
 export function listLabels(db: AppDb): Promise<LabelWithCount[]> {
 	return db
 		.select({
@@ -119,7 +199,11 @@ export function listLabels(db: AppDb): Promise<LabelWithCount[]> {
 			name: labels.name,
 			color: labels.color,
 			openTasks:
-				sql<number>`count(${tasks.id}) filter (where ${tasks.completedAt} is null and ${tasks.deletedAt} is null and ${tasks.parentId} is null)`.mapWith(
+				sql<number>`count(${tasks.id}) filter (where ${tasks.completedAt} is null and ${tasks.parentId} is null and ${visibleTask})`.mapWith(
+					Number,
+				),
+			tasks:
+				sql<number>`count(distinct ${tasks.id}) filter (where ${tasks.deletedAt} is null)`.mapWith(
 					Number,
 				),
 		})

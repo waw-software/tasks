@@ -1,0 +1,39 @@
+import { expect, test } from "vitest";
+import { parseRoute, type Route, routeHash } from "./route.ts";
+
+const ID = "00000000-0000-4000-8000-0000000000c1";
+
+test.each([
+	["", { name: "today" }],
+	["#/today", { name: "today" }],
+	["#/inbox", { name: "inbox" }],
+	["#/browse", { name: "browse" }],
+	[`#/project/${ID}`, { name: "project", id: ID }],
+	["#/project/", { name: "today" }],
+	["#/project/not-a-uuid", { name: "today" }],
+	["#/gallery/main", { name: "today" }],
+	["#/Today", { name: "today" }],
+] as [string, Route][])(
+	"REQ-004 parseRoute: '', '#/today', '#/inbox', '#/browse', '#/project/<uuid>', unknown → today (%s)",
+	(hash, route) => {
+		expect(parseRoute(hash)).toEqual(route);
+	},
+);
+
+test("REQ-004 routeHash round-trips", () => {
+	const routes: Route[] = [
+		{ name: "today" },
+		{ name: "inbox" },
+		{ name: "browse" },
+		{ name: "project", id: ID },
+	];
+	for (const route of routes) {
+		expect(parseRoute(routeHash(route))).toEqual(route);
+	}
+	expect(routes.map(routeHash)).toEqual([
+		"#/today",
+		"#/inbox",
+		"#/browse",
+		`#/project/${ID}`,
+	]);
+});

@@ -1,5 +1,6 @@
 import type {
 	DesktopBridge,
+	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
@@ -7,10 +8,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
 	createDesktopPairingAdapter,
+	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
 	createDesktopTasksAdapter,
 	findDesktopBridge,
 	findDesktopPairing,
+	findDesktopProjects,
 	findDesktopQuickAddRequests,
 	findDesktopTaskDetail,
 	findDesktopTasks,
@@ -334,6 +337,110 @@ describe("desktop task detail adapter", () => {
 			expect(JSON.stringify(result), name).not.toContain("Error");
 		}
 	});
+});
+
+const projectMethods = [
+	"list",
+	"sections",
+	"tasks",
+	"cascade",
+	"inbox",
+	"create",
+	"update",
+	"remove",
+	"createSection",
+	"renameSection",
+	"removeSection",
+	"move",
+	"updateLabel",
+	"removeLabel",
+] as const;
+
+/** Every projects call is a spy that answers with the same value. */
+function fakeProjects(answer: () => Promise<never>) {
+	return {
+		list: vi.fn(answer),
+		sections: vi.fn(answer),
+		tasks: vi.fn(answer),
+		cascade: vi.fn(answer),
+		inbox: vi.fn(answer),
+		create: vi.fn(answer),
+		update: vi.fn(answer),
+		remove: vi.fn(answer),
+		createSection: vi.fn(answer),
+		renameSection: vi.fn(answer),
+		removeSection: vi.fn(answer),
+		move: vi.fn(answer),
+		updateLabel: vi.fn(answer),
+		removeLabel: vi.fn(answer),
+	} satisfies ProjectsBridge;
+}
+
+const projectCalls: [keyof ProjectsBridge, unknown[]][] = [
+	["list", ["2026-11-22"]],
+	["sections", [taskId]],
+	["tasks", [taskId]],
+	["cascade", [taskId]],
+	["inbox", []],
+	["create", [{ name: "Home", pinned: true }]],
+	["update", [taskId, { pinned: true }]],
+	["remove", [taskId]],
+	["createSection", [taskId, "Errands"]],
+	["renameSection", [taskId, "Errands"]],
+	["removeSection", [taskId]],
+	["move", [taskId, { projectId: taskId, sectionId: null }, "2026-11-22"]],
+	["updateLabel", [taskId, { name: "money" }]],
+	["removeLabel", [taskId]],
+];
+
+describe("desktop projects adapter", () => {
+	it("REQ-010 a preload without every projects call is ignored", () => {
+		const projects = fakeProjects(() => new Promise<never>(() => {}));
+		const hosts: { wawDesktop?: unknown }[] = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: {} },
+			{ wawDesktop: { projects: null } },
+			{ wawDesktop: { projects: "x" } },
+			{ wawDesktop: { projects: { ...projects, move: "x" } } },
+			...projectMethods.map((missing) => {
+				const { [missing]: _removed, ...rest } = projects;
+				return { wawDesktop: { projects: rest } };
+			}),
+		];
+
+		for (const host of hosts) expect(findDesktopProjects(host)).toBeNull();
+		expect(findDesktopProjects({ wawDesktop: { projects } })).toBe(projects);
+	});
+
+	it.each(projectCalls)(
+		"REQ-010 projects replies pass through unchanged: %s",
+		async (name, args) => {
+			const sentinel = { ok: true, value: null } as never;
+			const bridge = fakeProjects(async () => sentinel);
+			const adapter = createDesktopProjectsAdapter(bridge);
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			expect(await call(...args)).toBe(sentinel);
+			expect(bridge[name].mock.calls).toStrictEqual([args]);
+		},
+	);
+
+	it.each(projectCalls)(
+		"REQ-010 a refused projects call resolves to invalid-response without the error text: %s",
+		async (name, args) => {
+			const adapter = createDesktopProjectsAdapter(
+				fakeProjects(async () => {
+					throw new Error("secret detail");
+				}),
+			);
+			const call = adapter[name] as (...values: unknown[]) => Promise<unknown>;
+
+			const result = await call(...args);
+
+			expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
+		},
+	);
 });
 
 describe("desktop pairing adapter", () => {

@@ -15,6 +15,8 @@ export type ConnectedShellProps = {
 	onOpenGallery?: () => void;
 	onAddTask?: () => void;
 	notice?: string;
+	/** Navigation on (projects): the header keeps "WAW Tasks" and drops Add task and Sign out. */
+	nav?: boolean;
 	children?: ReactNode;
 };
 
@@ -28,6 +30,7 @@ export function ConnectedShell({
 	onOpenGallery,
 	onAddTask,
 	notice,
+	nav,
 	children,
 }: ConnectedShellProps): React.JSX.Element {
 	return (
@@ -36,23 +39,25 @@ export function ConnectedShell({
 				<Text accessibilityRole="header" style={styles.heading}>
 					WAW Tasks
 				</Text>
-				<View style={styles.actions}>
-					{onAddTask ? (
+				{nav ? null : (
+					<View style={styles.actions}>
+						{onAddTask ? (
+							<Button
+								variant="secondary"
+								size="compact"
+								label="Add task"
+								onPress={onAddTask}
+							/>
+						) : null}
 						<Button
 							variant="secondary"
 							size="compact"
-							label="Add task"
-							onPress={onAddTask}
+							label="Sign out"
+							disabled={signOutPending}
+							onPress={onSignOut}
 						/>
-					) : null}
-					<Button
-						variant="secondary"
-						size="compact"
-						label="Sign out"
-						disabled={signOutPending}
-						onPress={onSignOut}
-					/>
-				</View>
+					</View>
+				)}
 			</View>
 			{notice ? (
 				<Text

@@ -500,3 +500,47 @@ test("REQ-002 after a failed save, the same description is sent again; once save
 	expect(onDescriptionSave).toHaveBeenCalledTimes(3);
 	expect(onDescriptionSave).toHaveBeenLastCalledWith(null);
 });
+
+test("REQ-002 AC-12 the breadcrumb shows 'Home / Bills' with the red marker, 'Inbox' without one, and opens Move", () => {
+	const onPress = vi.fn();
+	const { rerender } = renderDetail({
+		breadcrumb: { text: "Home / Bills", color: "red", onPress },
+	});
+
+	const crumb = button("Home / Bills");
+	expect(
+		crumb.querySelector<HTMLElement>("[data-color]")?.style.background,
+	).toBe("rgb(212, 33, 61)");
+	fireEvent.click(crumb);
+	expect(onPress).toHaveBeenCalledTimes(1);
+
+	fireEvent.click(button("More actions"));
+	fireEvent.click(screen.getByRole("menuitem", { name: "Move" }));
+	expect(onPress).toHaveBeenCalledTimes(2);
+
+	rerender({ breadcrumb: { text: "Inbox", color: null, onPress } });
+	expect(button("Inbox").querySelector("[data-color]")).toBeNull();
+});
+
+test("REQ-002 AC-12 the Move item comes before Delete task in the … menu", () => {
+	renderDetail({
+		breadcrumb: { text: "Inbox", color: null, onPress: vi.fn() },
+	});
+
+	fireEvent.click(button("More actions"));
+
+	expect(
+		screen.getAllByRole("menuitem").map((item) => item.textContent),
+	).toEqual(["Move", "Delete task"]);
+});
+
+test("REQ-010 AC-34 without a breadcrumb the … menu has only Delete task", () => {
+	renderDetail();
+
+	fireEvent.click(button("More actions"));
+
+	expect(
+		screen.getAllByRole("menuitem").map((item) => item.textContent),
+	).toEqual(["Delete task"]);
+	expect(screen.queryByRole("button", { name: "Home / Bills" })).toBeNull();
+});

@@ -1,12 +1,15 @@
 // The pure logic of the iOS simulator harness (sim-server.ts): the fixtures, the control
 // commands and every line the harness derives from outside data.
 
-export type FixtureName =
+/** The fixtures that are plain task lists. */
+export type TaskFixtureName =
 	| "mixed"
 	| "all-done"
 	| "done-before-due"
 	| "empty"
 	| "detail";
+
+export type FixtureName = TaskFixtureName | "projects";
 
 export interface SeedTask {
 	title: string;
@@ -114,7 +117,7 @@ type FixtureRow = [
 	extras?: (dueDate: string) => Partial<SeedTask>,
 ];
 
-const FIXTURES: Record<FixtureName, readonly FixtureRow[]> = {
+const FIXTURES: Record<TaskFixtureName, readonly FixtureRow[]> = {
 	mixed: [
 		["Send the invoice to the client", 1, -3, false],
 		["Pay rent", 1, 0, false],
@@ -161,7 +164,7 @@ const FIXTURES: Record<FixtureName, readonly FixtureRow[]> = {
 };
 
 /** The tasks of a fixture for the local date `today`, in creation order. */
-export function fixtureTasks(name: FixtureName, today: string): SeedTask[] {
+export function fixtureTasks(name: TaskFixtureName, today: string): SeedTask[] {
 	return FIXTURES[name].map(
 		([title, priority, dueInDays, completed, extras]) => {
 			const dueDate = addDays(today, dueInDays);
@@ -176,8 +179,95 @@ export function fixtureTasks(name: FixtureName, today: string): SeedTask[] {
 	);
 }
 
+export interface ProjectSeed {
+	key: string;
+	name: string;
+	color: string;
+	parent?: string;
+	archived?: boolean;
+}
+
+export interface ProjectSeedTask {
+	title: string;
+	/** The key of a project, or null for the Inbox. */
+	project: string | null;
+	/** The name of a section of that project. */
+	section: string | null;
+	dueDate: string | null;
+	priority: 1 | 2 | 3 | 4;
+	completed: boolean;
+	labels?: string[];
+}
+
+export interface ProjectsFixture {
+	projects: ProjectSeed[];
+	sections: { project: string; name: string }[];
+	tasks: ProjectSeedTask[];
+}
+
+/** The projects fixture: Home (with Bills and Repairs), Work, an archived Old, and two Inbox tasks. Only the first task is due, on `today`. */
+export function projectsFixture(today: string): ProjectsFixture {
+	const task = (
+		title: string,
+		project: string | null,
+		section: string | null,
+		priority: ProjectSeedTask["priority"],
+		extras: Partial<ProjectSeedTask> = {},
+	): ProjectSeedTask => ({
+		title,
+		project,
+		section,
+		dueDate: null,
+		priority,
+		completed: false,
+		...extras,
+	});
+	return {
+		projects: [
+			{ key: "home", name: "Home", color: "red" },
+			{ key: "work", name: "Work", color: "blue" },
+			{
+				key: "old",
+				name: "Old",
+				color: "green",
+				parent: "home",
+				archived: true,
+			},
+		],
+		sections: [
+			{ project: "home", name: "Bills" },
+			{ project: "home", name: "Repairs" },
+			{ project: "old", name: "Boxes" },
+		],
+		tasks: [
+			task("Pay rent", "home", "Bills", 1, {
+				dueDate: today,
+				labels: ["money"],
+			}),
+			task("Electricity bill", "home", "Bills", 2, { labels: ["money"] }),
+			task("Fix the tap", "home", "Repairs", 3),
+			task("Water the plants", "home", null, 4),
+			task("Prepare the slides", "work", null, 2),
+			task("Review the pull request", "work", null, 4),
+			task("Book the train tickets", "work", null, 3, {
+				completed: true,
+				labels: ["money"],
+			}),
+			task("Sort the boxes", "old", "Boxes", 4),
+			task("Buy milk", null, null, 4),
+			task("Call the dentist", null, null, 4),
+		],
+	};
+}
+
+export function seededProjectsLine(fixture: ProjectsFixture): string {
+	const open = fixture.tasks.filter((task) => !task.completed).length;
+	const inbox = fixture.tasks.filter((task) => task.project === null).length;
+	return `seeded projects projects=${fixture.projects.length} sections=${fixture.sections.length} inbox=${inbox} open=${open} done=${fixture.tasks.length - open}`;
+}
+
 export function seededLine(
-	name: FixtureName,
+	name: TaskFixtureName,
 	tasks: readonly SeedTask[],
 	today: string,
 ): string {
@@ -274,6 +364,9 @@ export interface TaskRecord {
 	subtasks: { title: string; done: boolean }[];
 	/** The live top-level rows with this title. */
 	rows: number;
+	/** The names of its project and section; null when it has none. */
+	project: string | null;
+	section: string | null;
 }
 
 const hide = (text: string): string => (text.includes("waw_") ? "?" : text);
@@ -295,6 +388,8 @@ export function taskLine(task: TaskRecord | null): string {
 			done: subtask.done,
 		})),
 		rows: task.rows,
+		project: task.project === null ? null : hide(task.project),
+		section: task.section === null ? null : hide(task.section),
 	})}`;
 }
 
@@ -307,6 +402,7 @@ export type Command =
 				| "up-no-today"
 				| "up-no-quick-add"
 				| "up-no-task-detail"
+				| "up-no-projects"
 				| "parse-count"
 				| "last-task"
 				| "requests"
@@ -330,6 +426,7 @@ const PLAIN_COMMANDS = [
 	"up-no-today",
 	"up-no-quick-add",
 	"up-no-task-detail",
+	"up-no-projects",
 	"parse-count",
 	"last-task",
 	"requests",
@@ -341,7 +438,7 @@ const PLAIN_COMMANDS = [
 ] as const;
 
 function isFixtureName(name: string): name is FixtureName {
-	return Object.hasOwn(FIXTURES, name);
+	return Object.hasOwn(FIXTURES, name) || name === "projects";
 }
 
 /** Reads one control line. An error never quotes the line: it may hold anything. */

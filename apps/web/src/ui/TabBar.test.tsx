@@ -38,6 +38,27 @@ test("REQ-004: main navigation switches from Today to Browse", () => {
 	expect(currentTabs()).toEqual(["Browse"]);
 });
 
+test("REQ-004 AC-20 tabs prop shows only the given tabs", () => {
+	const { rerender } = render(
+		<TabBar
+			activeTab="browse"
+			onTabChange={() => {}}
+			tabs={["today", "browse"]}
+		/>,
+	);
+
+	expect(tabs().map((tab) => tab.textContent)).toEqual(["Today", "Browse"]);
+	expect(currentTabs()).toEqual(["Browse"]);
+
+	rerender(<TabBar activeTab="today" onTabChange={() => {}} />);
+	expect(tabs().map((tab) => tab.textContent)).toEqual([
+		"Today",
+		"Upcoming",
+		"Search",
+		"Browse",
+	]);
+});
+
 test("REQ-005: Add task is a separate named action", () => {
 	const onTabChange = vi.fn();
 	const onAdd = vi.fn();

@@ -11,9 +11,11 @@ import {
 	localDate,
 	parseCommand,
 	parseCountLine,
+	projectsFixture,
 	requestLine,
 	requestsDoneLine,
 	seededLine,
+	seededProjectsLine,
 	storedLine,
 	taskLine,
 	tasksLine,
@@ -409,8 +411,193 @@ describe("sim-seed", () => {
 		expect(requestsDoneLine(4)).toBe("requests n=4");
 	});
 
+	it("REQ-002 the projects seed has Home (red) with Bills and Repairs, Work, and an archived Old", () => {
+		const seed = projectsFixture("2026-12-04");
+		const nameOf = (ref: string | null | undefined) =>
+			ref === null || ref === undefined
+				? null
+				: (seed.projects.find((project) => project.key === ref)?.name ?? ref);
+
+		expect(
+			seed.projects.map((project) => ({
+				name: project.name,
+				color: project.color,
+				parent: nameOf(project.parent),
+				archived: project.archived === true,
+			})),
+		).toEqual([
+			{ name: "Home", color: "red", parent: null, archived: false },
+			{ name: "Work", color: "blue", parent: null, archived: false },
+			{ name: "Old", color: "green", parent: "Home", archived: true },
+		]);
+		expect(
+			seed.sections.map((section) => [nameOf(section.project), section.name]),
+		).toEqual([
+			["Home", "Bills"],
+			["Home", "Repairs"],
+			["Old", "Boxes"],
+		]);
+		expect(
+			seed.tasks.map((task) => ({
+				title: task.title,
+				project: nameOf(task.project),
+				section: task.section,
+				dueDate: task.dueDate,
+				priority: task.priority,
+				completed: task.completed,
+				labels: task.labels ?? [],
+			})),
+		).toEqual([
+			{
+				title: "Pay rent",
+				project: "Home",
+				section: "Bills",
+				dueDate: "2026-12-04",
+				priority: 1,
+				completed: false,
+				labels: ["money"],
+			},
+			{
+				title: "Electricity bill",
+				project: "Home",
+				section: "Bills",
+				dueDate: null,
+				priority: 2,
+				completed: false,
+				labels: ["money"],
+			},
+			{
+				title: "Fix the tap",
+				project: "Home",
+				section: "Repairs",
+				dueDate: null,
+				priority: 3,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Water the plants",
+				project: "Home",
+				section: null,
+				dueDate: null,
+				priority: 4,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Prepare the slides",
+				project: "Work",
+				section: null,
+				dueDate: null,
+				priority: 2,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Review the pull request",
+				project: "Work",
+				section: null,
+				dueDate: null,
+				priority: 4,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Book the train tickets",
+				project: "Work",
+				section: null,
+				dueDate: null,
+				priority: 3,
+				completed: true,
+				labels: ["money"],
+			},
+			{
+				title: "Sort the boxes",
+				project: "Old",
+				section: "Boxes",
+				dueDate: null,
+				priority: 4,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Buy milk",
+				project: null,
+				section: null,
+				dueDate: null,
+				priority: 4,
+				completed: false,
+				labels: [],
+			},
+			{
+				title: "Call the dentist",
+				project: null,
+				section: null,
+				dueDate: null,
+				priority: 4,
+				completed: false,
+				labels: [],
+			},
+		]);
+		expect(projectsFixture("2026-12-17").tasks[0]?.dueDate).toBe("2026-12-17");
+	});
+
+	it("REQ-002 the projects seed line counts projects, sections, Inbox and done", () => {
+		expect(seededProjectsLine(projectsFixture("2026-12-04"))).toBe(
+			"seeded projects projects=3 sections=3 inbox=2 open=9 done=1",
+		);
+		expect(seededProjectsLine(projectsFixture("2026-12-04"))).not.toMatch(
+			/waw_/,
+		);
+	});
+
+	it.each([
+		["up-no-projects", { kind: "up-no-projects" }],
+		["  up-no-projects ", { kind: "up-no-projects" }],
+		["up-no-projects now", { kind: "error", line: "error unknown command" }],
+		["seed projects", { kind: "seed", fixture: "projects" }],
+	])(
+		"REQ-010 AC-34 parseCommand reads up-no-projects and seed projects: %j",
+		(text, command) => {
+			expect(parseCommand(text)).toEqual(command);
+		},
+	);
+
+	it("REQ-002 taskLine prints the project and section names", () => {
+		const record = {
+			title: "Pay rent",
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: 1,
+			completed: false,
+			description: null,
+			labels: [],
+			subtasks: [],
+			rows: 1,
+		};
+		const printed = (line: string) => JSON.parse(line.slice("task ".length));
+
+		expect(
+			printed(taskLine({ ...record, project: "Home", section: "Bills" })),
+		).toMatchObject({ project: "Home", section: "Bills" });
+		expect(
+			printed(taskLine({ ...record, project: null, section: null })),
+		).toMatchObject({ project: null, section: null });
+
+		const hidden = taskLine({
+			...record,
+			project: fake("dev", "x"),
+			section: `S${fake("dev", "y")}`,
+		});
+		expect(hidden).not.toMatch(/waw_/);
+		expect(printed(hidden)).toMatchObject({ project: "?", section: "?" });
+	});
+
 	it("REQ-002 taskLine prints fields, label names and subtasks; waw_ text is hidden", () => {
 		const record = {
+			project: null,
+			section: null,
 			title: "Pay rent",
 			dueDate: "2026-12-04",
 			dueTime: "09:00",
@@ -427,9 +614,24 @@ describe("sim-seed", () => {
 		};
 
 		expect(taskLine(null)).toBe("task none");
-		expect(taskLine(record)).toBe(
-			'task {"title":"Pay rent","dueDate":"2026-12-04","dueTime":"09:00","recurrence":"FREQ=MONTHLY;BYMONTHDAY=4","priority":1,"completed":false,"description":"Transfer to the landlord\'s account.","labels":["money","bills"],"subtasks":[{"title":"Check the amount","done":true},{"title":"Make the transfer","done":false}],"rows":1}',
-		);
+		const printed = (line: string) => JSON.parse(line.slice("task ".length));
+		expect(printed(taskLine(record))).toEqual({
+			title: "Pay rent",
+			dueDate: "2026-12-04",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=4",
+			priority: 1,
+			completed: false,
+			description: "Transfer to the landlord's account.",
+			labels: ["money", "bills"],
+			subtasks: [
+				{ title: "Check the amount", done: true },
+				{ title: "Make the transfer", done: false },
+			],
+			rows: 1,
+			project: null,
+			section: null,
+		});
 
 		const hidden = taskLine({
 			...record,
@@ -444,19 +646,32 @@ describe("sim-seed", () => {
 		expect(hidden).toContain('"labels":["?"]');
 		expect(hidden).toContain('"subtasks":[{"title":"?","done":false}]');
 		expect(
-			taskLine({
-				...record,
-				dueDate: null,
-				dueTime: null,
-				recurrence: null,
-				description: null,
-				labels: [],
-				subtasks: [],
-				rows: 2,
-			}),
-		).toBe(
-			'task {"title":"Pay rent","dueDate":null,"dueTime":null,"recurrence":null,"priority":1,"completed":false,"description":null,"labels":[],"subtasks":[],"rows":2}',
-		);
+			printed(
+				taskLine({
+					...record,
+					dueDate: null,
+					dueTime: null,
+					recurrence: null,
+					description: null,
+					labels: [],
+					subtasks: [],
+					rows: 2,
+				}),
+			),
+		).toEqual({
+			title: "Pay rent",
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			priority: 1,
+			completed: false,
+			description: null,
+			labels: [],
+			subtasks: [],
+			rows: 2,
+			project: null,
+			section: null,
+		});
 	});
 
 	it.each([

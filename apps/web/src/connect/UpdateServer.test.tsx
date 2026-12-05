@@ -45,6 +45,7 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 		"Today view",
 		"Quick add",
 		"Task detail",
+		"Projects",
 	]);
 	expect(container.querySelector("pre")?.textContent).toBe(
 		"docker compose pull\ndocker compose up -d",
@@ -54,7 +55,13 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 		view({
 			health: {
 				apiVersion: 1,
-				capabilities: ["connect", "today", "quick-add", "task-detail"],
+				capabilities: [
+					"connect",
+					"today",
+					"quick-add",
+					"task-detail",
+					"projects",
+				],
 			},
 		}),
 	);
@@ -71,7 +78,7 @@ test("REQ-010 AC-35 an M4 server lists Today view", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Today view", "Quick add", "Task detail"]);
+	).toEqual(["Today view", "Quick add", "Task detail", "Projects"]);
 });
 
 test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update screen", () => {
@@ -84,7 +91,7 @@ test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update s
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Quick add", "Task detail"]);
+	).toEqual(["Quick add", "Task detail", "Projects"]);
 });
 
 test("REQ-010 AC-35 a server without task-detail lists 'Task detail'", () => {
@@ -102,7 +109,25 @@ test("REQ-010 AC-35 a server without task-detail lists 'Task detail'", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Task detail"]);
+	).toEqual(["Task detail", "Projects"]);
+});
+
+test("REQ-010 AC-35 the update screen lists Projects for an M7 server", () => {
+	render(
+		view({
+			health: {
+				apiVersion: 1,
+				capabilities: ["connect", "today", "quick-add", "task-detail"],
+			},
+		}),
+	);
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toEqual(["Projects"]);
 });
 
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {

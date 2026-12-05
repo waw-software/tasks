@@ -2,12 +2,14 @@
 import type {
 	DesktopBridge,
 	PairingBridge,
+	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
 	PAIRING_CHANNELS,
+	PROJECTS_CHANNELS,
 	QUICK_ADD_CHANNELS,
 	TASK_DETAIL_CHANNELS,
 	TASKS_CHANNELS,
@@ -25,6 +27,7 @@ export type Listen = (
 export type DesktopQuickAddBridge = DesktopBridge & {
 	tasks: TasksBridge;
 	taskDetail: TaskDetailBridge;
+	projects: ProjectsBridge;
 	pairing: PairingBridge;
 	onQuickAddRequest(listener: () => void): () => void;
 };
@@ -71,6 +74,26 @@ export function createBridge(
 				forward(TASK_DETAIL_CHANNELS.addSubtask, parentId, title),
 			labels: () => forward(TASK_DETAIL_CHANNELS.labels),
 			createLabel: (name) => forward(TASK_DETAIL_CHANNELS.createLabel, name),
+		}),
+		projects: Object.freeze<ProjectsBridge>({
+			list: (date) => forward(PROJECTS_CHANNELS.list, date),
+			sections: (after) => forward(PROJECTS_CHANNELS.sections, after),
+			tasks: (id) => forward(PROJECTS_CHANNELS.tasks, id),
+			cascade: (id) => forward(PROJECTS_CHANNELS.cascade, id),
+			inbox: () => forward(PROJECTS_CHANNELS.inbox),
+			create: (input) => forward(PROJECTS_CHANNELS.create, input),
+			update: (id, patch) => forward(PROJECTS_CHANNELS.update, id, patch),
+			remove: (id) => forward(PROJECTS_CHANNELS.remove, id),
+			createSection: (projectId, name) =>
+				forward(PROJECTS_CHANNELS.createSection, projectId, name),
+			renameSection: (id, name) =>
+				forward(PROJECTS_CHANNELS.renameSection, id, name),
+			removeSection: (id) => forward(PROJECTS_CHANNELS.removeSection, id),
+			move: (taskId, to, date) =>
+				forward(PROJECTS_CHANNELS.move, taskId, to, date),
+			updateLabel: (id, patch) =>
+				forward(PROJECTS_CHANNELS.updateLabel, id, patch),
+			removeLabel: (id) => forward(PROJECTS_CHANNELS.removeLabel, id),
 		}),
 		pairing: Object.freeze<PairingBridge>({
 			issue: () => forward(PAIRING_CHANNELS.issue),

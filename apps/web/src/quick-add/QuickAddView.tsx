@@ -15,6 +15,7 @@ import {
 } from "../task-detail/LabelPicker.tsx";
 import { RepeatPicker } from "../task-detail/RepeatPicker.tsx";
 import { Button } from "../ui/Button.tsx";
+import { ProjectMarker } from "../ui/ProjectMarker.tsx";
 import { DuePicker, type ParsedManual } from "./DuePicker.tsx";
 import {
 	HighlightField,
@@ -262,7 +263,7 @@ export function QuickAddView({
 							gap: theme.space.bannerGap,
 						}}
 					>
-						{chips.map(({ kind, priority, text: chipText }, index) => {
+						{chips.map(({ kind, priority, color, text: chipText }, index) => {
 							const hue =
 								kind === "label"
 									? hues?.get(labelKey(chipText.replace(/^@/, "")))
@@ -273,12 +274,18 @@ export function QuickAddView({
 									key={`${kind}-${index}`}
 									data-kind={kind}
 									data-priority={priority}
-									data-color={hue}
+									data-color={kind === "project" ? color : hue}
 									style={{
 										...chipStyle,
 										...highlightStyle(kind, priority, hue),
+										...(kind === "project" && color !== undefined
+											? { gap: theme.space.chipBlock * 2 }
+											: {}),
 									}}
 								>
+									{kind === "project" && color !== undefined ? (
+										<ProjectMarker color={color} />
+									) : null}
 									{chipText}
 								</li>
 							);

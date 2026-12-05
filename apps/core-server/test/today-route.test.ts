@@ -281,6 +281,8 @@ describe("GET /today", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 3,
@@ -299,6 +301,8 @@ describe("GET /today", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 2,
@@ -317,6 +321,8 @@ describe("GET /today", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 4,
@@ -335,6 +341,8 @@ describe("GET /today", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 5,
@@ -362,7 +370,13 @@ describe("GET /today", () => {
 
 		expect(health.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 		const today = await get(target, todayUrl("2026-11-29", "UTC"));
 		expect(today.statusCode).toBe(401);

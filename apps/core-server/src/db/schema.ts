@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import {
 	type AnyPgColumn,
+	boolean,
 	check,
 	date,
+	foreignKey,
 	index,
 	integer,
 	pgTable,
@@ -45,6 +47,75 @@ export const setupClaim = pgTable(
 	(table) => [check("setup_claim_single_row", sql`${table.id} = 1`)],
 );
 
+export const projects = pgTable(
+	"projects",
+	{
+		id: uuid("id").primaryKey(),
+		name: text("name").notNull(),
+		color: text("color").notNull(),
+		parentId: uuid("parent_id").references((): AnyPgColumn => projects.id),
+		position: integer("position").notNull().default(0),
+		pinned: boolean("pinned").notNull().default(false),
+		archivedAt: timestamp("archived_at", { withTimezone: true }),
+		deletedAt: timestamp("deleted_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		check(
+			"projects_name_length",
+			sql`char_length(${table.name}) between 1 and 120`,
+		),
+		check(
+			"projects_color",
+			sql`${table.color} in ('red', 'blue', 'green', 'amber', 'violet', 'black')`,
+		),
+		check("projects_parent_not_self", sql`${table.parentId} <> ${table.id}`),
+		uniqueIndex("projects_name_key")
+			.on(sql`lower(${table.name})`)
+			.where(sql`${table.deletedAt} is null`),
+		index("projects_parent")
+			.on(table.parentId)
+			.where(sql`${table.deletedAt} is null`),
+	],
+);
+
+export const sections = pgTable(
+	"sections",
+	{
+		id: uuid("id").primaryKey(),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id),
+		name: text("name").notNull(),
+		position: integer("position").notNull().default(0),
+		deletedAt: timestamp("deleted_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		check(
+			"sections_name_length",
+			sql`char_length(${table.name}) between 1 and 120`,
+		),
+		uniqueIndex("sections_name_key")
+			.on(table.projectId, sql`lower(${table.name})`)
+			.where(sql`${table.deletedAt} is null`),
+		uniqueIndex("sections_id_project").on(table.id, table.projectId),
+		index("sections_project")
+			.on(table.projectId, table.position)
+			.where(sql`${table.deletedAt} is null`),
+	],
+);
+
 export const tasks = pgTable(
 	"tasks",
 	{
@@ -70,6 +141,8 @@ export const tasks = pgTable(
 			{ onDelete: "set null" },
 		),
 		recurrenceAnchor: date("recurrence_anchor"),
+		projectId: uuid("project_id").references((): AnyPgColumn => projects.id),
+		sectionId: uuid("section_id"),
 	},
 	(table) => [
 		check(
@@ -94,6 +167,15 @@ export const tasks = pgTable(
 			"tasks_anchor_needs_recurrence",
 			sql`${table.recurrenceAnchor} is null or ${table.recurrence} is not null`,
 		),
+		check(
+			"tasks_section_needs_project",
+			sql`${table.sectionId} is null or ${table.projectId} is not null`,
+		),
+		foreignKey({
+			name: "tasks_section_project_fk",
+			columns: [table.sectionId, table.projectId],
+			foreignColumns: [sections.id, sections.projectId],
+		}),
 		index("tasks_open_due")
 			.on(table.dueDate)
 			.where(
@@ -103,6 +185,9 @@ export const tasks = pgTable(
 		index("tasks_parent")
 			.on(table.parentId, table.position)
 			.where(sql`${table.deletedAt} is null`),
+		index("tasks_project")
+			.on(table.projectId, table.sectionId)
+			.where(sql`${table.deletedAt} is null and ${table.parentId} is null`),
 	],
 );
 

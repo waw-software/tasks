@@ -136,4 +136,23 @@ describe("TaskRow", () => {
 		await view.rerender(<TaskRow {...base} priority={4} pendingSync />);
 		expect(screen.getByTestId("task-meta")).toBeOnTheScreen();
 	});
+
+	it("REQ-004 a disabled checkbox announces disabled and ignores presses", async () => {
+		const onCheckedChange = jest.fn();
+		const view = await render(
+			<TaskRow {...base} onCheckedChange={onCheckedChange} />,
+		);
+		const checkbox = () => screen.getByRole("checkbox", { name: "Pay rent" });
+		expect(checkbox().props.accessibilityState?.disabled).toBeFalsy();
+
+		await view.rerender(
+			<TaskRow {...base} onCheckedChange={onCheckedChange} disabled />,
+		);
+
+		expect(checkbox().props.accessibilityState).toMatchObject({
+			disabled: true,
+		});
+		await fireEvent.press(checkbox());
+		expect(onCheckedChange).not.toHaveBeenCalled();
+	});
 });

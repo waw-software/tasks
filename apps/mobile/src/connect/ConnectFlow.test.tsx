@@ -19,12 +19,26 @@ import {
 	Text,
 	View,
 } from "react-native";
-import { payRentDetail } from "../task-detail/task-detail-fixtures";
+import {
+	archivedTasksFixture,
+	homeRef,
+	homeTasksFixture,
+	moveList,
+	payRentDetail,
+	SECTION_IDS,
+	sectionPages,
+} from "../task-detail/task-detail-fixtures";
 import {
 	readWithTheFile,
 	recordReads,
 } from "../test-support/react-native-reads";
-import { fixtureTask, mixedData } from "../today/today-fixtures";
+import {
+	fixtureTask,
+	inboxData,
+	mixedData,
+	navList,
+	projectsData,
+} from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
 import {
@@ -67,7 +81,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail"],
+	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
 };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({
@@ -224,6 +238,14 @@ function fakeServer() {
 				},
 			],
 		}),
+		"POST /labels": (_url, body) =>
+			json(201, {
+				id: "00000000-0000-4000-8000-0000000000a9",
+				color: "green",
+				...JSON.parse(body ?? "{}"),
+			})(),
+		"GET /projects": json(200, navList),
+		"GET /inbox": json(200, inboxData),
 		"GET /health": json(200, HEALTH),
 		"GET /tokens/current": json(200, { id: ID }),
 		"POST /tokens": json(201, { id: ID, token: NEW_TOKEN }),
@@ -241,8 +263,12 @@ function fakeServer() {
 		if (!route) throw new Error("no such route");
 		return route(url, body);
 	};
+	/** Every raw request body, of any line. */
+	const allBodies = () => Object.values(bodies).flat();
 	/** The raw body of the last request of a line. */
 	const lastBody = (line: string) => bodies[line]?.at(-1);
+	/** The raw bodies of a request line, in the order they were sent. */
+	const allBodiesOf = (line: string) => bodies[line] ?? [];
 	/** How often a request line was sent. */
 	const sent = (line: string) => requests.filter((r) => r === line).length;
 	/** Holds one route until the test answers it. */
@@ -263,6 +289,8 @@ function fakeServer() {
 		routes,
 		sent,
 		lastBody,
+		allBodies,
+		allBodiesOf,
 		hold,
 		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
@@ -390,11 +418,11 @@ function flush() {
 	return act(settle);
 }
 
-function button(name: string) {
+function button(name: string | RegExp) {
 	return screen.getByRole("button", { name });
 }
 
-async function press(name: string) {
+async function press(name: string | RegExp) {
 	await fireEvent.press(button(name));
 	await flush();
 }
@@ -420,8 +448,21 @@ function expectConnect() {
 }
 
 function expectShell() {
-	expect(button("Sign out")).toBeOnTheScreen();
+	expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
 }
+
+/** Signs out through the status menu of Browse; there is no other way in the projects shell. */
+async function signOutViaMenu() {
+	// The menu stays open after a press of Sign out: a second try needs no pill.
+	if (!screen.queryByRole("menuitem", { name: "Sign out" })) {
+		await press("Browse");
+		await press(PILL);
+	}
+	await fireEvent.press(screen.getByRole("menuitem", { name: "Sign out" }));
+	await flush();
+}
+
+const PILL = /^tasks\.example( · (connected|not reachable))?$/;
 
 /** Every string that is drawn or read out. A field's value is not part of it. */
 function exposedStrings(node: unknown): string[] {
@@ -501,9 +542,14 @@ describe("ConnectFlow at start", () => {
 		const { server } = await open({ item: SAVED_ITEM });
 
 		expectShell();
-		expect(server.requests).toEqual([
+		// With projects the nav reads its lists at start; their order is not part of the contract.
+		expect(server.requests.slice(0, 2)).toEqual([
 			"GET /tokens/current",
 			"GET /health",
+		]);
+		expect([...server.requests.slice(2)].sort()).toEqual([
+			"GET /labels",
+			"GET /projects",
 			"GET /today",
 		]);
 		expect(screen.queryByText(NOT_SAVED)).toBeNull();
@@ -765,7 +811,7 @@ describe("ConnectFlow leaving Scan during a pending pairing", () => {
 		expect(keychain.items.get(KEY)).toContain(NEW_TOKEN);
 
 		server.routes[REVOKE] = noContent;
-		await press("Sign out");
+		await signOutViaMenu();
 		expectConnect();
 	});
 
@@ -927,7 +973,7 @@ describe("ConnectFlow in the app", () => {
 	it("REQ-007 AC-28 Sign out revokes the token and shows Connect", async () => {
 		const { server, keychain } = await open({ item: SAVED_ITEM });
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expectConnect();
 		expect(server.sent(REVOKE)).toBe(1);
@@ -938,16 +984,16 @@ describe("ConnectFlow in the app", () => {
 		const { server, keychain } = await open({ item: SAVED_ITEM });
 		server.routes[REVOKE] = json(500, {});
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expectShell();
 		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
 		expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
 
 		const revoke = server.hold(REVOKE);
-		await press("Sign out");
+		await signOutViaMenu();
 		expect(screen.queryByText(SIGN_OUT_FAILED)).toBeNull();
-		expect(button("Sign out")).toBeDisabled();
+		expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeDisabled();
 		await revoke(noContent);
 		expectConnect();
 	});
@@ -1058,10 +1104,10 @@ describe("ConnectFlow when a call rejects", () => {
 		const { view, rejecting } = await open({ item: SAVED_ITEM });
 		rejecting.add("signOut");
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
-		expect(button("Sign out")).toBeEnabled();
+		expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeEnabled();
 		expectNoErrorText(view);
 	});
 });
@@ -1501,10 +1547,15 @@ describe("ConnectFlow task detail", () => {
 					screen.getByRole("checkbox", { name: "Pay rent" }),
 				);
 				await flush();
-				expect(server.sent("GET /labels")).toBe(0);
+				// With projects the nav reads /labels at start and after a write.
+				if (!withDetail) expect(server.sent("GET /labels")).toBe(0);
+				await flush();
+				const labelsBefore = server.sent("GET /labels");
 				await press("Add task");
 
-				expect(server.sent("GET /labels")).toBe(withDetail ? 1 : 0);
+				expect(server.sent("GET /labels") - labelsBefore).toBe(
+					withDetail ? 1 : 0,
+				);
 				expect(server.sent(complete)).toBe(1);
 				expect(server.lastBody(complete)).toBe(
 					withDetail ? '{"date":"2026-12-02"}' : undefined,
@@ -1544,7 +1595,8 @@ describe("ConnectFlow task detail", () => {
 
 				const created = JSON.parse(server.lastBody("POST /tasks") ?? "null");
 				if (withDetail) {
-					expect(created.title).toBe("Pay rent #Home");
+					expect(created.title).toBe("Pay rent");
+					expect(created.projectId).toBe(homeRef.id);
 					expect(created.labels).toEqual(["money"]);
 				} else {
 					expect(created.title).toContain("@money");
@@ -1654,7 +1706,8 @@ describe("ConnectFlow quick add", () => {
 		await submitSheet();
 
 		expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
-			title: "Pay rent #Home",
+			title: "Pay rent",
+			projectId: homeRef.id,
 			dueDate: "2026-12-01",
 			dueTime: "09:00",
 			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
@@ -1737,7 +1790,8 @@ describe("ConnectFlow quick add", () => {
 			await submitSheet();
 
 			expect(JSON.parse(server.lastBody(NEW_TASK) ?? "null")).toEqual({
-				title: "Pay rent #Home",
+				title: "Pay rent",
+				projectId: homeRef.id,
 				dueDate: "2026-12-03",
 				dueTime: "09:00",
 				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
@@ -1745,7 +1799,7 @@ describe("ConnectFlow quick add", () => {
 				labels: ["money"],
 			});
 			expect(screen.getByTestId("quick-add-notice")).toHaveTextContent(
-				"Added “Pay rent #Home”.",
+				"Added “Pay rent”.",
 			);
 			await act(async () => {
 				jest.advanceTimersByTime(3999);
@@ -1796,6 +1850,722 @@ describe("ConnectFlow quick add", () => {
 			title: "Buy milk",
 			priority: 2,
 		});
+	});
+});
+
+describe("ConnectFlow navigation", () => {
+	const PROJECTS = "GET /projects";
+	const INBOX = "GET /inbox";
+
+	/** Types a task into the open sheet and submits the sheet's own button. */
+	async function addFromSheet(
+		server: ReturnType<typeof world>["server"],
+		text: string,
+	) {
+		await fireEvent.changeText(screen.getByLabelText("New task"), text);
+		await waitFor(() =>
+			expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+				text,
+			),
+		);
+		await flush();
+		await fireEvent.press(
+			within(screen.getByTestId("sheet-surface")).getByRole("button", {
+				name: "Add task",
+			}),
+		);
+		await flush();
+	}
+
+	it("REQ-010 AC-34 without projects there is no tab bar and the M7 header stays", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		});
+		// The server's rows carry a project, but this phone does not list `projects`.
+		given.server.routes["GET /today"] = (url) =>
+			json(200, { ...projectsData, date: todayQuery(url).date })();
+		const { server, control } = await open({}, given);
+
+		await press("Continue with limited features");
+
+		expectShell();
+		expect(
+			screen.getByRole("checkbox", { name: "Pay rent" }),
+		).toBeOnTheScreen();
+		expect(screen.queryByTestId("task-project")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Browse" })).toBeNull();
+		expect(button("Add task")).toBeOnTheScreen();
+		expect(button("Sign out")).toBeOnTheScreen();
+		expect(server.sent(PROJECTS)).toBe(0);
+		expect(server.sent(INBOX)).toBe(0);
+		expect(control.current?.nav).toBeUndefined();
+
+		await press("Add task");
+		await fireEvent.changeText(screen.getByLabelText("New task"), SAMPLE);
+		await waitFor(() =>
+			expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+				SAMPLE,
+			),
+		);
+		await flush();
+		expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+		expect(screen.queryByTestId("segment-project")).toBeNull();
+		expect(screen.queryByText(/#project/)).toBeNull();
+		await fireEvent.press(
+			within(screen.getByTestId("sheet-surface")).getByRole("button", {
+				name: "Add task",
+			}),
+		);
+		await flush();
+
+		expect(
+			JSON.parse(server.lastBody("POST /tasks") ?? "null").title,
+		).toContain("#Home");
+		expect(server.sent(PROJECTS)).toBe(0);
+		expect(server.sent(INBOX)).toBe(0);
+		expect(control.current?.nav).toBeUndefined();
+		expect(
+			server.requests.filter(
+				(line) =>
+					/^\S+ \/(projects|sections|inbox)/.test(line) ||
+					/^(PATCH|DELETE) \/labels\//.test(line),
+			),
+		).toEqual([]);
+		for (const body of server.allBodies()) {
+			expect(body).not.toContain("projectId");
+			expect(body).not.toContain("sectionId");
+		}
+	});
+
+	it("REQ-010 AC-34 without projects the detail has no breadcrumb and nothing reads /sections", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		});
+		const { server } = await open({}, given);
+		await press("Continue with limited features");
+
+		await press("Pay rent");
+
+		expect(server.sent(`GET /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+		await press("More actions");
+		expect(
+			screen
+				.getAllByRole("menuitem")
+				.map((item) => item.props.accessibilityLabel),
+		).toEqual(["Delete task"]);
+		expect(server.sent("GET /sections")).toBe(0);
+		expect(server.sent(PROJECTS)).toBe(0);
+	});
+
+	// `navList` has a sub-project named "Bills", which would clash with the section of the
+	// Move sheet: the move cases serve `moveList` for GET /projects instead.
+	const PARCEL = inboxData.tasks[1];
+	const SECTIONS = "GET /sections";
+
+	/** The server of the move cases: lists, sections, Home's tasks and the parcel's detail. */
+	function serveMoves(given: ReturnType<typeof world>) {
+		if (!PARCEL) throw new Error("the fixture has no second Inbox task");
+		const parcelDetail = {
+			...payRentDetail,
+			id: PARCEL.id,
+			title: "Return the parcel",
+			project: null,
+			sectionId: null,
+			section: null,
+		};
+		given.server.routes[PROJECTS] = json(200, moveList);
+		given.server.routes[SECTIONS] = json(200, {
+			sections: sectionPages[0]?.sections ?? [],
+			next: null,
+		});
+		given.server.routes[`GET /projects/${homeRef.id}/tasks`] = json(
+			200,
+			homeTasksFixture,
+		);
+		given.server.routes[`GET /tasks/${PARCEL.id}`] = json(200, parcelDetail);
+		// The Inbox lists the parcel until the PATCH has been received.
+		let moved = false;
+		given.server.routes[INBOX] = () => {
+			const tasks = moved
+				? inboxData.tasks.filter((task) => task.id !== PARCEL.id)
+				: inboxData.tasks;
+			return json(200, { tasks, count: tasks.length })();
+		};
+		given.server.routes[`PATCH /tasks/${PARCEL.id}`] = (_url, body) => {
+			moved = true;
+			const sent = JSON.parse(body ?? "{}") as {
+				projectId: string | null;
+				sectionId: string | null;
+			};
+			return json(200, {
+				...parcelDetail,
+				project: sent.projectId === homeRef.id ? homeRef : null,
+				sectionId: sent.sectionId,
+				section:
+					sent.sectionId === SECTION_IDS.bills
+						? { id: SECTION_IDS.bills, name: "Bills" }
+						: null,
+			})();
+		};
+		return PARCEL;
+	}
+
+	it("REQ-002 AC-07 Browse opens Home: GET /projects/:id/tasks shows its sections and No section", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[`GET /projects/${homeRef.id}/tasks`] = json(
+			200,
+			homeTasksFixture,
+		);
+		const { server } = await open({}, given);
+		await press("Browse");
+
+		await press("Home");
+
+		expect(server.sent(`GET /projects/${homeRef.id}/tasks`)).toBe(1);
+		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+		// Section headers and open task titles in the order they are drawn: each task sits
+		// under its own section, not in one flat list below the headings.
+		const titles = [
+			"Pay rent",
+			"Electricity bill",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"Buy milk",
+		];
+		// The queries leave out the hidden Today under the project screen; the tree gives the order.
+		const tree = screen.container.queryAll(() => true);
+		const drawn = [
+			...screen.getAllByRole("header", {
+				name: /^(Bills|Repairs|No section) \d+$/,
+			}),
+			...screen.getAllByRole("checkbox", {
+				name: new RegExp(`^(${titles.join("|")})$`),
+			}),
+		]
+			.sort((a, b) => tree.indexOf(a as never) - tree.indexOf(b as never))
+			.map((node) => node.props.accessibilityLabel);
+		expect(drawn).toEqual([
+			"Bills 2",
+			"Pay rent",
+			"Electricity bill",
+			"Repairs 2",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"No section 1",
+			"Buy milk",
+		]);
+	});
+
+	it("REQ-002 AC-12 Move on an Inbox row PATCHes /tasks/:id with projectId and sectionId and re-reads /inbox and /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+		// The rows are in the order of inboxData: the parcel is the second.
+		const moves = screen.getAllByRole("button", { name: "Move" });
+		expect(moves).toHaveLength(3);
+
+		await fireEvent.press(moves[1] as (typeof moves)[number]);
+		await flush();
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		await press("Bills");
+
+		expect(server.sent(`PATCH /tasks/${parcel.id}`)).toBe(1);
+		expect(
+			JSON.parse(server.lastBody(`PATCH /tasks/${parcel.id}`) ?? "null"),
+		).toEqual({ projectId: homeRef.id, sectionId: SECTION_IDS.bills });
+		expect(screen.queryByText("Move to")).toBeNull();
+		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+		// The re-read Inbox no longer lists the moved task.
+		expect(screen.getByText("2 to sort")).toBeOnTheScreen();
+		expect(
+			screen.queryByRole("checkbox", { name: "Return the parcel" }),
+		).toBeNull();
+		expect(
+			screen.getByRole("checkbox", { name: "Ask about the gym membership" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-002 AC-12 the detail breadcrumb Inbox opens Move to; a move shows Home and re-reads /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		await press("Return the parcel");
+		expect(server.sent(`GET /tasks/${parcel.id}`)).toBe(1);
+		const projectReads = server.sent(PROJECTS);
+
+		await press("Inbox");
+
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		await press("Home");
+
+		expect(
+			JSON.parse(server.lastBody(`PATCH /tasks/${parcel.id}`) ?? "null"),
+		).toEqual({ projectId: homeRef.id, sectionId: null });
+		expect(screen.queryByText("Move to")).toBeNull();
+		expect(button("Home")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+	});
+
+	it("REQ-002 AC-12 the detail breadcrumb shows the last move sent when an earlier move answers last", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const patch = `PATCH /tasks/${parcel.id}`;
+		const answerFor = given.server.routes[patch];
+		if (!answerFor) throw new Error("serveMoves has no PATCH route");
+		// The first PATCH waits to be released; the second is answered at once.
+		let release: () => void = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let patches = 0;
+		given.server.routes[patch] = async (url, body) => {
+			patches += 1;
+			if (patches === 1) await released;
+			return answerFor(url, body);
+		};
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		await press("Return the parcel");
+
+		await press("Inbox");
+		await press("Home");
+		expect(server.sent(patch)).toBe(1);
+		await press("Close sheet");
+		expect(screen.queryByText("Move to")).toBeNull();
+		await press("Inbox");
+		await press("Bills");
+
+		expect(server.sent(patch)).toBe(2);
+		expect(JSON.parse(server.allBodiesOf(patch)[0] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: null,
+		});
+		expect(JSON.parse(server.allBodiesOf(patch)[1] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: SECTION_IDS.bills,
+		});
+		expect(button("Home / Bills")).toBeOnTheScreen();
+
+		await act(async () => {
+			release();
+			await settle();
+		});
+
+		expect(button("Home / Bills")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
+	});
+
+	it("REQ-004 AC-20 with projects the shell shows Today and Browse tabs and no header Sign out", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+
+		expectShell();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+		expect(button("Today")).toBeOnTheScreen();
+		expect(button("Browse")).toBeOnTheScreen();
+		// The nav is read at start, before Browse is pressed.
+		expect(server.sent(PROJECTS)).toBe(1);
+		expect(server.sent("GET /labels")).toBe(1);
+
+		await press("Browse");
+
+		expect(server.sent(PROJECTS)).toBe(2);
+		expect(button("Inbox")).toHaveTextContent(/^Inbox\s*3$/);
+	});
+
+	it("REQ-004 AC-20 completing a task on Today re-reads /projects", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		const complete = `POST /tasks/${PAY_RENT_ID}/complete`;
+		const before = server.sent(PROJECTS);
+
+		await fireEvent.press(screen.getByRole("checkbox", { name: "Pay rent" }));
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(server.sent(PROJECTS)).toBe(before + 1);
+	});
+
+	it("REQ-004 AC-20 an unreachable Today load shows the pill not reachable", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const { server, drive } = await open({}, given);
+		expect(server.sent(PROJECTS)).toBe(1);
+		server.routes["GET /today"] = down;
+
+		await drive((c) => c.today?.refresh());
+		// The lists answer nothing while Browse opens: only the failed Today read can set the pill.
+		const answer = server.hold(PROJECTS);
+		await press("Browse");
+
+		expect(button(/^tasks\.example · not reachable$/)).toBeOnTheScreen();
+		await answer(down);
+	});
+
+	it("REQ-004 AC-20 a failed detail save re-reads /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[`PATCH /tasks/${PAY_RENT_ID}`] = json(503, {});
+		const { server } = await open({}, given);
+		await press("Pay rent");
+		await press("Pay rent");
+		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay rent now");
+		const before = server.sent(PROJECTS);
+
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		await flush();
+
+		expect(server.sent(`PATCH /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(server.sent(PROJECTS)).toBe(before + 1);
+	});
+
+	it("REQ-004 AC-20 a label created in the detail re-reads /labels for Browse", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		await press("Pay rent");
+		await press("Priority Priority 1");
+		await screen.findByRole("checkbox", { name: /@money/ });
+		await flush();
+		const before = server.sent("GET /labels");
+
+		await fireEvent.changeText(
+			screen.getByLabelText("Find or create a label"),
+			"bills",
+		);
+		await fireEvent.press(button("New label"));
+		await flush();
+
+		expect(server.sent("POST /labels")).toBe(1);
+		expect(server.sent("GET /labels")).toBe(before + 1);
+	});
+
+	it("REQ-002 AC-06 completing an Inbox row re-reads /inbox and /projects", async () => {
+		const parcel = inboxData.tasks[1];
+		if (!parcel) throw new Error("the fixture has no second Inbox task");
+		const complete = `POST /tasks/${parcel.id}/complete`;
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[complete] = json(200, {
+			...parcel,
+			completedAt: "2026-12-02T10:00:00.000Z",
+		});
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+
+		await fireEvent.press(
+			screen.getByRole("checkbox", { name: "Return the parcel" }),
+		);
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+	});
+
+	it("REQ-002 AC-06 REQ-004 AC-20 a quick add from Inbox re-reads /inbox and /projects", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+		expect(inboxReads).toBeGreaterThan(0);
+
+		await press("Add task");
+		await addFromSheet(server, "Buy milk");
+
+		expect(server.sent(INBOX)).toBe(inboxReads + 1);
+		expect(server.sent(PROJECTS)).toBe(projectReads + 1);
+		expect(server.lastBody("POST /tasks")).not.toContain("projectId");
+	});
+});
+
+describe("ConnectFlow projects editing", () => {
+	const PROJECTS = "GET /projects";
+	const HOME_TASKS = `GET /projects/${homeRef.id}/tasks`;
+	const OLD_ID = "00000000-0000-4000-8000-0000000000b5";
+	const MONEY_ID = "00000000-0000-4000-8000-0000000000a1";
+	const homeView = navList.projects.find((p) => p.id === homeRef.id);
+	const withoutHome = {
+		...navList,
+		projects: navList.projects.filter((p) => p.id !== homeRef.id),
+	};
+
+	/** The world with Home's and the archived project's task lists served. */
+	function editingWorld() {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[HOME_TASKS] = json(200, homeTasksFixture);
+		given.server.routes[`GET /projects/${OLD_ID}/tasks`] = json(
+			200,
+			archivedTasksFixture,
+		);
+		return given;
+	}
+
+	async function openHome(given = editingWorld()) {
+		const opened = await open({}, given);
+		await press("Browse");
+		await press("Home");
+		return opened;
+	}
+
+	async function typeName(value: string) {
+		await fireEvent.changeText(screen.getByLabelText("Name"), value);
+	}
+
+	async function addFromSheet(
+		server: ReturnType<typeof world>["server"],
+		text: string,
+	) {
+		await press("Add task");
+		await fireEvent.changeText(screen.getByLabelText("New task"), text);
+		await waitFor(() =>
+			expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+				text,
+			),
+		);
+		await flush();
+		await fireEvent.press(
+			within(screen.getByTestId("sheet-surface")).getByRole("button", {
+				name: "Add task",
+			}),
+		);
+		await flush();
+	}
+
+	it("REQ-004 AC-15 the projects shell shows the project marker on Today rows", async () => {
+		const given = editingWorld();
+		given.server.routes["GET /today"] = (url) =>
+			json(200, { ...projectsData, date: todayQuery(url).date })();
+		await open({}, given);
+
+		expect(screen.getAllByTestId("task-project").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("Home").length).toBeGreaterThan(0);
+	});
+
+	it("REQ-002 Browse New project opens New project; Add project posts and Browse re-reads", async () => {
+		const given = editingWorld();
+		given.server.routes["POST /projects"] = (_url, body) =>
+			json(201, {
+				id: "00000000-0000-4000-8000-0000000000d1",
+				parentId: null,
+				pinned: false,
+				archivedAt: null,
+				createdAt: "2026-12-02T10:00:00.000Z",
+				openTasks: 0,
+				...JSON.parse(body ?? "{}"),
+			})();
+		const { server, control } = await open({}, given);
+		expect(control.current?.nav).toBeDefined();
+		await press("Browse");
+
+		await press("New project");
+		expect(
+			screen.getByRole("header", { name: "New project" }),
+		).toBeOnTheScreen();
+		await typeName("Garden");
+		const reads = server.sent(PROJECTS);
+		// After the create the server lists Garden.
+		server.routes[PROJECTS] = json(200, {
+			...navList,
+			projects: [
+				...navList.projects,
+				{
+					id: "00000000-0000-4000-8000-0000000000d1",
+					name: "Garden",
+					color: "black",
+					parentId: null,
+					pinned: false,
+					archivedAt: null,
+					createdAt: "2026-12-02T10:00:00.000Z",
+					openTasks: 0,
+				},
+			],
+		});
+		await press("Add project");
+
+		expect(server.sent("POST /projects")).toBe(1);
+		// navList has five projects: the sixth colour of the cycle is black.
+		expect(JSON.parse(server.lastBody("POST /projects") ?? "null")).toEqual({
+			name: "Garden",
+			color: "black",
+		});
+		expect(server.sent(PROJECTS)).toBeGreaterThan(reads);
+		expect(screen.queryByRole("header", { name: "New project" })).toBeNull();
+		expect(button("Inbox")).toBeOnTheScreen();
+		expect(button("Garden")).toBeOnTheScreen();
+	});
+
+	it("REQ-002 the project's Edit project pencil opens Edit project with no tab bar; Save sends PATCH /projects/:id and the project screen re-reads", async () => {
+		const given = editingWorld();
+		given.server.routes[`PATCH /projects/${homeRef.id}`] = (_url, body) =>
+			json(200, { ...homeView, ...JSON.parse(body ?? "{}") })();
+		const { server } = await openHome(given);
+
+		await press("Edit project");
+
+		expect(
+			screen.getByRole("header", { name: "Edit project" }),
+		).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Browse" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
+		const listReads = server.sent(PROJECTS);
+		const taskReads = server.sent(HOME_TASKS);
+
+		await typeName("House");
+		await press("Save");
+
+		expect(server.sent(`PATCH /projects/${homeRef.id}`)).toBe(1);
+		expect(
+			JSON.parse(server.lastBody(`PATCH /projects/${homeRef.id}`) ?? "null"),
+		).toEqual({ name: "House" });
+		expect(screen.queryByRole("header", { name: "Edit project" })).toBeNull();
+		expect(server.sent(PROJECTS)).toBeGreaterThan(listReads);
+		expect(server.sent(HOME_TASKS)).toBeGreaterThan(taskReads);
+		expect(button("Browse")).toBeOnTheScreen();
+	});
+
+	it("REQ-002 Delete project fetches GET /projects/:id/cascade, shows the copy, deletes and returns to Browse", async () => {
+		const given = editingWorld();
+		given.server.routes[`GET /projects/${homeRef.id}/cascade`] = json(200, {
+			tasks: 5,
+			sections: 2,
+			subProjects: 1,
+		});
+		given.server.routes[`DELETE /projects/${homeRef.id}`] = noContent;
+		const { server } = await openHome(given);
+		await press("Edit project");
+		expect(server.sent(`GET /projects/${homeRef.id}/cascade`)).toBe(0);
+
+		await press("Delete project");
+
+		expect(server.sent(`GET /projects/${homeRef.id}/cascade`)).toBe(1);
+		expect(
+			await screen.findByText(
+				/Its 5 tasks, 2 sections and 1 sub-project will be deleted\./,
+			),
+		).toBeOnTheScreen();
+		expect(screen.getByText("Delete “Home”?")).toBeOnTheScreen();
+		expect(server.sent(`DELETE /projects/${homeRef.id}`)).toBe(0);
+		server.routes[PROJECTS] = json(200, withoutHome);
+
+		await press("Delete");
+
+		expect(server.sent(`DELETE /projects/${homeRef.id}`)).toBe(1);
+		expect(screen.queryByRole("header", { name: "Edit project" })).toBeNull();
+		expect(screen.queryByRole("header", { name: "Home" })).toBeNull();
+		expect(button("Inbox")).toBeOnTheScreen();
+		expect(button("Browse")).toBeOnTheScreen();
+	});
+
+	it("REQ-002 a label chip opens Edit label; Save sends PATCH /labels/:id {name:'Money'}; Delete label re-reads GET /labels and shows the tasks count", async () => {
+		const given = editingWorld();
+		given.server.routes[`PATCH /labels/${MONEY_ID}`] = (_url, body) =>
+			json(200, {
+				id: MONEY_ID,
+				color: "green",
+				...JSON.parse(body ?? "{}"),
+			})();
+		given.server.routes[`DELETE /labels/${MONEY_ID}`] = noContent;
+		const { server } = await open({}, given);
+		await press("Browse");
+
+		await press("@money");
+		expect(screen.getByText("Edit label")).toBeOnTheScreen();
+		await typeName("Money");
+		await press("Save");
+
+		expect(server.sent(`PATCH /labels/${MONEY_ID}`)).toBe(1);
+		expect(
+			JSON.parse(server.lastBody(`PATCH /labels/${MONEY_ID}`) ?? "null"),
+		).toEqual({ name: "Money" });
+		expect(screen.queryByText("Edit label")).toBeNull();
+
+		server.routes["GET /labels"] = json(200, {
+			labels: [
+				{ id: MONEY_ID, name: "money", color: "green", openTasks: 1, tasks: 6 },
+			],
+		});
+		await press("@money");
+		const labelReads = server.sent("GET /labels");
+		await press("Delete label");
+
+		expect(server.sent("GET /labels")).toBe(labelReads + 1);
+		expect(
+			await screen.findByText(
+				"Delete @money? It is removed from 6 tasks; the tasks stay.",
+			),
+		).toBeOnTheScreen();
+		expect(server.sent(`DELETE /labels/${MONEY_ID}`)).toBe(0);
+
+		await press("Delete");
+
+		expect(server.sent(`DELETE /labels/${MONEY_ID}`)).toBe(1);
+		expect(screen.queryByText("Edit label")).toBeNull();
+	});
+
+	it("REQ-005 AC-21 quick add on Home's screen saves into Home; from Today into Inbox", async () => {
+		const { server } = await openHome();
+
+		await addFromSheet(server, "Buy milk");
+
+		expect(JSON.parse(server.lastBody("POST /tasks") ?? "null")).toEqual({
+			title: "Buy milk",
+			projectId: homeRef.id,
+		});
+
+		await press("Back");
+		await press("Today");
+		await addFromSheet(server, "Call mum");
+
+		expect(server.allBodiesOf("POST /tasks")).toHaveLength(2);
+		expect(server.lastBody("POST /tasks")).toBe('{"title":"Call mum"}');
+	});
+
+	it("REQ-005 a quick add into a project deleted meanwhile shows the project text", async () => {
+		const given = editingWorld();
+		const { server } = await openHome(given);
+		server.routes["POST /tasks"] = json(400, { error: "invalid" });
+		server.routes[PROJECTS] = json(200, withoutHome);
+		const reads = server.sent(PROJECTS);
+
+		await addFromSheet(server, "Buy milk");
+
+		expect(server.sent("POST /tasks")).toBe(1);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(reads);
+		expect(
+			screen.getByText(
+				"Couldn't add the task. The project is no longer available.",
+			),
+		).toBeOnTheScreen();
+		expect(screen.getByLabelText("New task")).toHaveTextContent("Buy milk", {
+			exact: true,
+		});
+	});
+
+	it("REQ-004 the add button shows on a live project's screen and not on an archived one", async () => {
+		const { server } = await openHome();
+		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+		expect(button("Add task")).toBeOnTheScreen();
+
+		await press("Back");
+		await press("Archived (1)");
+		await press("Old");
+
+		expect(server.sent(`GET /projects/${OLD_ID}/tasks`)).toBe(1);
+		expect(screen.getByRole("header", { name: "Old" })).toBeOnTheScreen();
+		expect(screen.getByText("This project is archived.")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
 	});
 });
 

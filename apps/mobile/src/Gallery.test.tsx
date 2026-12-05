@@ -431,6 +431,59 @@ describe("Gallery", () => {
 		expect(screen.getByRole("button", { name: "Add task" })).toBeOnTheScreen();
 	});
 
+	it("REQ-004 AC-15 the today-tabs section shows Today with project markers and the Today and Browse tabs", async () => {
+		await render(<Gallery section="today-tabs" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Today" })).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Today" }).props.accessibilityState,
+		).toMatchObject({ selected: true });
+		expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Add task" })).toBeOnTheScreen();
+		const rent = screen
+			.getAllByTestId("task-row")
+			.find((row) => within(row).queryByRole("checkbox", { name: "Pay rent" }));
+		if (rent === undefined) throw new Error("no row for Pay rent");
+		expect(
+			within(within(rent).getByTestId("task-project")).getByText("Home"),
+		).toBeOnTheScreen();
+		expect(
+			within(rent).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-004 AC-20 the browse section shows Inbox 3, Home, Bills, Work, Personal and Archived (1)", async () => {
+		await render(<Gallery section="browse" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(
+			/^Inbox\s*3$/,
+		);
+		const rows = screen.getAllByTestId(/^project-(row|subrow)$/);
+		expect(
+			rows.map(
+				(row) =>
+					within(row).getByText(/^(Home|Bills|Work|Personal)$/).props.children,
+			),
+		).toEqual(["Home", "Bills", "Work", "Personal"]);
+		expect(
+			screen.getByRole("button", { name: "Archived (1)" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Browse" }).props.accessibilityState,
+		).toMatchObject({ selected: true });
+		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	});
+
+	it("REQ-002 AC-06 the inbox section shows 3 to sort and No date", async () => {
+		await render(<Gallery section="inbox" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Inbox" })).toBeOnTheScreen();
+		expect(screen.getByText("3 to sort")).toBeOnTheScreen();
+		expect(screen.getAllByText("No date")).toHaveLength(2);
+		expect(screen.getByText("Tue 24 Nov")).toBeOnTheScreen();
+	});
+
 	it("REQ-005 AC-22 AC-23 the quick-add section shows the sample highlighted with its chips", async () => {
 		await render(<Gallery section="quick-add" onBack={jest.fn()} />);
 
@@ -507,7 +560,7 @@ describe("Gallery", () => {
 		await render(<Gallery section="task-detail" onBack={jest.fn()} />);
 
 		expect(screen.getByRole("header", { name: "Pay rent" })).toBeOnTheScreen();
-		for (const name of ["Back", "More actions"]) {
+		for (const name of ["Back", "More actions", "Home / Bills"]) {
 			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
 		}
 		expect(
@@ -540,6 +593,104 @@ describe("Gallery", () => {
 		).toBeOnTheScreen();
 		expect(screen.queryByText(/Reminder/)).toBeNull();
 		expect(screen.queryByTestId("sheet-surface")).toBeNull();
+	});
+
+	it("REQ-002 AC-07 the project section shows Home, 5 tasks, Bills 2, Repairs 2, No section 1 and Add section", async () => {
+		await render(<Gallery section="project" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+		expect(screen.getByText("5 tasks")).toBeOnTheScreen();
+		expect(
+			screen
+				.getAllByRole("header", { name: /^(Bills|Repairs|No section) \d+$/ })
+				.map((header) => header.props.accessibilityLabel),
+		).toEqual(["Bills 2", "Repairs 2", "No section 1"]);
+		expect(
+			screen.getByRole("button", { name: "Add section" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-002 the archived section shows This project is archived. and Unarchive without checkboxes", async () => {
+		await render(<Gallery section="archived" onBack={jest.fn()} />);
+
+		expect(screen.getByText("This project is archived.")).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Unarchive" })).toBeOnTheScreen();
+		expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+	});
+
+	it("REQ-002 AC-12 the move-picker section shows Move to with Inbox, Home, Bills, Repairs and Current", async () => {
+		await render(<Gallery section="move-picker" onBack={jest.fn()} />);
+
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		for (const name of ["Inbox", "Home", "Bills", "Repairs"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			within(screen.getByRole("button", { name: "Inbox" })).getByText(
+				"Current",
+			),
+		).toBeOnTheScreen();
+		expect(screen.getAllByText("Current")).toHaveLength(1);
+	});
+
+	it("REQ-002 edit-project shows Edit project for Home with Save", async () => {
+		await render(<Gallery section="edit-project" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Edit project" }),
+		).toBeOnTheScreen();
+		expect(screen.getByLabelText("Name")).toHaveDisplayValue("Home");
+		expect(screen.getByRole("button", { name: "Save" })).toBeOnTheScreen();
+	});
+
+	it("REQ-002 delete-project shows Delete “Home”? Its 5 tasks, 2 sections and 1 sub-project will be deleted.", async () => {
+		await render(<Gallery section="delete-project" onBack={jest.fn()} />);
+
+		expect(
+			await screen.findByRole("header", { name: "Delete “Home”?" }),
+		).toBeOnTheScreen();
+		expect(
+			await screen.findByText(
+				/Its 5 tasks, 2 sections and 1 sub-project will be deleted\./,
+			),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		for (const name of ["Cancel", "Delete"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+	});
+
+	it("REQ-002 edit-label shows Edit label for money with four hues", async () => {
+		await render(<Gallery section="edit-label" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Edit label" }),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		expect(sheet.getByLabelText("Name")).toHaveDisplayValue("money");
+		expect(sheet.getAllByRole("radio")).toHaveLength(4);
+		for (const name of ["Save", "Delete label"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+	});
+
+	it("REQ-005 AC-22 AC-23 quick-add-project shows #Home highlighted red and the chip Home with the marker", async () => {
+		await render(<Gallery section="quick-add-project" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "New task" })).toBeOnTheScreen();
+		const segment = screen.getByTestId("segment-project");
+		expect(segment).toHaveTextContent("#Home");
+		expect(segment).toHaveStyle({ color: theme.project.red });
+		const chip = screen.getByTestId("chip-project");
+		expect(chip).toHaveTextContent("Home");
+		expect(
+			within(chip).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByText(
+				"Type it the way you say it: dates, p1 to p4, #project, @label.",
+			),
+		).toBeOnTheScreen();
 	});
 
 	it("REQ-002 the delete-task section shows the confirm sheet over the detail", async () => {

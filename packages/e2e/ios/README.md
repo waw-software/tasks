@@ -36,19 +36,20 @@ Write a command to the control file, then wait for its line:
 
     echo "seed mixed" > packages/e2e/ios/sim-server.control
 
-| command                                                                                                                                                                                                            | result line                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-no-task-detail` (`["connect","today","quick-add"]`, behind the request recorder), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                                                                                            |
-| `reset` (`TRUNCATE task_labels, labels, tasks`)                                                                                                                                                                    | `reset tasks=0`                                                                                                                                                                           |
-| `seed mixed\|all-done\|done-before-due\|empty\|detail` (refuses a non-empty table; `detail` adds time, rule, description, label and subtasks through the API)                                                      | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`)                                                                  |
-| `tasks`                                                                                                                                                                                                            | `tasks open=<n> completed=<n>`                                                                                                                                                            |
-| `devices`                                                                                                                                                                                                          | `devices active=<n> revoked=<n>`                                                                                                                                                          |
-| `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound)                                                                        | `parse-count n=<n>`                                                                                                                                                                       |
-| `last-task` (the newest task)                                                                                                                                                                                      | `last-task title="…" dueDate=… dueTime=… recurrence=… priority=<n>` or `last-task none`                                                                                                   |
-| `task <title>` (the newest live top-level task with that title, its label names, live subtasks and the count of live top-level rows with the title)                                                                | `task {"title":…,"dueDate":…,"dueTime":…,"recurrence":…,"priority":<n>,"completed":<bool>,"description":…,"labels":[…],"subtasks":[{"title":…,"done":<bool>}],"rows":<n>}` or `task none` |
-| `requests` (in `up-no-task-detail` only: the `/tasks*`, `/labels*` and `/parse` requests since the state started or the last `requests-clear`; names only, no value)                                               | `request <METHOD> <path> keys=<names\|none> at=<yes\|no\|->` per request, then `requests n=<n>`; `requests off` in another state                                                          |
-| `requests-clear` (in `up-no-task-detail` only)                                                                                                                                                                     | `requests cleared`; `requests off` in another state                                                                                                                                       |
-| `exit` (or SIGINT, SIGTERM, SIGHUP)                                                                                                                                                                                | `state exit`, then `stopped` after the cleanup                                                                                                                                            |
+| command                                                                                                                                                                                                                                                                                                             | result line                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `up`, `up-no-today` (`["connect"]`), `up-no-quick-add` (`["connect","today"]`), `up-no-task-detail` (`["connect","today","quick-add"]`, behind the request recorder), `up-no-projects` (`["connect","today","quick-add","task-detail"]`, behind the request recorder), `up-old` (`[]`), `down` (keeps the database) | `state <name>`                                                                                                                                                                                                                          |
+| `reset` (`TRUNCATE task_labels, labels, tasks, sections, projects`)                                                                                                                                                                                                                                                 | `reset tasks=0`                                                                                                                                                                                                                         |
+| `seed mixed\|all-done\|done-before-due\|empty\|detail` (refuses a non-empty table; `detail` adds time, rule, description, label and subtasks through the API)                                                                                                                                                       | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`)                                                                                                                |
+| `seed projects` (refuses when `tasks` or `projects` is not empty; creates Home (red) with Bills and Repairs, Work, an archived Old under Home with Boxes, ten tasks and two Inbox tasks through the API)                                                                                                            | `seeded projects projects=3 sections=3 inbox=2 open=9 done=1`                                                                                                                                                                           |
+| `tasks`                                                                                                                                                                                                                                                                                                             | `tasks open=<n> completed=<n>`                                                                                                                                                                                                          |
+| `devices`                                                                                                                                                                                                                                                                                                           | `devices active=<n> revoked=<n>`                                                                                                                                                                                                        |
+| `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound)                                                                                                                                                                         | `parse-count n=<n>`                                                                                                                                                                                                                     |
+| `last-task` (the newest task)                                                                                                                                                                                                                                                                                       | `last-task title="…" dueDate=… dueTime=… recurrence=… priority=<n>` or `last-task none`                                                                                                                                                 |
+| `task <title>` (the newest live top-level task with that title, its label names, live subtasks and the count of live top-level rows with the title, and the names of its project and section)                                                                                                                       | `task {"title":…,"dueDate":…,"dueTime":…,"recurrence":…,"priority":<n>,"completed":<bool>,"description":…,"labels":[…],"subtasks":[{"title":…,"done":<bool>}],"rows":<n>,"project":<name\|null>,"section":<name\|null>}` or `task none` |
+| `requests` (in `up-no-task-detail` and `up-no-projects` only: the `/tasks*`, `/labels*`, `/projects*`, `/sections*`, `/inbox` and `/parse` requests since the state started or the last `requests-clear`; names only, no value)                                                                                     | `request <METHOD> <path> keys=<names\|none> at=<yes\|no\|->` per request, then `requests n=<n>`; `requests off` in another state                                                                                                        |
+| `requests-clear` (in `up-no-task-detail` and `up-no-projects` only)                                                                                                                                                                                                                                                 | `requests cleared`; `requests off` in another state                                                                                                                                                                                     |
+| `exit` (or SIGINT, SIGTERM, SIGHUP)                                                                                                                                                                                                                                                                                 | `state exit`, then `stopped` after the cleanup                                                                                                                                                                                          |
 
 ## Mobile journey
 
@@ -149,6 +150,60 @@ $A/<action>` run an action. Steps in order; screenshot names in parentheses.
   `detail-open-first` (`q7-u1`); `today-complete-first`; `quick-add-open`,
   `quick-add-type-sample`; wait 8 s (`q7-u2-u4-u7`); `quick-add-open-date` (`q7-u5-u6`);
   `quick-add-submit`; `echo requests > $C`.
+- Cleanup: as in "End of the journey" below.
+
+## Projects journey (P16)
+
+Set `U`, `C`, `OUT` and `A` as in the task-detail journey; `OUT` is
+`.ship/m8-p16-mobile-edit-journey/evidence/ios`. After each command, wait for its line in the
+harness output. The actions of this journey are `browse-open`, `inbox-open`,
+`inbox-move-first-home`, `project-open-home`, `project-open-work`, `section-add-bills`,
+`project-archive`, `project-unarchive`, `project-delete-confirm`, `label-edit-money-rename`,
+`label-delete-money` and `quick-add-project` (types "Fix the gate"). Steps in order; screenshot
+names in parentheses.
+
+- B2: `echo reset > $C`; relaunch the app; `connect-local` → Today with the tab bar (`b2-today`);
+  `quick-add-open`, `quick-add-type-sample`; wait 8 s (`b2-plain`: `#Home` not highlighted, no Home
+  chip); `quick-add-submit`; `echo "task Pay rent #Home" > $C` → `"project":null`; `browse-open`
+  (`b2-browse`: "Inbox 1"); `inbox-open` (`b2-inbox`: "1 to sort", row "Pay rent #Home").
+- Seed: `echo reset > $C`; `echo "seed projects" > $C` → `seeded projects projects=3 sections=3
+  inbox=2 open=9 done=1`; `browse-open`.
+- B1: (`b1-browse`: "127.0.0.1:3100 · connected", Inbox 2, Home and Work, "Archived (1)", the
+  label chip money).
+- B3: `inbox-open` (`b3-before`: 2 to sort); `inbox-move-first-home` (`b3-after`: 1 to sort);
+  `echo "task Buy milk" > $C` → `"project":"Home","section":"Bills"`.
+- B4: `project-open-work` (`b4-plain`: plain list, no "No section"); `section-add-bills`
+  (`b4-sections`: "Bills 0" … "No section 2").
+- B10: `detail-open-first` (Pay rent, the only task due today, in Home / Bills) (`b10-breadcrumb`:
+  red marker, "Home / Bills"); `detail-back`. The move back through the breadcrumb is not driven on
+  the device (no action reaches it); P15's unit tests prove it.
+- B6: `project-open-home`; `quick-add-open`, `quick-add-project`, `quick-add-submit`;
+  `echo "task Fix the gate" > $C` → `"project":"Home","section":null`; `quick-add-open`,
+  `quick-add-type-sample`; wait 8 s (`b6-highlight`: `#Home` highlighted, chip Home with the red
+  marker, hint names #project); `quick-add-submit`; `echo "task Pay rent" > $C` → title "Pay rent",
+  project Home, `rows` 2.
+- B8: `browse-open`; `label-edit-money-rename` (`b8-renamed`: chip "Money"); `label-delete-money`
+  (`b8-confirm`: "Delete @Money? It is removed from 4 tasks; the tasks stay."); `label-delete-money`
+  (`b8-deleted`: no label chips); `echo "task Pay rent" > $C` → `"labels":[]`.
+- B5: `project-open-home`; `project-archive` (`b5-archived`: "This project is archived.",
+  "Unarchive"); `browse-open` (`b5-browse`: Home under "Archived"); `project-open-home`;
+  `project-unarchive` (`b5-unarchived`: sections again).
+- B7: `project-delete-confirm` (`b7-confirm`: "Delete “Home”? Its N tasks, 3 sections and 1
+  sub-project will be deleted."); `project-delete-confirm` (`b7-deleted`: Browse without Home);
+  `echo "task Fix the gate" > $C` → `task none`.
+- B9: `echo reset > $C`; `echo "seed detail" > $C`; `echo up-no-projects > $C`; terminate and
+  relaunch the app → the update screen lists "Projects" (`b9-update`); `continue-limited`
+  (`b9-m7`: no tab bar, header Add task / Sign out); `echo requests-clear > $C`; `browse-open`
+  → the app log shows `waw-dev browse-open no-target`; `today-complete-first`; `detail-open-first`
+  (`b9-detail`: no breadcrumb); `detail-back`; `quick-add-open`, `quick-add-type-sample`; wait 8 s
+  (`b9-quick-add`: no #Home highlight or chip, hint without #project); `quick-add-submit`;
+  `echo requests > $C` → no line with `/projects`, `/sections` or `/inbox`, no `PATCH /labels/` or
+  `DELETE /labels/`, no `projectId` or `sectionId` in any `keys=`;
+  `echo "task Pay rent #Home" > $C` → the title holds "#Home".
+- Visual, after `xcrun simctl openurl $U exp://127.0.0.1:8081/--/gallery/<route>`:
+  `pnpm --filter @waw/e2e visual --out out/visual/m8-p16 --screen <id> --ios-device $U` for
+  `edit-project.ios`, `delete-project.ios`, `edit-label.ios` and `quick-add-project.ios`
+  (routes `edit-project`, `delete-project`, `edit-label`, `quick-add-project`).
 - Cleanup: as in "End of the journey" below.
 
 ### End of the journey

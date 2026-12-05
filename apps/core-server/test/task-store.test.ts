@@ -1,4 +1,4 @@
-import { TaskIdParamsSchema } from "@waw/api-contract";
+import { type ProjectRef, TaskIdParamsSchema } from "@waw/api-contract";
 import { drizzle } from "drizzle-orm/node-postgres";
 import Fastify from "fastify";
 import type { Pool } from "pg";
@@ -7,12 +7,17 @@ import type { AppDb } from "../src/auth/device-store.js";
 import * as schema from "../src/db/schema.js";
 import { tasks } from "../src/db/schema.js";
 import { firstOccurrence } from "../src/quick-add/recurrence.js";
+import { refusalReply } from "../src/tasks/task-input.js";
 import {
 	createTaskFull,
 	deleteTask,
 	getTaskDetail,
 	type NewTaskFull,
+	projectRefsOf,
+	type StoreRefusal,
 	type TaskChanges,
+	type TaskRow,
+	toTask,
 	updateTask,
 } from "../src/tasks/task-store.js";
 
@@ -61,6 +66,25 @@ function taskRow(overrides: Record<string, unknown> = {}) {
 		deletedAt: null,
 		nextOccurrenceId: null,
 		recurrenceAnchor: null,
+		projectId: null,
+		sectionId: null,
+		...overrides,
+	};
+}
+
+/** A project row in the schema column order, with driver values. */
+function projectRow(overrides: Record<string, unknown> = {}) {
+	return {
+		id: PA,
+		name: "Home",
+		color: "red",
+		parentId: null,
+		position: 0,
+		pinned: false,
+		archivedAt: null,
+		deletedAt: null,
+		createdAt: "2026-12-01T10:00:00.000Z",
+		updatedAt: "2026-12-01T10:00:00.000Z",
 		...overrides,
 	};
 }
@@ -117,8 +141,30 @@ const S = "22222222-2222-4222-8222-222222222222";
 const G = "33333333-3333-4333-8333-333333333333";
 const labelOne = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const labelTwo = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const PA = "0a000000-0000-4000-8000-00000000000a";
+const PB = "0b000000-0000-4000-8000-00000000000b";
+const SA = "5a000000-0000-4000-8000-0000000000a1";
+const SB = "5b000000-0000-4000-8000-0000000000b1";
+const SX = "5f000000-0000-4000-8000-0000000000f1";
+
+const homeRef: ProjectRef = { id: PA, name: "Home", color: "red" };
+
+/** A task row as the store's functions see it: the timestamp columns are Dates. */
+function domainRow(overrides: Record<string, unknown> = {}): TaskRow {
+	const row: Record<string, unknown> = taskRow(overrides);
+	for (const key of ["createdAt", "updatedAt", "completedAt", "deletedAt"]) {
+		const value = row[key];
+		if (typeof value === "string") {
+			row[key] = new Date(value);
+		}
+	}
+	return row as TaskRow;
+}
 
 type World = {
+	projects?: Rows;
+	sections?: Rows;
+	refs?: Rows;
 	rows?: Record<string, Record<string, unknown>>;
 	children?: Rows;
 	slots?: { live: number; last: number };
@@ -136,6 +182,15 @@ function world(w: World) {
 		const { text, params } = s;
 		if (/pg_advisory_xact_lock/.test(text)) {
 			return [];
+		}
+		if (/inner join "tasks"/.test(text)) {
+			return (w.refs ?? []).filter((r) => params.includes(r.taskId));
+		}
+		if (/from "projects" .* for share$/s.test(text)) {
+			return (w.projects ?? []).filter((r) => params.includes(r.id));
+		}
+		if (/from "sections"/.test(text)) {
+			return (w.sections ?? []).filter((r) => r.id === params[0]);
 		}
 		if (/^select .*from "labels"/s.test(text)) {
 			if (/count\(/.test(text)) {
@@ -172,6 +227,71 @@ function world(w: World) {
 		}
 		return [];
 	};
+}
+
+const stepLabels: Record<string, string> = {
+	[PA]: "PA",
+	[PB]: "PB",
+	[SA]: "SA",
+	[SB]: "SB",
+	[SX]: "SX",
+	[P]: "P",
+	[S]: "S",
+	[taskId]: "T",
+};
+
+function label(value: unknown) {
+	return stepLabels[String(value)] ?? String(value);
+}
+
+/** The statements as short steps: transaction marks, locks, reads, writes. Others are dropped. */
+function steps(statements: Statement[]) {
+	const result: string[] = [];
+	for (const { text, params } of statements) {
+		if (text === "begin" || text === "commit" || text === "rollback") {
+			result.push(text);
+		} else if (/from "projects" .* for share$/s.test(text)) {
+			result.push(`share:${params.map(label).join(",")}`);
+		} else if (/^select .* from "tasks" .* for update$/s.test(text)) {
+			result.push(
+				/"parent_id" = \$1/.test(text)
+					? `children:${label(params[0])}`
+					: `lock:${label(params[0])}`,
+			);
+		} else if (
+			/^select .* from "tasks" where \("tasks"\."id" = \$1 and "tasks"\."deleted_at" is null\)$/s.test(
+				text,
+			)
+		) {
+			result.push(`read:${label(params[0])}`);
+		} else if (/^select "id" from "sections"/.test(text)) {
+			result.push(`section:${label(params[0])}@${label(params[1])}`);
+		} else if (/^update "tasks" .* returning /s.test(text)) {
+			result.push(`update:${label(params.at(-1))}`);
+		} else if (/^update "tasks" .*"parent_id" = /s.test(text)) {
+			result.push(`update-children:${label(params.at(-1))}`);
+		} else if (/^insert into "tasks"/.test(text)) {
+			result.push("insert");
+		} else if (/insert into "labels"/.test(text)) {
+			result.push("labels");
+		}
+	}
+	return result;
+}
+
+/** The steps of the first transaction, through its commit: the detail reads that follow are left out. */
+function throughCommit(order: string[]) {
+	return order.slice(0, order.indexOf("commit") + 1);
+}
+
+function marks(statements: Statement[]) {
+	return statements
+		.map((s) => s.text)
+		.filter((t) => t === "begin" || t === "commit" || t === "rollback");
+}
+
+function shares(statements: Statement[]) {
+	return statements.filter((s) => s.text.endsWith(" for share"));
 }
 
 function mainUpdate(statements: Statement[]) {
@@ -266,6 +386,8 @@ describe("task store", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 		expect(tasks.priority.default).toBe(4);
 		expect(tasks.priority.notNull).toBe(true);
@@ -315,6 +437,8 @@ describe("task store", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 
 		const untimed = sqlDb(
@@ -375,6 +499,372 @@ describe("task store", () => {
 		} finally {
 			await server.close();
 		}
+	});
+
+	it("REQ-002 AC-12 updateTask with projectId locks the current and target projects for share in ascending id order before the task, sets project and section on the task and its live subtasks, clears the section on a project change", async () => {
+		const stored = {
+			[taskId]: taskRow({ projectId: PB, sectionId: SB }),
+		};
+		const moved = sqlDb(
+			world({
+				rows: stored,
+				projects: [projectRow({ id: PA }), projectRow({ id: PB })],
+			}),
+		);
+
+		await updateTask(moved.db, taskId, { projectId: PA }, "2026-12-01");
+
+		expect(throughCommit(steps(moved.statements))).toStrictEqual([
+			"begin",
+			"read:T",
+			"share:PA,PB",
+			"read:T",
+			"lock:T",
+			"children:T",
+			"update:T",
+			"update-children:T",
+			"commit",
+		]);
+		const main = mainUpdate(moved.statements);
+		expect(main && setOf(main)).toMatchObject({
+			project_id: PA,
+			section_id: null,
+		});
+		const children = moved.statements.find((s) =>
+			/^update "tasks" .*"parent_id" = /s.test(s.text),
+		);
+		expect(children && setOf(children)).toMatchObject({
+			project_id: PA,
+			section_id: null,
+		});
+		const clause = children?.text.split(" where ")[1] ?? "";
+		expect(clause).toMatch(/"tasks"\."parent_id" = \$\d+/);
+		expect(clause).toContain('"tasks"."deleted_at" is null');
+		expect(children?.params).toContain(taskId);
+
+		const placed = sqlDb(
+			world({
+				rows: stored,
+				projects: [projectRow({ id: PA }), projectRow({ id: PB })],
+				sections: [{ id: SA }],
+			}),
+		);
+
+		await updateTask(
+			placed.db,
+			taskId,
+			{ projectId: PA, sectionId: SA },
+			"2026-12-01",
+		);
+
+		const order = steps(placed.statements);
+		expect(order.indexOf("section:SA@PA")).toBeGreaterThan(
+			order.indexOf("children:T"),
+		);
+		expect(order.indexOf("children:T")).toBeGreaterThanOrEqual(0);
+		const placedMain = mainUpdate(placed.statements);
+		expect(placedMain && setOf(placedMain)).toMatchObject({
+			project_id: PA,
+			section_id: SA,
+		});
+		const placedChildren = placed.statements.find((s) =>
+			/^update "tasks" .*"parent_id" = /s.test(s.text),
+		);
+		expect(placedChildren && setOf(placedChildren)).toMatchObject({
+			project_id: PA,
+			section_id: SA,
+		});
+	});
+
+	it("REQ-002 AC-12 updateTask with title and projectId applies both in one transaction", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow() },
+				projects: [projectRow()],
+			}),
+		);
+
+		await updateTask(
+			db,
+			taskId,
+			{ title: "Renamed", projectId: PA },
+			"2026-12-01",
+		);
+
+		expect(marks(statements)).toStrictEqual(["begin", "commit"]);
+		const mains = statements.filter(
+			(s) =>
+				/^update "tasks" set/.test(s.text) && s.text.includes(" returning "),
+		);
+		expect(mains).toHaveLength(1);
+		expect(mains[0] && setOf(mains[0])).toMatchObject({
+			title: "Renamed",
+			project_id: PA,
+		});
+	});
+
+	it("REQ-002 AC-12 updateTask: a refusal after ensureLabels rolls back: no label inserted, no field changed (statements end in rollback)", async () => {
+		const answer = world({
+			rows: { [taskId]: taskRow() },
+			projects: [projectRow()],
+			labelRows: [{ id: labelOne, name: "new", color: "green" }],
+		});
+		const { db, statements } = sqlDb((s) =>
+			/^update "tasks" .* returning /s.test(s.text) ? [] : answer(s),
+		);
+
+		const result = await updateTask(
+			db,
+			taskId,
+			{ labels: ["new"], projectId: PA },
+			"2026-12-01",
+		);
+
+		expect(result).toStrictEqual({ refused: "not-found" });
+		expect(statements.some((s) => /insert into "labels"/.test(s.text))).toBe(
+			true,
+		);
+		expect(statements.at(-1)?.text).toBe("rollback");
+		expect(marks(statements)).not.toContain("commit");
+	});
+
+	it("REQ-002 AC-12 updateTask: an M7 refusal (dueTime without dueDate) now rolls back the transaction", async () => {
+		const { result, statements } = await update(
+			{ [taskId]: taskRow() },
+			taskId,
+			{ dueTime: "09:00" },
+		);
+
+		expect(result).toStrictEqual({
+			refused: "time-needs-date",
+			field: "dueTime",
+		});
+		expect(statements.at(-1)?.text).toBe("rollback");
+		expect(writes(statements)).toEqual([]);
+	});
+
+	it("REQ-002 AC-12 updateTask re-checks the task's project after the lock and retries once, then conflict", async () => {
+		const respondWith = (lockedProjects: string[]) => {
+			let locks = 0;
+			const answer = world({
+				rows: { [taskId]: taskRow({ projectId: PA }) },
+				projects: [projectRow({ id: PA }), projectRow({ id: PB })],
+			});
+			return (s: Statement): Rows => {
+				if (
+					/^select .* from "tasks" .* for update$/s.test(s.text) &&
+					!/"parent_id" = \$1/.test(s.text)
+				) {
+					const projectId = lockedProjects[Math.min(locks, 1)];
+					locks += 1;
+					return [taskRow({ projectId })];
+				}
+				return answer(s);
+			};
+		};
+
+		const flipped = sqlDb(respondWith([PB, PA]));
+
+		const retried = await updateTask(
+			flipped.db,
+			taskId,
+			{ projectId: PB },
+			"2026-12-01",
+		);
+
+		expect(retried).not.toHaveProperty("refused");
+		expect(marks(flipped.statements)).toStrictEqual([
+			"begin",
+			"rollback",
+			"begin",
+			"commit",
+		]);
+		const order = steps(flipped.statements);
+		expect(order.indexOf("rollback")).toBeGreaterThanOrEqual(0);
+		expect(order.indexOf("rollback")).toBeLessThan(order.indexOf("update:T"));
+
+		const stuck = sqlDb(respondWith([PB, PB]));
+
+		const conflict = await updateTask(
+			stuck.db,
+			taskId,
+			{ projectId: PB },
+			"2026-12-01",
+		);
+
+		expect(conflict).toStrictEqual({ refused: "conflict" });
+		expect(marks(stuck.statements)).toStrictEqual([
+			"begin",
+			"rollback",
+			"begin",
+			"rollback",
+		]);
+		expect(writes(stuck.statements)).toEqual([]);
+	});
+
+	it("REQ-002 AC-12 updateTask refuses an archived or deleted target, a deleted section and a section of another project", async () => {
+		const cases: {
+			name: string;
+			stored: Record<string, unknown>;
+			projects: Rows;
+			sections?: Rows;
+			changes: TaskChanges;
+			refused: string;
+		}[] = [
+			{
+				name: "archived target",
+				stored: taskRow(),
+				projects: [
+					projectRow({ id: PB, archivedAt: "2026-12-01T11:00:00.000Z" }),
+				],
+				changes: { projectId: PB },
+				refused: "project-missing",
+			},
+			{
+				name: "deleted target",
+				stored: taskRow(),
+				projects: [],
+				changes: { projectId: PB },
+				refused: "project-missing",
+			},
+			{
+				name: "deleted section or section of another project",
+				stored: taskRow(),
+				projects: [projectRow()],
+				changes: { projectId: PA, sectionId: SX },
+				refused: "section-missing",
+			},
+			{
+				name: "section on a move to the Inbox",
+				stored: taskRow({ projectId: PA }),
+				projects: [projectRow()],
+				changes: { projectId: null, sectionId: SX },
+				refused: "section-missing",
+			},
+			{
+				name: "section on an Inbox task",
+				stored: taskRow(),
+				projects: [],
+				changes: { sectionId: SX },
+				refused: "section-needs-project",
+			},
+			{
+				name: "section move inside an archived project",
+				stored: taskRow({ projectId: PA }),
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+				sections: [{ id: SA }],
+				changes: { sectionId: SA },
+				refused: "project-missing",
+			},
+			{
+				name: "section cleared inside an archived project",
+				stored: taskRow({ projectId: PA, sectionId: SA }),
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+				changes: { sectionId: null },
+				refused: "project-missing",
+			},
+		];
+
+		for (const c of cases) {
+			const { db, statements } = sqlDb(
+				world({
+					rows: { [taskId]: c.stored },
+					projects: c.projects,
+					sections: c.sections ?? [],
+				}),
+			);
+
+			const result = await updateTask(db, taskId, c.changes, "2026-12-01");
+
+			expect(result, c.name).toStrictEqual({ refused: c.refused });
+			expect(writes(statements), c.name).toEqual([]);
+			expect(statements.at(-1)?.text, c.name).toBe("rollback");
+
+			if (c.name.startsWith("deleted section")) {
+				const order = steps(statements);
+				expect(order.indexOf("section:SX@PA"), c.name).toBeGreaterThan(
+					order.indexOf("share:PA"),
+				);
+				expect(order.indexOf("share:PA"), c.name).toBeGreaterThanOrEqual(0);
+				const check = statements.find((s) =>
+					/^select "id" from "sections"/.test(s.text),
+				);
+				expect(check?.text).toContain('"sections"."deleted_at" is null');
+				expect(check?.params).toStrictEqual([SX, PA]);
+			}
+		}
+	});
+
+	it("REQ-002 AC-12 updateTask moves a task out of an archived project to the Inbox", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow({ projectId: PA, sectionId: SA }) },
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+			}),
+		);
+
+		const result = await updateTask(
+			db,
+			taskId,
+			{ projectId: null },
+			"2026-12-01",
+		);
+
+		expect(result).not.toHaveProperty("refused");
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			project_id: null,
+			section_id: null,
+		});
+		expect(marks(statements)).toStrictEqual(["begin", "commit"]);
+	});
+
+	it("REQ-002 AC-12 updateTask refuses projectId on a subtask", async () => {
+		const rows = {
+			[P]: taskRow({ id: P }),
+			[S]: taskRow({ id: S, parentId: P }),
+		};
+
+		const byProject = await update(rows, S, { projectId: PA });
+
+		expect(byProject.result).toStrictEqual({
+			refused: "subtask-field",
+			field: "projectId",
+		});
+		expect(shares(byProject.statements)).toEqual([]);
+		expect(writes(byProject.statements)).toEqual([]);
+
+		const bySection = await update(rows, S, { sectionId: SA });
+
+		expect(bySection.result).toStrictEqual({
+			refused: "subtask-field",
+			field: "sectionId",
+		});
+		expect(shares(bySection.statements)).toEqual([]);
+		expect(writes(bySection.statements)).toEqual([]);
+	});
+
+	it("REQ-002 AC-12 updateTask without project keys takes no project lock", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow({ projectId: PA }) },
+				refs: [{ taskId, ...homeRef }],
+			}),
+		);
+
+		const result = await updateTask(db, taskId, { title: "New" }, "2026-12-01");
+
+		expect(shares(statements)).toEqual([]);
+		const order = steps(statements);
+		expect(order.some((step) => step.startsWith("children:"))).toBe(false);
+		expect(throughCommit(order)).toStrictEqual([
+			"begin",
+			"read:T",
+			"lock:T",
+			"update:T",
+			"commit",
+		]);
+		expect(result).toMatchObject({ project: homeRef });
 	});
 });
 
@@ -878,6 +1368,9 @@ describe("task store, task detail", () => {
 			labels: [{ id: labelOne, name: "Home", color: "blue" }],
 			subtasks: { done: 1, total: 2 },
 			nextDueDate: null,
+			project: null,
+			sectionId: null,
+			section: null,
 		});
 		expect(detail?.subtaskItems.map((item) => item.id)).toEqual([S, G]);
 
@@ -1036,4 +1529,250 @@ describe("task store, task detail", () => {
 			expect(detail?.nextDueDate, id).toBeNull();
 		}
 	});
+
+	it("REQ-002 the detail of a subtask answers section null and project null", async () => {
+		const { db } = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({ id: P }),
+					[S]: taskRow({ id: S, parentId: P }),
+				},
+			}),
+		);
+
+		const detail = await getTaskDetail(db, S, "2027-02-10");
+
+		expect(detail?.parentId).toBe(P);
+		expect(detail?.section).toBeNull();
+		expect(detail?.project).toBeNull();
+		expect(detail?.sectionId).toBeNull();
+		expect(detail && "section" in detail).toBe(true);
+		expect(detail && "project" in detail).toBe(true);
+		expect(detail && "sectionId" in detail).toBe(true);
+	});
+
+	it("REQ-002 toTask answers project {id,name,color} from projectRefsOf", async () => {
+		const { db, statements } = sqlDb(world({ refs: [{ taskId, ...homeRef }] }));
+
+		const refs = await projectRefsOf(db, [taskId]);
+
+		expect(refs).toStrictEqual(new Map([[taskId, homeRef]]));
+		expect(statements).toHaveLength(1);
+		const [refsQuery] = statements;
+		expect(refsQuery?.text).toMatch(/from "projects" inner join "tasks"/);
+		expect(refsQuery?.text).toContain('"projects"."deleted_at" is null');
+		expect(refsQuery?.text).not.toContain("archived_at");
+		expect(refsQuery?.params).toStrictEqual([taskId]);
+
+		const none = sqlDb(world({}));
+
+		expect((await projectRefsOf(none.db, [])).size).toBe(0);
+		expect(none.statements).toStrictEqual([]);
+
+		const placed = toTask(domainRow({ projectId: PA, sectionId: SA }), {
+			labels: [],
+			subtasks: { done: 0, total: 0 },
+			project: homeRef,
+		});
+
+		expect(placed.project).toStrictEqual(homeRef);
+		expect(placed.sectionId).toBe(SA);
+		expect(toTask(domainRow()).project).toBeNull();
+	});
+
+	it("REQ-002 getTaskDetail of a task in a section answers project and section {id, name}", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow({ projectId: PA, sectionId: SA }) },
+				refs: [{ taskId, ...homeRef }],
+				sections: [{ id: SA, name: "Bills" }],
+			}),
+		);
+
+		const detail = await getTaskDetail(db, taskId, "2026-12-04");
+
+		expect(detail?.project).toStrictEqual(homeRef);
+		expect(detail?.sectionId).toBe(SA);
+		expect(detail?.section).toStrictEqual({ id: SA, name: "Bills" });
+		const lookup = statements.find((s) =>
+			/^select "id", "name" from "sections"/.test(s.text),
+		);
+		expect(lookup?.params).toStrictEqual([SA]);
+	});
+
+	it("REQ-002 createTaskFull refuses sectionId without projectId; locks the target project for share before inserting", async () => {
+		const orphan = sqlDb(world({}));
+
+		expect(
+			await createTaskFull(orphan.db, { ...subtaskDefaults, sectionId: SA }),
+		).toStrictEqual({ refused: "section-needs-project" });
+		expect(orphan.statements).toStrictEqual([]);
+
+		const placed = sqlDb(
+			world({
+				projects: [projectRow()],
+				sections: [{ id: SA }],
+				inserted: taskRow({ projectId: PA, sectionId: SA }),
+				refs: [{ taskId, ...homeRef }],
+			}),
+		);
+
+		const created = await createTaskFull(placed.db, {
+			...subtaskDefaults,
+			projectId: PA,
+			sectionId: SA,
+		});
+
+		expect(steps(placed.statements)).toStrictEqual([
+			"begin",
+			"share:PA",
+			"section:SA@PA",
+			"insert",
+			"commit",
+		]);
+		const insert = tasksInsert(placed.statements);
+		expect(insert && insertOf(insert)).toMatchObject({
+			project_id: PA,
+			section_id: SA,
+		});
+		expect(created).toMatchObject({ project: homeRef, sectionId: SA });
+
+		const archived = sqlDb(
+			world({
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+				sections: [{ id: SA }],
+			}),
+		);
+
+		expect(
+			await createTaskFull(archived.db, {
+				...subtaskDefaults,
+				projectId: PA,
+				sectionId: SA,
+			}),
+		).toStrictEqual({ refused: "project-missing" });
+		expect(tasksInsert(archived.statements)).toBeUndefined();
+		expect(archived.statements.at(-1)?.text).toBe("rollback");
+
+		const deleted = sqlDb(world({ projects: [], sections: [{ id: SA }] }));
+
+		expect(
+			await createTaskFull(deleted.db, { ...subtaskDefaults, projectId: PA }),
+		).toStrictEqual({ refused: "project-missing" });
+		expect(tasksInsert(deleted.statements)).toBeUndefined();
+	});
+
+	it("REQ-002 createTaskFull refuses a deleted section and a section of another project under the share lock", async () => {
+		const { db, statements } = sqlDb(
+			world({ projects: [projectRow()], sections: [] }),
+		);
+
+		const result = await createTaskFull(db, {
+			...subtaskDefaults,
+			projectId: PA,
+			sectionId: SX,
+		});
+
+		expect(result).toStrictEqual({ refused: "section-missing" });
+		const share = statements.findIndex((s) =>
+			/from "projects" .* for share$/s.test(s.text),
+		);
+		const check = statements.findIndex((s) =>
+			/^select "id" from "sections"/.test(s.text),
+		);
+		expect(share).toBeGreaterThanOrEqual(0);
+		expect(check).toBeGreaterThan(share);
+		expect(statements[check]?.text).toContain(
+			'"sections"."deleted_at" is null',
+		);
+		expect(statements[check]?.params).toStrictEqual([SX, PA]);
+		expect(tasksInsert(statements)).toBeUndefined();
+		expect(statements.at(-1)?.text).toBe("rollback");
+	});
+
+	it("REQ-002 a subtask created under a project task copies project and section", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [P]: taskRow({ id: P, projectId: PA, sectionId: SA }) },
+				projects: [projectRow()],
+				slots: { live: 0, last: 0 },
+				inserted: taskRow({
+					parentId: P,
+					position: 1,
+					projectId: PA,
+					sectionId: SA,
+				}),
+				refs: [{ taskId, ...homeRef }],
+			}),
+		);
+
+		const created = await createTaskFull(db, {
+			...subtaskDefaults,
+			parentId: P,
+		});
+
+		const order = steps(statements);
+		expect(order.slice(0, 5)).toStrictEqual([
+			"begin",
+			"read:P",
+			"share:PA",
+			"read:P",
+			"lock:P",
+		]);
+		expect(order.slice(-2)).toStrictEqual(["insert", "commit"]);
+		const insert = tasksInsert(statements);
+		expect(insert && insertOf(insert)).toMatchObject({
+			project_id: PA,
+			section_id: SA,
+		});
+		expect(created).toMatchObject({ project: homeRef });
+
+		const moved = sqlDb(world({}));
+
+		expect(
+			await createTaskFull(moved.db, {
+				...subtaskDefaults,
+				parentId: P,
+				projectId: PB,
+			}),
+		).toStrictEqual({ refused: "subtask-field", field: "projectId" });
+		expect(moved.statements).toStrictEqual([]);
+	});
+});
+
+describe("refusalReply", () => {
+	const bad = (message: string) => ({
+		status: 400,
+		body: {
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message,
+		},
+	});
+
+	it.each([
+		[
+			{ refused: "project-missing" },
+			bad("body/projectId must name a live project"),
+		],
+		[
+			{ refused: "section-missing" },
+			bad("body/sectionId must name a section of the project"),
+		],
+		[
+			{ refused: "section-needs-project" },
+			bad("body/sectionId must not be set without body/projectId"),
+		],
+		[{ refused: "conflict" }, { status: 409, body: { error: "conflict" } }],
+		[
+			{ refused: "subtask-field", field: "projectId" },
+			bad("body/projectId is not allowed on a subtask"),
+		],
+	] as [StoreRefusal, unknown][])(
+		"REQ-002 AC-12 refusalReply maps the project refusals",
+		(refusal, reply) => {
+			expect(refusalReply(refusal)).toStrictEqual(reply);
+		},
+	);
 });

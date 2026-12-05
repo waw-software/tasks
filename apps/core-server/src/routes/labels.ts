@@ -1,12 +1,16 @@
-import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import { Type, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
 	ConflictSchema,
 	CreateLabelBodySchema,
 	checkLabelName,
+	type LabelHue,
+	LabelIdParamsSchema,
 	LabelListSchema,
 	LabelSchema,
 	SessionForbiddenSchema,
+	TaskNotFoundSchema,
 	UnauthorizedSchema,
+	UpdateLabelBodySchema,
 } from "@waw/api-contract";
 import type {
 	FastifyPluginAsync,
@@ -14,11 +18,17 @@ import type {
 } from "fastify";
 import type { AppOptions } from "../app.ts";
 import { requireDevice } from "../auth/device-auth.ts";
-import { createLabel, listLabels } from "../tasks/labels-store.ts";
+import {
+	createLabel,
+	deleteLabel,
+	listLabels,
+	updateLabel,
+} from "../tasks/labels-store.ts";
 import {
 	BadRequestSchema,
 	badRequest,
 	bodyErrors,
+	LABEL_PATCH_FIELDS,
 	labelNameMessage,
 	noStore,
 	refusalReply,
@@ -98,6 +108,70 @@ const labelsRoutes: FastifyPluginAsync<AppOptions> = async (
 				return reply.code(409).send(refusal.body);
 			}
 			return reply.code(result.created ? 201 : 200).send(result.label);
+		},
+	);
+
+	server.patch(
+		"/labels/:id",
+		{
+			onRequest: noStore,
+			bodyLimit: 1024,
+			preValidation: [
+				strictTypes(LABEL_PATCH_FIELDS, { closed: true }),
+				labelNameRule,
+			],
+			attachValidation: true,
+			preHandler: [bodyErrors, authenticate],
+			schema: {
+				params: LabelIdParamsSchema,
+				body: UpdateLabelBodySchema,
+				response: {
+					200: LabelSchema,
+					400: BadRequestSchema,
+					401: UnauthorizedSchema,
+					403: SessionForbiddenSchema,
+					404: TaskNotFoundSchema,
+					409: ConflictSchema,
+				},
+			},
+		},
+		async (request, reply) => {
+			const { name, color } = request.body;
+			const changes: { name?: string; color?: LabelHue } = {};
+			if (name !== undefined) changes.name = name;
+			if (color !== undefined) changes.color = color;
+			const result = await updateLabel(db, request.params.id, changes);
+			if ("refused" in result) {
+				const refusal = refusalReply(result);
+				if (refusal.status === 400) throw new Error("unexpected label refusal");
+				return reply.code(refusal.status).send(refusal.body);
+			}
+			return reply.code(200).send(result);
+		},
+	);
+
+	server.delete(
+		"/labels/:id",
+		{
+			onRequest: noStore,
+			bodyLimit: 1024,
+			preHandler: authenticate,
+			schema: {
+				params: LabelIdParamsSchema,
+				response: {
+					204: Type.Null(),
+					400: BadRequestSchema,
+					401: UnauthorizedSchema,
+					403: SessionForbiddenSchema,
+					404: TaskNotFoundSchema,
+				},
+			},
+		},
+		async (request, reply) => {
+			if (!(await deleteLabel(db, request.params.id))) {
+				return reply.code(404).send({ error: "not_found" as const });
+			}
+			return reply.code(204).send(null);
 		},
 	);
 };

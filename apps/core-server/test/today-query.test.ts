@@ -2,7 +2,7 @@ import { type DriverValueDecoder, type SQL, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import type { AppDb } from "../src/auth/device-store.js";
-import { taskLabels, tasks } from "../src/db/schema.js";
+import { projects, taskLabels, tasks } from "../src/db/schema.js";
 import { queryToday } from "../src/tasks/today-query.js";
 
 const D = "2026-11-28";
@@ -11,23 +11,26 @@ const S = "2026-11-27T22:00:00.000Z";
 const E = "2026-11-28T22:00:00.000Z";
 const tz = "Europe/Kyiv";
 
+const VISIBLE =
+	'("tasks"."deleted_at" is null and ("tasks"."project_id" is null or exists (select 1 from "projects" as "visible_project" where "visible_project"."id" = "tasks"."project_id" and "visible_project"."deleted_at" is null and "visible_project"."archived_at" is null)))';
+
 const overdueWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
+	sql: `("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and ${VISIBLE})`,
 	params: [D],
 	typings: ["date"],
 };
 const todayWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
+	sql: `("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and ${VISIBLE})`,
 	params: [D],
 	typings: ["date"],
 };
 const completedWhere = {
-	sql: '("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
+	sql: `("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and ${VISIBLE})`,
 	params: [D, D, S, E],
 	typings: ["date", "date", "timestamp", "timestamp"],
 };
 const tomorrowWhere = {
-	sql: '("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null)',
+	sql: `("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and ${VISIBLE})`,
 	params: [T],
 	typings: ["date"],
 };
@@ -43,7 +46,11 @@ type Call = {
 	limit?: number;
 };
 
-type Extras = { labels?: unknown[]; subtaskCounts?: unknown[] };
+type Extras = {
+	labels?: unknown[];
+	subtaskCounts?: unknown[];
+	projectRefs?: unknown[];
+};
 
 /**
  * A database that records every select in call order. The first call resolves
@@ -74,6 +81,16 @@ function fakeDb(
 											return Promise.resolve(extras.labels ?? []);
 										},
 									};
+								},
+							}),
+						};
+					}
+					if (table === projects) {
+						return {
+							innerJoin: () => ({
+								where: (condition: unknown) => {
+									call.where = condition;
+									return Promise.resolve(extras.projectRefs ?? []);
 								},
 							}),
 						};
@@ -231,22 +248,22 @@ describe("today query", () => {
 			Object.fromEntries(fields.map(([name, field]) => [name, render(field)])),
 		).toStrictEqual({
 			overdue: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
+				sql: `count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" < $1 and "tasks"."parent_id" is null and ${VISIBLE}))`,
 				params: [D],
 				typings: ["date"],
 			},
 			today: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
+				sql: `count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and ${VISIBLE}))`,
 				params: [D],
 				typings: ["date"],
 			},
 			completed: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
+				sql: `count(*) filter (where ("tasks"."completed_at" is not null and ("tasks"."due_date" = $1 or ("tasks"."due_date" < $2 and "tasks"."completed_at" >= $3 and "tasks"."completed_at" < $4)) and "tasks"."parent_id" is null and ${VISIBLE}))`,
 				params: [D, D, S, E],
 				typings: ["date", "date", "timestamp", "timestamp"],
 			},
 			tomorrow: {
-				sql: 'count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and "tasks"."deleted_at" is null))',
+				sql: `count(*) filter (where ("tasks"."completed_at" is null and "tasks"."due_date" = $1 and "tasks"."parent_id" is null and ${VISIBLE}))`,
 				params: [T],
 				typings: ["date"],
 			},
@@ -275,6 +292,8 @@ describe("today query", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 3,
@@ -293,6 +312,8 @@ describe("today query", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 2,
@@ -311,6 +332,8 @@ describe("today query", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 4,
@@ -329,6 +352,8 @@ describe("today query", () => {
 						parentId: null,
 						labels: [],
 						subtasks: { done: 0, total: 0 },
+						project: null,
+						sectionId: null,
 					},
 				],
 				count: 5,
@@ -337,7 +362,7 @@ describe("today query", () => {
 		});
 	});
 
-	it("REQ-004 AC-15 subtasks and deleted tasks are in no group and no count", async () => {
+	it("REQ-004 AC-15 Today uses the visible-task fragment in every group (overdue, today, completed, tomorrow) and in the counts", async () => {
 		const { db, calls } = answeringDb();
 
 		await queryToday(db, D, tz);
@@ -351,8 +376,50 @@ describe("today query", () => {
 		expect(rendered).toHaveLength(8);
 		for (const text of rendered) {
 			expect(text).toContain('"tasks"."parent_id" is null');
-			expect(text).toContain('"tasks"."deleted_at" is null');
+			expect(text).toContain(VISIBLE);
 		}
+	});
+
+	it("REQ-004 Today rows carry project {name,color} and null for Inbox", async () => {
+		const PA = "9a1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e01";
+		const SA = "9a1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e02";
+		const withProject = [
+			...results.slice(0, 2),
+			[
+				{
+					...taskRow(todayId, "Buy milk", D, null),
+					projectId: PA,
+					sectionId: SA,
+				},
+			],
+			...results.slice(3),
+		];
+		const { db, calls } = fakeDb(async (index) => withProject[index] ?? [], {
+			projectRefs: [{ taskId: todayId, id: PA, name: "Home", color: "red" }],
+		});
+
+		const response = await queryToday(db, D, tz);
+
+		expect(response.today.tasks[0]?.project).toStrictEqual({
+			id: PA,
+			name: "Home",
+			color: "red",
+		});
+		expect(response.today.tasks[0]?.sectionId).toBe(SA);
+		expect(response.overdue.tasks[0]?.project).toBeNull();
+		// Calls 0-4 are the count and the groups; the refs call is a later one bound to the project row only.
+		const refsCall = calls
+			.slice(5)
+			.find(
+				(call) =>
+					JSON.stringify(render(call.where).params) ===
+					JSON.stringify([todayId]),
+			);
+		expect(refsCall).toBeDefined();
+
+		const plain = answeringDb();
+		await queryToday(plain.db, D, tz);
+		expect(plain.calls).toHaveLength(7);
 	});
 
 	it("REQ-002 AC-08 rows carry subtasks {1,3} and labels sorted", async () => {

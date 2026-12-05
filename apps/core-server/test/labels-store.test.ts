@@ -1,3 +1,4 @@
+import type { LabelHue } from "@waw/api-contract";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
@@ -5,9 +6,11 @@ import type { AppDb } from "../src/auth/device-store.js";
 import * as schema from "../src/db/schema.js";
 import {
 	createLabel,
+	deleteLabel,
 	ensureLabels,
 	LABELS_LOCK_KEY,
 	listLabels,
+	updateLabel,
 } from "../src/tasks/labels-store.js";
 
 type Statement = { text: string; params: unknown[] };
@@ -40,6 +43,29 @@ const isCount = (s: Statement) => /^select count\(\*\)/.test(s.text);
 const isInsert = (s: Statement) => /^insert into "labels"/.test(s.text);
 const isLabelSelect = (s: Statement) =>
 	/^select .* from "labels" where/.test(s.text);
+
+const L1 = "11111111-1111-4111-8111-111111111111";
+const L2 = "22222222-2222-4222-8222-222222222222";
+const VISIBLE =
+	'("tasks"."deleted_at" is null and ("tasks"."project_id" is null or exists (select 1 from "projects" as "visible_project" where "visible_project"."id" = "tasks"."project_id" and "visible_project"."deleted_at" is null and "visible_project"."archived_at" is null)))';
+const OTHER_NAME_SQL =
+	'select "id" from "labels" where (lower("labels"."name") = lower($1) and "labels"."id" <> $2) limit $3';
+
+const isAdvisory = (s: Statement) =>
+	/pg_advisory_xact_lock\(\$1\)/.test(s.text);
+const isLabelById = (s: Statement) =>
+	s.text ===
+	'select "id", "name", "color" from "labels" where "labels"."id" = $1';
+const isOtherName = (s: Statement) => s.text === OTHER_NAME_SQL;
+const isUpdate = (s: Statement) => /^update "labels"/.test(s.text);
+const isDelete = (s: Statement) => /^delete from "labels"/.test(s.text);
+
+function uniqueViolation(constraint: string): Error {
+	return Object.assign(new Error('Failed query: update "labels"'), {
+		code: "23505",
+		constraint,
+	});
+}
 
 /** Rows for the label store's reads: `existing` for the name lookup, `count` for the total. */
 function labelsResponder(
@@ -183,29 +209,188 @@ describe("labels store", () => {
 		expect(statements.filter(isInsert)).toHaveLength(1);
 	});
 
-	it("openTasks counts live open top-level tasks only", async () => {
-		const { db, statements } = sqlDb(() => [
-			{
-				id: "33333333-3333-4333-8333-333333333333",
-				name: "Home",
-				color: "green",
-				openTasks: "2",
-			},
+	it("REQ-002 updateLabel under the labels lock refuses another label's name ignoring case and allows a case-only change", async () => {
+		const current = { id: L1, name: "money", color: "green" };
+		const taken = sqlDb((s) => {
+			if (isLabelById(s)) return [current];
+			if (isOtherName(s)) return [{ id: L2 }];
+			return [];
+		});
+		expect(
+			await updateLabel(taken.db, L1.toUpperCase(), { name: "Home" }),
+		).toEqual({ refused: "name-taken" });
+		const takenTexts = taken.statements.map((s) => s.text);
+		expect(takenTexts[0]).toBe("begin");
+		expect(isAdvisory(taken.statements[1] as Statement)).toBe(true);
+		expect(taken.statements[1]?.params).toEqual([72026207]);
+		expect(taken.statements[2]?.params).toEqual([L1]);
+		expect(taken.statements[3]?.text).toBe(OTHER_NAME_SQL);
+		expect(taken.statements[3]?.params).toEqual(["Home", L1, 1]);
+		expect(taken.statements.some(isUpdate)).toBe(false);
+
+		const caseOnly = sqlDb((s) => {
+			if (isLabelById(s)) return [current];
+			if (isUpdate(s)) return [{ id: L1, name: "Money", color: "green" }];
+			return [];
+		});
+		expect(await updateLabel(caseOnly.db, L1, { name: "Money" })).toEqual({
+			id: L1,
+			name: "Money",
+			color: "green",
+		});
+		const update = caseOnly.statements.find(isUpdate);
+		expect(update?.text).toBe(
+			'update "labels" set "name" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+		);
+		expect(update?.params).toEqual(["Money", L1]);
+		expect(caseOnly.statements.map((s) => s.text)).toEqual([
+			"begin",
+			"select pg_advisory_xact_lock($1)",
+			'select "id", "name", "color" from "labels" where "labels"."id" = $1',
+			OTHER_NAME_SQL,
+			'update "labels" set "name" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+			"commit",
 		]);
-		const result = await listLabels(db);
+		expect(caseOnly.statements[1]?.params).toEqual([72026207]);
+		expect(caseOnly.statements[2]?.params).toEqual([L1]);
+
+		const raced = sqlDb((s) => {
+			if (isLabelById(s)) return [current];
+			if (isUpdate(s)) throw uniqueViolation("labels_name_key");
+			return [];
+		});
+		expect(await updateLabel(raced.db, L1, { name: "Home" })).toEqual({
+			refused: "name-taken",
+		});
+
+		const missing = sqlDb();
+		expect(await updateLabel(missing.db, L1, { name: "Home" })).toEqual({
+			refused: "not-found",
+		});
+		expect(missing.statements.some(isUpdate)).toBe(false);
+
+		for (const name of ["", "a\u0007"]) {
+			const bad = sqlDb();
+			await expect(updateLabel(bad.db, L1, { name })).rejects.toThrow(
+				"invalid label name",
+			);
+			expect(bad.statements).toHaveLength(0);
+		}
+	});
+
+	it("REQ-002 updateLabel sets a hue", async () => {
+		const current = { id: L1, name: "money", color: "green" };
+		const hue = sqlDb((s) => {
+			if (isLabelById(s)) return [current];
+			if (isUpdate(s)) return [{ id: L1, name: "money", color: "violet" }];
+			return [];
+		});
+		expect(await updateLabel(hue.db, L1, { color: "violet" })).toEqual({
+			id: L1,
+			name: "money",
+			color: "violet",
+		});
+		expect(hue.statements.some(isOtherName)).toBe(false);
+		const update = hue.statements.find(isUpdate);
+		expect(update?.text).toBe(
+			'update "labels" set "color" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+		);
+		expect(update?.params).toEqual(["violet", L1]);
+		expect(hue.statements.map((s) => s.text)).toEqual([
+			"begin",
+			"select pg_advisory_xact_lock($1)",
+			'select "id", "name", "color" from "labels" where "labels"."id" = $1',
+			'update "labels" set "color" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+			"commit",
+		]);
+		expect(hue.statements[1]?.params).toEqual([72026207]);
+
+		const both = sqlDb((s) => {
+			if (isLabelById(s)) return [current];
+			if (isUpdate(s)) return [{ id: L1, name: "Cash", color: "blue" }];
+			return [];
+		});
+		await updateLabel(both.db, L1, { name: "Cash", color: "blue" });
+		const bothUpdate = both.statements.find(isUpdate);
+		expect(bothUpdate?.text).toBe(
+			'update "labels" set "name" = $1, "color" = $2 where "labels"."id" = $3 returning "id", "name", "color"',
+		);
+		expect(bothUpdate?.params).toEqual(["Cash", "blue", L1]);
+
+		const bad = sqlDb();
+		await expect(
+			updateLabel(bad.db, L1, { color: "red" as LabelHue }),
+		).rejects.toThrow("invalid label color");
+		expect(bad.statements).toHaveLength(0);
+	});
+
+	it("REQ-002 updateLabel does not update any task row", async () => {
+		const current = { id: L1, name: "money", color: "green" };
+		for (const changes of [
+			{ name: "Cash" },
+			{ color: "amber" as LabelHue },
+			{},
+		]) {
+			const { db, statements } = sqlDb((s) => {
+				if (isLabelById(s)) return [current];
+				if (isUpdate(s)) return [{ ...current, ...changes }];
+				return [];
+			});
+			const result = await updateLabel(db, L1, changes);
+			expect(statements.some((s) => /"tasks"|"task_labels"/.test(s.text))).toBe(
+				false,
+			);
+			if (Object.keys(changes).length === 0) {
+				expect(statements.some(isUpdate)).toBe(false);
+				expect(result).toEqual(current);
+			}
+		}
+	});
+
+	it("deleteLabel deletes the row (task_labels cascades) and does not update any task row", async () => {
+		const gone = sqlDb((s) => (isDelete(s) ? [{ id: L1 }] : []));
+		expect(await deleteLabel(gone.db, L1.toUpperCase())).toBe(true);
+		expect(gone.statements.map((s) => s.text)).toEqual([
+			"begin",
+			gone.statements[1]?.text,
+			'delete from "labels" where "labels"."id" = $1 returning "id"',
+			"commit",
+		]);
+		expect(isAdvisory(gone.statements[1] as Statement)).toBe(true);
+		expect(gone.statements[1]?.params).toEqual([72026207]);
+		expect(gone.statements[2]?.params).toEqual([L1]);
+		expect(
+			gone.statements.some((s) => /"tasks"|"task_labels"/.test(s.text)),
+		).toBe(false);
+
+		const none = sqlDb();
+		expect(await deleteLabel(none.db, L1)).toBe(false);
+	});
+
+	it("listLabels openTasks uses the visible-task fragment", async () => {
+		const { db, statements } = sqlDb();
+		await listLabels(db);
 		const text = statements[0]?.text ?? "";
+		expect(text).toContain(
+			`count("tasks"."id") filter (where "tasks"."completed_at" is null and "tasks"."parent_id" is null and ${VISIBLE})`,
+		);
 		expect(text).toContain('left join "task_labels"');
 		expect(text).toContain('left join "tasks"');
-		expect(text).toMatch(
-			/count\("tasks"\."id"\) filter \(where \(?"tasks"\."completed_at" is null and "tasks"\."deleted_at" is null and "tasks"\."parent_id" is null\)?\)/,
+		expect(text).toContain(
+			'order by lower("labels"."name") asc, "labels"."id" asc',
+		);
+	});
+
+	it("REQ-002 listLabels tasks counts distinct live linked tasks with no completion, parent or project filter", async () => {
+		const { db, statements } = sqlDb(() => [
+			{ id: L1, name: "Home", color: "green", openTasks: "1", tasks: "2" },
+		]);
+		const result = await listLabels(db);
+		expect(statements[0]?.text).toContain(
+			'count(distinct "tasks"."id") filter (where "tasks"."deleted_at" is null) from "labels"',
 		);
 		expect(result).toEqual([
-			{
-				id: "33333333-3333-4333-8333-333333333333",
-				name: "Home",
-				color: "green",
-				openTasks: 2,
-			},
+			{ id: L1, name: "Home", color: "green", openTasks: 1, tasks: 2 },
 		]);
 	});
 });

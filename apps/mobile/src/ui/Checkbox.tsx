@@ -5,22 +5,33 @@ export type CheckboxProps = {
 	checked: boolean;
 	label: string;
 	onCheckedChange: (checked: boolean) => void;
+	disabled?: boolean;
 };
 
-export function Checkbox({ checked, label, onCheckedChange }: CheckboxProps) {
+export function Checkbox({
+	checked,
+	label,
+	onCheckedChange,
+	disabled = false,
+}: CheckboxProps) {
 	return (
 		<Pressable
 			testID="checkbox-target"
 			accessibilityRole="checkbox"
 			accessibilityLabel={label}
-			accessibilityState={{ checked }}
+			accessibilityState={disabled ? { checked, disabled } : { checked }}
+			disabled={disabled}
 			onPress={() => onCheckedChange(!checked)}
 			style={styles.target}
 		>
 			<View
 				testID="checkbox-face"
 				accessible={false}
-				style={[styles.face, checked && styles.checked]}
+				style={[
+					styles.face,
+					checked && styles.checked,
+					disabled && styles.faceDisabled,
+				]}
 			>
 				{checked && (
 					<View
@@ -51,6 +62,9 @@ const styles = StyleSheet.create({
 		borderRadius: theme.radius.checkbox,
 		borderColor: theme.color.muted,
 		backgroundColor: theme.color.bg,
+	},
+	faceDisabled: {
+		backgroundColor: theme.color.surface,
 	},
 	checked: {
 		borderColor: theme.color.ink,

@@ -3,4 +3,5 @@ export const CAPABILITIES: readonly string[] = [
 	"today",
 	"quick-add",
 	"task-detail",
+	"projects",
 ];
