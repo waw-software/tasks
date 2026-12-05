@@ -169,7 +169,7 @@ export const NAV_HOST = "tasks.example";
 function withProject(
 	tasks: TaskView[],
 	index: number,
-	project: TaskView["project"],
+	project: NonNullable<TaskView["project"]> | null,
 	labels: TaskView["labels"] = [],
 ): TaskView {
 	const task = tasks[index];

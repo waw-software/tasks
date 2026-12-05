@@ -51,7 +51,10 @@ function fakes(
 	completed: ConnectResult<TaskView> = { ok: true, value: returnParcel },
 ): Fakes {
 	const inboxFn: Fakes["inbox"] = jest.fn(async () => inbox);
-	const setCompleted: Fakes["setCompleted"] = jest.fn(async () => completed);
+	const setCompleted = jest.fn<
+		Promise<ConnectResult<TaskView>>,
+		[string, boolean, string?]
+	>(async () => completed);
 	return {
 		inbox: inboxFn,
 		setCompleted,

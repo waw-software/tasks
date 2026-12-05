@@ -37,7 +37,9 @@ test("REQ-004 AC-20 Browse lists Inbox 3, projects pinned first with sub-project
 	const props = await renderBrowse();
 
 	expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
-	expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent("3");
+	expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(
+		/^Inbox\s*3$/,
+	);
 
 	const rows = screen.getAllByTestId(/^project-(row|subrow)$/);
 	expect(rows.map((row) => row.props.testID)).toEqual([
