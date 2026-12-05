@@ -105,6 +105,8 @@ export async function listProjectTasks(
 			isNull(tasks.parentId),
 			isNull(tasks.deletedAt),
 		);
+		// Nested in its own sql: Drizzle unqualifies the direct column chunks of a single-table select field.
+		const sectionTasks = sql`(select count(*) from ${tasks} where ${tasks.projectId} = ${sections.projectId} and ${tasks.sectionId} = ${sections.id} and ${tasks.parentId} is null and ${tasks.deletedAt} is null)`;
 		const [sectionRows, [counted], openRows, completedRows] = await Promise.all(
 			[
 				db
@@ -113,10 +115,7 @@ export async function listProjectTasks(
 						projectId: sections.projectId,
 						name: sections.name,
 						createdAt: sections.createdAt,
-						tasks:
-							sql<number>`(select count(*) from ${tasks} where ${tasks.projectId} = ${sections.projectId} and ${tasks.sectionId} = ${sections.id} and ${tasks.parentId} is null and ${tasks.deletedAt} is null)`.mapWith(
-								Number,
-							),
+						tasks: sql<number>`${sectionTasks}`.mapWith(Number),
 					})
 					.from(sections)
 					.where(and(eq(sections.projectId, pid), isNull(sections.deletedAt)))
