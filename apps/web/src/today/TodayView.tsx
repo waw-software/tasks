@@ -21,6 +21,8 @@ export type TodayViewProps = {
 	onRetry(): void;
 	onOpen?: (id: string) => void;
 	openId?: string | null;
+	/** Rows show their project; off for a server that does not list projects. */
+	projectMarkers?: boolean;
 };
 
 const LOADING = "Loading…";
@@ -203,6 +205,7 @@ function Lists({
 	onToggle,
 	onOpen,
 	openId,
+	projectMarkers,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
@@ -214,7 +217,7 @@ function Lists({
 				color: label.color,
 			})),
 			...(subtasks !== undefined && subtasks.total > 0 ? { subtasks } : {}),
-			...(task.project
+			...(projectMarkers && task.project
 				? { project: { name: task.project.name, color: task.project.color } }
 				: {}),
 			selected: task.id === openId,

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MoveChoice } from "../projects/MovePicker.tsx";
 import { QuickAddDialog } from "../quick-add/QuickAddDialog.tsx";
 import {
+	type QuickAddProjects,
 	type QuickAddRequests,
 	useQuickAdd,
 } from "../quick-add/useQuickAdd.ts";
@@ -36,35 +37,41 @@ export type TodayScreenProps = {
 		hasCapability(name: string): boolean;
 		requests: QuickAddRequests;
 		shortcutHint?: boolean;
+		projects?: QuickAddProjects;
 	};
 	/** With it, a row opens the task detail. */
 	detail?: { bridge: TaskDetailBridge; today(): string };
 	/** With it, the detail shows the breadcrumb and the Move item. */
 	move?: TodayMove;
+	/** Rows show their project; only the app shell, which lists projects, sets it. */
+	projectMarkers?: boolean;
 };
 
-type QuickAddHostProps = {
+export type QuickAddHostProps = {
 	tasks: TasksBridge;
 	hasCapability(name: string): boolean;
 	requests: QuickAddRequests;
 	shortcutHint?: boolean;
 	detail?: TaskDetailBridge;
+	projects?: QuickAddProjects;
 	onAdded(): void;
 	onUnauthorized(): Promise<void>;
 };
 
-function QuickAddHost({
+export function QuickAddHost({
 	tasks,
 	hasCapability,
 	requests,
 	shortcutHint,
 	detail,
+	projects,
 	onAdded,
 	onUnauthorized,
 }: QuickAddHostProps): React.JSX.Element {
 	const quickAdd = useQuickAdd({
 		...(shortcutHint === undefined ? {} : { shortcutHint }),
 		...(detail === undefined ? {} : { detail }),
+		...(projects === undefined ? {} : { projects }),
 		tasks,
 		hasCapability,
 		today: () =>
@@ -103,6 +110,7 @@ export function TodayScreen({
 	quickAdd,
 	detail,
 	move,
+	projectMarkers,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -147,6 +155,7 @@ export function TodayScreen({
 			onShowCompleted={setShowCompleted}
 			onToggle={toggle}
 			onRetry={refresh}
+			{...(projectMarkers ? { projectMarkers } : {})}
 			{...(detail ? { onOpen: setOpenId, openId } : {})}
 		/>
 	);
@@ -161,6 +170,9 @@ export function TodayScreen({
 					{...(quickAdd.shortcutHint === undefined
 						? {}
 						: { shortcutHint: quickAdd.shortcutHint })}
+					{...(quickAdd.projects === undefined
+						? {}
+						: { projects: quickAdd.projects })}
 					{...(detail ? { detail: detail.bridge } : {})}
 					onAdded={refresh}
 					onUnauthorized={onUnauthorized}

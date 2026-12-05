@@ -565,6 +565,56 @@ test("the quick-add-labels route opens only in a gallery build", () => {
 	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
 });
 
+test("REQ-005 AC-22 AC-23 gallery quick-add-project at 1440: #Home with the red marker in the field, the chip Home with the marker, @money green, the #project hint", () => {
+	openGalleryRoute("#/gallery/quick-add-project", 1440);
+
+	const dialog = screen.getByRole("dialog", { name: "New task" });
+	const project = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] span[data-kind="project"]',
+	);
+	expect(project?.textContent).toBe("#Home");
+	expect(project?.getAttribute("data-color")).toBe("red");
+	expect(
+		project?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+	const chip = dialog.querySelector<HTMLElement>('li[data-kind="project"]');
+	expect(chip?.textContent).toBe("Home");
+	expect(chip?.getAttribute("data-color")).toBe("red");
+	expect(
+		chip?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+	const label = dialog.querySelector<HTMLElement>(
+		'[data-part="mirror"] [data-kind="label"]',
+	);
+	expect(label?.textContent).toBe("@money");
+	expect(label?.getAttribute("data-color")).toBe("green");
+	expect(
+		within(dialog).getByText(
+			"Type it the way you say it: dates, p1 to p4, #project, @label.",
+		),
+	).toBeDefined();
+});
+
+test("gallery quick-add-project at 390 is the sheet with heading New task", () => {
+	openGalleryRoute("#/gallery/quick-add-project", 390);
+
+	expect(screen.getByRole("heading", { name: "New task" })).toBeDefined();
+	expect(
+		document.querySelector('li[data-kind="project"][data-color="red"]')
+			?.textContent,
+	).toBe("Home");
+});
+
+test("the quick-add-project route opens only in a gallery build", () => {
+	const fetchOff = openGalleryRoute("#/gallery/quick-add-project", 1440, false);
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+	expect(fetchOff).not.toHaveBeenCalled();
+	cleanup();
+
+	openGalleryRoute("#/gallery/quick-add-project", 1440);
+	expect(screen.getByRole("dialog", { name: "New task" })).toBeDefined();
+});
+
 test("REQ-002 AC-08 gallery task-detail at 1440: the Today row Pay rent shows @money, 1 of 3 subtasks and is selected", () => {
 	openGalleryRoute("#/gallery/task-detail", 1440);
 

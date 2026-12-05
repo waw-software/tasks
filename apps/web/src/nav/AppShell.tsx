@@ -12,17 +12,20 @@ import {
 	projectRows,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EditLabelPanel } from "../labels/EditLabelPanel.tsx";
 import { EditProjectPanel } from "../projects/EditProjectPanel.tsx";
 import { InboxView } from "../projects/InboxView.tsx";
 import { ProjectView } from "../projects/ProjectView.tsx";
-import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
+import type {
+	QuickAddProjects,
+	QuickAddRequests,
+} from "../quick-add/useQuickAdd.ts";
 import {
 	DETAIL_BESIDE_FROM,
 	DetailOverlay,
 } from "../task-detail/TaskDetailHost.tsx";
-import { TodayScreen } from "../today/TodayScreen.tsx";
+import { QuickAddHost, TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Sidebar, type SidebarProjectLink } from "../ui/Sidebar.tsx";
 import { TabBar } from "../ui/TabBar.tsx";
@@ -117,19 +120,55 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		setPanel(next);
 	};
 	const [projectVersion, setProjectVersion] = useState(0);
+	const [inboxVersion, setInboxVersion] = useState(0);
 	const beside = !useViewportBelow(DETAIL_BESIDE_FROM);
 	const { snapshot } = nav;
 	const list = snapshot.projects;
 	const shown =
 		route.name === "browse" ? (narrow ? "browse" : "today") : route.name;
 
-	// Browse, Inbox and Project have no quick-add host: a request there goes to Today, which opens it.
+	// Quick add targets the live, non-archived projects of the list and the project of the open route;
+	// both are read when saving, through refs.
+	const listRef = useRef(list);
+	listRef.current = list;
+	const routeRef = useRef(route);
+	routeRef.current = route;
+	const quickAddProjects = useMemo<QuickAddProjects>(
+		() => ({
+			choices: () => {
+				const current = listRef.current;
+				return current === null
+					? []
+					: projectRows(current).map((row) => ({
+							id: row.id,
+							name: row.name,
+							color: row.color,
+						}));
+			},
+			defaultProjectId: () => {
+				const at = routeRef.current;
+				if (at.name !== "project") return null;
+				const current = listRef.current;
+				if (current === null) return at.id;
+				return projectRows(current).some((row) => row.id === at.id)
+					? at.id
+					: null;
+			},
+		}),
+		[],
+	);
+	const todayProjects: QuickAddProjects = useMemo(
+		() => ({ choices: quickAddProjects.choices, defaultProjectId: () => null }),
+		[quickAddProjects],
+	);
+
+	// Narrow Browse has no quick-add host: a request there goes to Today, which opens it.
 	const [openPending, setOpenPending] = useState(false);
 	const quickAddRequests = p.quickAdd?.requests;
 	const openQuickAdd = useRef(p.quickAdd?.open);
 	openQuickAdd.current = p.quickAdd?.open;
 	const forwarding =
-		shown !== "today" &&
+		shown === "browse" &&
 		quickAddRequests !== undefined &&
 		p.route === undefined;
 	useEffect(() => {
@@ -149,12 +188,14 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		<TodayScreen
 			tasks={nav.tasks}
 			onUnauthorized={p.onUnauthorized}
+			projectMarkers
 			{...(p.quickAdd
 				? {
 						quickAdd: {
 							hasCapability: p.hasCapability,
 							requests: p.quickAdd.requests,
 							...(p.quickAdd.shortcutHint ? { shortcutHint: true } : {}),
+							projects: todayProjects,
 						},
 					}
 				: {})}
@@ -187,21 +228,45 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		onUnauthorized: p.onUnauthorized,
 		...(narrow ? { onBack: () => navigate({ name: "browse" }) } : {}),
 	};
+	// The host sits beside the view, not in it: the view re-reads by remounting after an add.
+	const host = (onAdded: () => void) =>
+		p.quickAdd ? (
+			<QuickAddHost
+				tasks={nav.tasks}
+				hasCapability={p.hasCapability}
+				requests={p.quickAdd.requests}
+				{...(p.quickAdd.shortcutHint ? { shortcutHint: true } : {})}
+				{...(nav.detail ? { detail: nav.detail.bridge } : {})}
+				projects={quickAddProjects}
+				onAdded={() => {
+					void nav.refresh();
+					onAdded();
+				}}
+				onUnauthorized={p.onUnauthorized}
+			/>
+		) : null;
 	const content =
 		shown === "inbox" ? (
-			<InboxView
-				{...viewProps}
-				{...(p.initialMoveTaskId
-					? { initialMoveTaskId: p.initialMoveTaskId }
-					: {})}
-			/>
+			<>
+				{host(() => setInboxVersion((version) => version + 1))}
+				<InboxView
+					key={`inbox:${inboxVersion}`}
+					{...viewProps}
+					{...(p.initialMoveTaskId
+						? { initialMoveTaskId: p.initialMoveTaskId }
+						: {})}
+				/>
+			</>
 		) : shown === "project" && route.name === "project" ? (
-			<ProjectView
-				key={`${route.id}:${projectVersion}`}
-				id={route.id}
-				{...viewProps}
-				onEdit={(id) => changePanel({ kind: "edit-project", id })}
-			/>
+			<>
+				{host(() => setProjectVersion((version) => version + 1))}
+				<ProjectView
+					key={`${route.id}:${projectVersion}`}
+					id={route.id}
+					{...viewProps}
+					onEdit={(id) => changePanel({ kind: "edit-project", id })}
+				/>
+			</>
 		) : (
 			today
 		);
@@ -385,7 +450,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					onTabChange={(tab) =>
 						navigate(tab === "browse" ? { name: "browse" } : { name: "today" })
 					}
-					{...(shown === "today" && p.quickAdd
+					{...(shown !== "browse" && p.quickAdd
 						? { onAdd: p.quickAdd.open }
 						: {})}
 				/>

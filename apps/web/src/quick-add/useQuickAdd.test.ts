@@ -9,6 +9,7 @@ import type {
 	ManualFields,
 	NewTaskInput,
 	ParseView,
+	ProjectChoice,
 	TaskView,
 } from "@waw/api-contract/today";
 import { afterEach, expect, test, vi } from "vitest";
@@ -20,6 +21,8 @@ import {
 import {
 	ADDED_MS,
 	FAILED_TEXT,
+	PROJECT_GONE_TEXT,
+	type QuickAddProjects,
 	TITLE_ERROR_TEXT,
 	UNREACHABLE_TEXT,
 	useQuickAdd,
@@ -35,6 +38,21 @@ const M6_CAPS = ["connect", "today", "quick-add"];
 const M7_CAPS = [...M6_CAPS, "task-detail"];
 const PLAIN_CAPS = ["connect", "today"];
 const SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+const PROJECTS_CAPS = [...M7_CAPS, "projects"];
+const HOME = "00000000-0000-4000-8000-0000000000b1";
+const WORK = "00000000-0000-4000-8000-0000000000b2";
+const HOME_CHOICE: ProjectChoice = { id: HOME, name: "Home", color: "red" };
+const WORK_CHOICE: ProjectChoice = { id: WORK, name: "Work", color: "blue" };
+
+/** Choices and the default are read on every call, so a test can change them. */
+function projectsOption(choices: ProjectChoice[], def: string | null) {
+	const state = { choices, def };
+	const option: QuickAddProjects = {
+		choices: () => state.choices,
+		defaultProjectId: () => state.def,
+	};
+	return { option, state };
+}
 
 type Deferred<T> = { promise: Promise<T>; resolve(value: T): void };
 
@@ -160,7 +178,11 @@ const MONEY: LabelCountView = {
 
 function setup(
 	caps: string[],
-	extra: { shortcutHint?: boolean; detail?: TaskDetailBridge } = {},
+	extra: {
+		shortcutHint?: boolean;
+		detail?: TaskDetailBridge;
+		projects?: QuickAddProjects;
+	} = {},
 ) {
 	const fake = fakeTasks();
 	const onAdded = vi.fn((_task: TaskView) => {});
@@ -1179,4 +1201,264 @@ test("REQ-005 AC-24 the recurrence chip follows the Repeat choice", async () => 
 	expect(s.result.current.view.repeat?.rule).toBe("FREQ=DAILY");
 	s.manual({ recurrence: "none" });
 	expect(chipTexts(s, "recurrence")).toEqual([]);
+});
+
+function homeReply(): ParseView {
+	return parseReply("Buy milk #Home", {
+		title: "Buy milk",
+		project: "Home",
+		tokens: [{ kind: "project", start: 9, end: 14 }],
+	});
+}
+
+function projectSegments(s: Setup) {
+	return s.result.current.view.segments.filter(
+		(segment) => segment.kind === "project",
+	);
+}
+
+const SAMPLE_BODY: NewTaskInput = {
+	title: "Pay rent",
+	dueDate: "2026-12-01",
+	dueTime: "09:00",
+	recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+	priority: 1,
+	labels: ["money"],
+};
+
+test.each([
+	{
+		label: "projects listed",
+		caps: PROJECTS_CAPS,
+		body: { ...SAMPLE_BODY, projectId: HOME } as NewTaskInput,
+		chips: ["Home"],
+		projectSegments: 1,
+		hint: "Type it the way you say it: dates, p1 to p4, #project, @label.",
+	},
+	{
+		label: "projects not listed",
+		caps: M7_CAPS,
+		body: { ...SAMPLE_BODY, title: "Pay rent #Home" } as NewTaskInput,
+		chips: [] as string[],
+		projectSegments: 0,
+		hint: "Type it the way you say it: dates, p1 to p4, @label.",
+	},
+])(
+	"REQ-005 AC-21 REQ-010 AC-34 #Home sends projectId only when the server lists projects ($label)",
+	async ({ caps, body, chips, projectSegments: segmentCount, hint }) => {
+		const { option } = projectsOption([HOME_CHOICE], HOME);
+		const s = setup(caps, { detail: fakeDetail().bridge, projects: option });
+		s.type(SAMPLE);
+		await reply(s, 0, sampleReply());
+		expect(chipTexts(s, "project")).toEqual(chips);
+		expect(projectSegments(s)).toHaveLength(segmentCount);
+		expect(s.result.current.view.hintText).toBe(hint);
+		await s.submit();
+		expect(s.create.mock.calls).toHaveLength(1);
+		expect(s.create.mock.calls[0]?.[0]).toStrictEqual(body);
+	},
+);
+
+test("REQ-005 AC-22 AC-23 #Home highlights with red and the chip Home carries red", async () => {
+	const { option } = projectsOption([HOME_CHOICE], null);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk #Home");
+	await reply(s, 0, homeReply());
+	expect(s.result.current.view.segments).toContainEqual({
+		text: "#Home",
+		kind: "project",
+		color: "red",
+	});
+	expect(s.result.current.view.chips).toContainEqual({
+		kind: "project",
+		text: "Home",
+		color: "red",
+	});
+});
+
+test("REQ-005 AC-22 #Nowhere stays in the title with no highlight or chip and saves to the default", async () => {
+	const { option } = projectsOption([HOME_CHOICE], HOME);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk #Nowhere");
+	await reply(
+		s,
+		0,
+		parseReply("Buy milk #Nowhere", {
+			title: "Buy milk",
+			project: "Nowhere",
+			tokens: [{ kind: "project", start: 9, end: 17 }],
+		}),
+	);
+	expect(projectSegments(s)).toEqual([]);
+	expect(chipTexts(s, "project")).toEqual([]);
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Buy milk #Nowhere",
+		projectId: HOME,
+	});
+});
+
+test.each([
+	{
+		label: "project",
+		def: HOME as string | null,
+		expected: { title: "Buy milk", projectId: HOME } as NewTaskInput,
+	},
+	{
+		label: "Today",
+		def: null as string | null,
+		expected: { title: "Buy milk" } as NewTaskInput,
+	},
+])(
+	"REQ-005 AC-21 the default projectId follows the route: a project sends its id, Today none ($label)",
+	async ({ def, expected }) => {
+		const { option } = projectsOption([HOME_CHOICE], def);
+		const s = setup(PROJECTS_CAPS, { projects: option });
+		s.type("Buy milk");
+		await reply(s, 0, parseReply("Buy milk"));
+		await s.submit();
+		expect(s.create.mock.calls[0]?.[0]).toStrictEqual(expected);
+	},
+);
+
+test("REQ-005 AC-21 a matched #Home overrides the default", async () => {
+	const { option } = projectsOption([HOME_CHOICE, WORK_CHOICE], WORK);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk #Home");
+	await reply(s, 0, homeReply());
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Buy milk",
+		projectId: HOME,
+	});
+});
+
+test("REQ-005 the default and the choices are read when saving", async () => {
+	const { option, state } = projectsOption([HOME_CHOICE], null);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk");
+	await reply(s, 0, parseReply("Buy milk"));
+	state.def = HOME;
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Buy milk",
+		projectId: HOME,
+	});
+
+	const gone = projectsOption([HOME_CHOICE], null);
+	const later = setup(PROJECTS_CAPS, { projects: gone.option });
+	later.type("Buy milk #Home");
+	await reply(later, 0, homeReply());
+	expect(projectSegments(later)).toEqual([
+		{ text: "#Home", kind: "project", color: "red" },
+	]);
+	gone.state.choices = [];
+	gone.state.def = WORK;
+	await later.submit();
+	expect(later.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Buy milk #Home",
+		projectId: WORK,
+	});
+});
+
+test("REQ-005 a list that arrives after the parse re-matches #Home", async () => {
+	const { option, state } = projectsOption([], null);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk #Home");
+	await reply(s, 0, homeReply());
+	expect(projectSegments(s)).toEqual([]);
+	state.choices = [HOME_CHOICE];
+	s.rerender();
+	expect(projectSegments(s)).toEqual([
+		{ text: "#Home", kind: "project", color: "red" },
+	]);
+});
+
+test("REQ-005 the hint names #project with projects", () => {
+	const { option } = projectsOption([HOME_CHOICE], null);
+	const s = setup(PROJECTS_CAPS, {
+		detail: fakeDetail().bridge,
+		projects: option,
+	});
+	expect(s.result.current.view.hintText).toBe(
+		"Type it the way you say it: dates, p1 to p4, #project, @label.",
+	);
+});
+
+test("REQ-005 a refused save shows the T13 text only when a project was sent", async () => {
+	expect(PROJECT_GONE_TEXT).toBe(
+		"Couldn't add the task. The project is no longer available.",
+	);
+	const rows = [
+		{
+			label: "refused with a project",
+			text: "Buy milk #Home",
+			error: "invalid-response",
+			line: "Couldn't add the task. The project is no longer available.",
+			body: { title: "Buy milk", projectId: HOME },
+		},
+		{
+			label: "refused without a project",
+			text: "Buy milk",
+			error: "invalid-response",
+			line: "Something went wrong. Try again.",
+			body: { title: "Buy milk" },
+		},
+		{
+			label: "unreachable with a project",
+			text: "Buy milk #Home",
+			error: "unreachable",
+			line: "The server did not answer. Try again.",
+			body: { title: "Buy milk", projectId: HOME },
+		},
+	] as const;
+	for (const row of rows) {
+		const { option } = projectsOption([HOME_CHOICE], null);
+		const s = setup(PROJECTS_CAPS, { projects: option });
+		s.type(row.text);
+		await reply(
+			s,
+			0,
+			row.text === "Buy milk #Home" ? homeReply() : parseReply(row.text),
+		);
+		await s.submit();
+		expect({
+			label: row.label,
+			body: s.create.mock.calls[0]?.[0],
+		}).toStrictEqual({ label: row.label, body: row.body });
+		await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+			ok: false,
+			error: row.error,
+		});
+		expect({ label: row.label, error: s.result.current.view.error }).toEqual({
+			label: row.label,
+			error: row.line,
+		});
+		expect(s.result.current.view.text).toBe(row.text);
+		expect(s.result.current.open).toBe(true);
+		expect(s.result.current.view.pending).toBe(false);
+		s.unmount();
+	}
+});
+
+test("REQ-005 after the refusal, with Home gone from the choices, the retry saves #Home in the title to the default", async () => {
+	const { option, state } = projectsOption([HOME_CHOICE], null);
+	const s = setup(PROJECTS_CAPS, { projects: option });
+	s.type("Buy milk #Home");
+	await reply(s, 0, homeReply());
+	await s.submit();
+	await s.settle(s.creates[0] as Deferred<ConnectResult<TaskView>>, {
+		ok: false,
+		error: "invalid-response",
+	});
+	expect(s.result.current.view.error).toBe(
+		"Couldn't add the task. The project is no longer available.",
+	);
+	state.choices = [];
+	s.rerender();
+	await s.submit();
+	expect(s.create.mock.calls).toHaveLength(2);
+	const retry = s.create.mock.calls[1]?.[0] ?? {};
+	expect(retry).toStrictEqual({ title: "Buy milk #Home" });
+	expect("projectId" in retry).toBe(false);
 });

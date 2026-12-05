@@ -36,6 +36,7 @@ const NEW_TASK_KEYS = new Set([
 	"labels",
 	"description",
 	"parentId",
+	"projectId",
 ]);
 
 /** The most UTF-16 units of a description a renderer may send; the server's rule is stricter. */
@@ -164,6 +165,11 @@ export function parseNewTaskInput(value: unknown): NewTaskInput | null {
 		const parentId = obj.parentId;
 		if (!isTaskId(parentId)) return null;
 		input.parentId = parentId;
+	}
+	if (keys.includes("projectId")) {
+		const projectId = obj.projectId;
+		if (!isTaskId(projectId)) return null;
+		input.projectId = projectId;
 	}
 	return input;
 }

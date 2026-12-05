@@ -49,6 +49,7 @@ import {
 	labelsFixture,
 	m6Fixture,
 	plainFixture,
+	projectFixture,
 	type QuickAddFixture,
 	sampleToday,
 } from "./quick-add/quick-add-fixtures.ts";
@@ -147,6 +148,7 @@ function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				projectMarkers
 				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
 			/>
 		</Shell>
@@ -248,9 +250,11 @@ function NavGallery({
 function QuickAddGallery({
 	fixture,
 	labels,
+	projects,
 }: {
 	fixture: QuickAddFixture;
 	labels?: LabelCountView[];
+	projects?: boolean;
 }) {
 	const [text, setText] = useState(fixture.text);
 	const [manual, setManual] = useState<ManualFields>({});
@@ -284,7 +288,7 @@ function QuickAddGallery({
 					today={sampleToday}
 					hintText={quickAddHint({
 						labels: labels !== undefined,
-						projects: false,
+						projects: projects === true,
 						desktop,
 					})}
 					{...(desktop ? { shortcutBadge: DESKTOP_SHORTCUT_BADGE } : {})}
@@ -639,6 +643,16 @@ export default function App() {
 				key={hash}
 				fixture={labelsFixture}
 				labels={galleryLabels}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/quick-add-project") {
+		return (
+			<QuickAddGallery
+				key={hash}
+				fixture={projectFixture}
+				labels={galleryLabels}
+				projects
 			/>
 		);
 	}

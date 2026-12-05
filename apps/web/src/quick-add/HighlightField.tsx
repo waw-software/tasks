@@ -8,6 +8,7 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { Fragment } from "react";
+import { ProjectMarker } from "../ui/ProjectMarker.tsx";
 import "./quick-add.css";
 
 export type HighlightFieldProps = {
@@ -112,6 +113,60 @@ function mirrorContent(
 				);
 	return segments.map((segment, index) => {
 		const { kind } = segment;
+		if (kind === "project" && segment.color !== undefined) {
+			const colours = highlightStyle(kind);
+			const { color } = segment;
+			// Out of the flow: the mirror text keeps the width of the textarea's.
+			const marker = (anchor: React.CSSProperties) => (
+				<span
+					aria-hidden="true"
+					style={{
+						position: "absolute",
+						top: "50%",
+						display: "flex",
+						...anchor,
+					}}
+				>
+					<ProjectMarker color={color} />
+				</span>
+			);
+			const hashed = segment.text.startsWith("#");
+			return (
+				<span
+					// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
+					key={index}
+					data-kind={kind}
+					data-color={segment.color}
+					style={{
+						...colours,
+						position: "relative",
+						borderRadius: theme.radius.chip,
+						boxShadow: `0 0 0 ${theme.space.chipBlock}px ${colours.backgroundColor}`,
+						boxDecorationBreak: "clone",
+						WebkitBoxDecorationBreak: "clone",
+					}}
+				>
+					{hashed ? (
+						<>
+							{/* The # keeps its width but is not drawn; the marker takes its place. */}
+							<span style={{ color: "transparent", position: "relative" }}>
+								{marker({
+									left: "50%",
+									transform: "translate(-50%, -50%)",
+								})}
+								#
+							</span>
+							{segment.text.slice(1)}
+						</>
+					) : (
+						<>
+							{marker({ left: 0, transform: "translateY(-50%)" })}
+							{segment.text}
+						</>
+					)}
+				</span>
+			);
+		}
 		if (
 			kind === null ||
 			kind === "project" ||
