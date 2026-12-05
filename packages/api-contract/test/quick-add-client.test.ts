@@ -9,9 +9,11 @@ import {
 	decodeParseResult,
 	highlightSegments,
 	manualDueDate,
+	matchProject,
 	type NewTaskInput,
 	type ParseView,
 	parseQuickAdd,
+	type ProjectChoice,
 	type QuickAddTokenKind,
 	quickAddChips,
 	quickAddHint,
@@ -55,6 +57,11 @@ const VALID: ParseView = {
 		{ kind: "label", start: 36, end: 42 },
 	],
 };
+
+// The live projects the quick add matches `#Name` against (an archived 'Old' is never in it).
+const HOME: ProjectChoice = { id: "home-id", name: "Home", color: "red" };
+const WORK: ProjectChoice = { id: "work-id", name: "Work", color: "blue" };
+const CHOICES: ProjectChoice[] = [HOME, WORK];
 
 const VALID_KEYS = [
 	"text",
@@ -1334,4 +1341,230 @@ describe("manualDueDate", () => {
 			expect(manualDueDate(choice, today)).toBe(expected);
 		},
 	);
+});
+
+describe("quick add projects (T13)", () => {
+	const HOME_VIEW = view({
+		text: "Pay rent #home",
+		title: "Pay rent #home",
+		project: "home",
+		tokens: [{ kind: "project", start: 9, end: 14 }],
+	});
+	const NOWHERE_VIEW = view({
+		text: "Call #Nowhere",
+		title: "Call #Nowhere",
+		project: "Nowhere",
+		tokens: [{ kind: "project", start: 5, end: 13 }],
+	});
+	const OLD_VIEW = view({
+		text: "Call #Old",
+		title: "Call #Old",
+		project: "Old",
+		tokens: [{ kind: "project", start: 5, end: 9 }],
+	});
+
+	it.each<
+		[
+			string,
+			ParseView,
+			readonly ProjectChoice[],
+			{ view: ParseView; project: ProjectChoice | null },
+		]
+	>([
+		[
+			"a live project keeps its token",
+			VALID,
+			CHOICES,
+			{ view: VALID, project: HOME },
+		],
+		[
+			"the case is ignored",
+			HOME_VIEW,
+			CHOICES,
+			{ view: HOME_VIEW, project: HOME },
+		],
+		[
+			"an unknown project is dropped",
+			NOWHERE_VIEW,
+			CHOICES,
+			{ view: { ...NOWHERE_VIEW, project: null, tokens: [] }, project: null },
+		],
+		[
+			"an archived project is dropped",
+			OLD_VIEW,
+			CHOICES,
+			{ view: { ...OLD_VIEW, project: null, tokens: [] }, project: null },
+		],
+		[
+			"no live projects drop the token only",
+			VALID,
+			[],
+			{
+				view: {
+					...VALID,
+					project: null,
+					tokens: [
+						{ kind: "recurrence", start: 9, end: 18 },
+						{ kind: "time", start: 19, end: 26 },
+						{ kind: "priority", start: 27, end: 29 },
+						{ kind: "label", start: 36, end: 42 },
+					],
+				},
+				project: null,
+			},
+		],
+		[
+			"a view without a project is unchanged",
+			view({}),
+			CHOICES,
+			{ view: view({}), project: null },
+		],
+	])(
+		"REQ-005 AC-22 matchProject keeps #Home for a live project (case ignored) and drops #Nowhere and an archived #Old: %s",
+		(_name, input, choices, expected) => {
+			const result = matchProject(input, choices);
+
+			expect(result).toStrictEqual(expected);
+			expect(VALID.project).toBe("Home");
+			expect(VALID.tokens).toHaveLength(5);
+		},
+	);
+
+	it("REQ-005 AC-22 a matched project segment carries its colour", () => {
+		const plain = [
+			{ text: "Pay rent ", kind: null },
+			{ text: "every 1st", kind: "recurrence" },
+			{ text: " ", kind: null },
+			{ text: "at 9:00", kind: "time" },
+			{ text: " ", kind: null },
+			{ text: "p1", kind: "priority" },
+			{ text: " ", kind: null },
+			{ text: "#Home", kind: "project" },
+			{ text: " ", kind: null },
+			{ text: "@money", kind: "label" },
+		];
+		const coloured = plain.map((segment) =>
+			segment.kind === "project" ? { ...segment, color: "red" } : segment,
+		);
+
+		expect(highlightSegments(SAMPLE, VALID.tokens, all(), HOME)).toStrictEqual(
+			coloured,
+		);
+		expect(highlightSegments(SAMPLE, VALID.tokens, all(), null)).toStrictEqual(
+			plain,
+		);
+		expect(highlightSegments(SAMPLE, VALID.tokens, all())).toStrictEqual(plain);
+		expect(highlightSegments(SAMPLE, VALID.tokens, m6(), HOME)).toStrictEqual([
+			{ text: "Pay rent ", kind: null },
+			{ text: "every 1st", kind: "recurrence" },
+			{ text: " ", kind: null },
+			{ text: "at 9:00", kind: "time" },
+			{ text: " ", kind: null },
+			{ text: "p1", kind: "priority" },
+			{ text: " #Home @money", kind: null },
+		]);
+	});
+
+	it("AC-23 chips carry the project colour", () => {
+		expect(quickAddChips(VALID, TODAY, all(), HOME)).toStrictEqual([
+			{ kind: "recurrence", text: "Every month on the 1st" },
+			{ kind: "time", text: "09:00" },
+			{ kind: "priority", text: "Priority 1", priority: 1 },
+			{ kind: "project", text: "Home", color: "red" },
+			{ kind: "label", text: "@money" },
+		]);
+		expect(quickAddChips(HOME_VIEW, TODAY, all(), HOME)).toStrictEqual([
+			{ kind: "project", text: "Home", color: "red" },
+		]);
+		expect(quickAddChips(VALID, TODAY, m6(), HOME)).toStrictEqual([
+			{ kind: "recurrence", text: "Every month on the 1st" },
+			{ kind: "time", text: "09:00" },
+			{ kind: "priority", text: "Priority 1", priority: 1 },
+		]);
+		expect(quickAddChips(HOME_VIEW, TODAY, all(), null)).toStrictEqual([
+			{ kind: "project", text: "home" },
+		]);
+	});
+
+	it("AC-21 taskInputOf writes projectId and removes #Home from the title only when matched", () => {
+		const matched = matchProject(VALID, CHOICES);
+
+		expect(
+			taskInputOf(
+				matched.view,
+				SAMPLE,
+				{},
+				all(),
+				true,
+				matched.project?.id ?? null,
+			),
+		).toStrictEqual({
+			title: "Pay rent",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+			labels: ["money"],
+			projectId: "home-id",
+		});
+
+		const milk = view({ text: "Buy milk", title: "Buy milk" });
+
+		expect(
+			taskInputOf(milk, "Buy milk", {}, all(), true, "work-id"),
+		).toStrictEqual({ title: "Buy milk", projectId: "work-id" });
+		expect(taskInputOf(milk, "Buy milk", {}, all(), true, null)).toStrictEqual({
+			title: "Buy milk",
+		});
+		expect(
+			taskInputOf(milk, "Buy milk", {}, all(), true, undefined),
+		).toStrictEqual({ title: "Buy milk" });
+	});
+
+	it("an unmatched #Nowhere stays in the title", () => {
+		const unmatched = matchProject(NOWHERE_VIEW, CHOICES);
+
+		expect(
+			taskInputOf(unmatched.view, "Call #Nowhere", {}, all(), true, null),
+		).toStrictEqual({ title: "Call #Nowhere" });
+		expect(
+			taskInputOf(unmatched.view, "Call #Nowhere", {}, all(), true, "work-id"),
+		).toStrictEqual({ title: "Call #Nowhere", projectId: "work-id" });
+	});
+
+	it("no projectId without projects shown (AC-34)", () => {
+		expect(
+			taskInputOf(VALID, SAMPLE, {}, all(), true, "home-id"),
+		).toStrictEqual({
+			title: "Pay rent",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+			labels: ["money"],
+			projectId: "home-id",
+		});
+		expect(taskInputOf(VALID, SAMPLE, {}, m6(), true, "home-id")).toStrictEqual(
+			{
+				title: "Pay rent #Home @money",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 1,
+			},
+		);
+		expect(
+			taskInputOf(VALID, SAMPLE, {}, taskDetail(), true, "home-id"),
+		).toStrictEqual({
+			title: "Pay rent #Home",
+			dueDate: "2026-12-01",
+			dueTime: "09:00",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+			priority: 1,
+			labels: ["money"],
+		});
+		expect(
+			taskInputOf(VALID, SAMPLE, {}, none(), false, "home-id"),
+		).toStrictEqual({ title: SAMPLE });
+	});
 });
