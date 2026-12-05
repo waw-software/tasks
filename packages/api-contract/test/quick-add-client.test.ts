@@ -1482,7 +1482,7 @@ describe("quick add projects (T13)", () => {
 			{ kind: "priority", text: "Priority 1", priority: 1 },
 		]);
 		expect(quickAddChips(HOME_VIEW, TODAY, all(), null)).toStrictEqual([
-			{ kind: "project", text: "Home" },
+			{ kind: "project", text: "home" },
 		]);
 	});
 

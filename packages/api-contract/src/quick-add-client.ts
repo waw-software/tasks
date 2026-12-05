@@ -5,6 +5,7 @@ import {
 	LABELS_PER_TASK_MAX,
 	mergeLabelNames,
 } from "./task-fields.js";
+import { nameKey, type ProjectColorName } from "./project-fields.js";
 import { checkTaskTitle, type TitleError } from "./task-title.js";
 import type {
 	NewTaskInput,
@@ -15,7 +16,37 @@ import type {
 } from "./today-client.js";
 import { dueDayLabel, overdueLabel } from "./today-model.js";
 
-export type HighlightSegment = { text: string; kind: QuickAddTokenKind | null };
+export type ProjectChoice = {
+	id: string;
+	name: string;
+	color: ProjectColorName;
+};
+
+export type HighlightSegment = {
+	text: string;
+	kind: QuickAddTokenKind | null;
+	color?: ProjectColorName;
+};
+
+/** Keeps the #project of the view only when it names one of the projects (case ignored). */
+export function matchProject(
+	view: ParseView,
+	projects: readonly ProjectChoice[],
+): { view: ParseView; project: ProjectChoice | null } {
+	if (view.project !== null) {
+		const key = nameKey(view.project);
+		const found = projects.find((p) => nameKey(p.name) === key);
+		if (found !== undefined) return { view, project: found };
+	}
+	return {
+		view: {
+			...view,
+			project: null,
+			tokens: view.tokens.filter((token) => token.kind !== "project"),
+		},
+		project: null,
+	};
+}
 
 /** The token kinds a server of these capabilities understands. */
 export function shownKinds(
@@ -53,6 +84,7 @@ export function highlightSegments(
 	text: string,
 	tokens: QuickAddToken[],
 	shown: ReadonlySet<QuickAddTokenKind>,
+	project?: ProjectChoice | null,
 ): HighlightSegment[] {
 	const segments: HighlightSegment[] = [];
 	const push = (part: string, kind: QuickAddTokenKind | null) => {
@@ -60,6 +92,8 @@ export function highlightSegments(
 		const last = segments[segments.length - 1];
 		if (kind === null && last !== undefined && last.kind === null) {
 			last.text += part;
+		} else if (kind === "project" && project != null) {
+			segments.push({ text: part, kind, color: project.color });
 		} else {
 			segments.push({ text: part, kind });
 		}
@@ -79,6 +113,7 @@ export type QuickAddChip = {
 	kind: QuickAddTokenKind;
 	text: string;
 	priority?: 1 | 2 | 3 | 4;
+	color?: ProjectColorName;
 };
 
 /** What the parser understood, in the order date, recurrence, time, priority, project, labels. */
@@ -86,6 +121,7 @@ export function quickAddChips(
 	view: ParseView,
 	today: string,
 	shown: ReadonlySet<QuickAddTokenKind>,
+	project?: ProjectChoice | null,
 ): QuickAddChip[] {
 	const chips: QuickAddChip[] = [];
 	if (
@@ -109,7 +145,11 @@ export function quickAddChips(
 		});
 	}
 	if (shown.has("project") && view.project !== null) {
-		chips.push({ kind: "project", text: view.project });
+		chips.push(
+			project != null
+				? { kind: "project", text: project.name, color: project.color }
+				: { kind: "project", text: view.project },
+		);
 	}
 	if (shown.has("label")) {
 		for (const label of view.labels) {
@@ -149,6 +189,7 @@ export function taskInputOf(
 	manual: ManualFields,
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
+	projectId?: string | null,
 ): NewTaskInput | { error: TitleError } {
 	const raw = checkTaskTitle(text);
 	if (
@@ -227,6 +268,7 @@ export function taskInputOf(
 		...(recurrence === null ? {} : { recurrence }),
 		...(priority === null ? {} : { priority }),
 		...(labels.length === 0 ? {} : { labels }),
+		...(shown.has("project") && projectId != null ? { projectId } : {}),
 	};
 }
 
