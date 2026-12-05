@@ -53,12 +53,14 @@ const OPEN_TASK = {
 };
 const DONE_TASK = { ...OPEN_TASK, completedAt: "2026-11-29T09:30:00.000Z" };
 
-/** The four M7 keys decodeTask fills for a task the server sent without them. */
+/** The keys decodeTask fills for a task the server sent without the M7 or M8 keys. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 const TODAY_LINE = "GET /today?date=2026-11-29&tz=UTC";
 const COMPLETE_LINE = `POST /tasks/${ID}/complete`;
@@ -589,6 +591,7 @@ const DETAIL = {
 	...M7_DEFAULTS,
 	subtaskItems: [],
 	nextDueDate: null,
+	section: null,
 };
 const DETAIL_LINE = `GET /tasks/${ID}?date=${DETAIL_DATE}`;
 const PATCH_LINE = `PATCH /tasks/${ID}?date=${DETAIL_DATE}`;
@@ -678,7 +681,7 @@ const DETAIL_CALLS: {
 		body: undefined,
 		status: 200,
 		reply: { labels: [LABEL_COUNT] },
-		value: [LABEL_COUNT],
+		value: [{ ...LABEL_COUNT, tasks: 3 }],
 	},
 	{
 		name: "createLabel",
@@ -772,6 +775,286 @@ describe("task detail calls with the active credential", () => {
 
 		expect(result).toEqual({ ok: false, error: "invalid-response" });
 		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+	});
+});
+
+type ProjectsConnection = ReturnType<typeof setup>["connection"]["projects"];
+
+/** The 14 projects calls, each with arguments that pass its input check. */
+const PROJECTS_CALLS: [
+	string,
+	(projects: ProjectsConnection) => Promise<unknown>,
+][] = [
+	["list", (projects) => projects.list(DETAIL_DATE)],
+	["sections", (projects) => projects.sections(null)],
+	["tasks", (projects) => projects.tasks(ID)],
+	["cascade", (projects) => projects.cascade(ID)],
+	["inbox", (projects) => projects.inbox()],
+	["create", (projects) => projects.create({ name: "Home" })],
+	["update", (projects) => projects.update(ID, { pinned: true })],
+	["remove", (projects) => projects.remove(ID)],
+	["createSection", (projects) => projects.createSection(ID, "Bills")],
+	["renameSection", (projects) => projects.renameSection(ID, "Rent")],
+	["removeSection", (projects) => projects.removeSection(ID)],
+	[
+		"move",
+		(projects) =>
+			projects.move(ID, { projectId: null, sectionId: null }, DETAIL_DATE),
+	],
+	["updateLabel", (projects) => projects.updateLabel(ID, { color: "amber" })],
+	["removeLabel", (projects) => projects.removeLabel(ID)],
+];
+
+describe("projects calls with the active credential", () => {
+	const LIST_LINE = `GET /projects?date=${DETAIL_DATE}`;
+
+	it("projects calls end at sign-out like task calls", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(LIST_LINE);
+
+		const list = connection.projects.list(DETAIL_DATE);
+		const signOut = connection.signOut();
+
+		await expect(list).resolves.toEqual(UNREACHABLE);
+		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+		expect(server.lines()).toContain(LIST_LINE);
+		expect(server.lines()).toContain(`DELETE /tokens/${ID}`);
+
+		const before = server.lines();
+		for (const [name, call] of PROJECTS_CALLS) {
+			await expect(call(connection.projects), name).resolves.toEqual(
+				UNAUTHORIZED,
+			);
+		}
+		expect(server.lines()).toEqual(before);
+	});
+
+	const PROJECT_ROW = {
+		id: ID,
+		color: "blue",
+		parentId: null,
+		pinned: false,
+		archivedAt: null,
+		createdAt: "2026-11-20T09:00:00.000Z",
+		openTasks: 3,
+	};
+	const SECTION_ROW = {
+		id: ID,
+		projectId: ID,
+		createdAt: "2026-11-20T09:00:00.000Z",
+	};
+	const WITH_TOKEN = `Home ${DEVICE_TOKEN}`;
+
+	// cascade and the three removes carry no string a server could fill: they are not listed.
+	const TOKEN_CASES: {
+		name: string;
+		line: string;
+		status: number;
+		// The reply, with `text` in the string a server could fill.
+		body: (text: string) => unknown;
+		call: (projects: ProjectsConnection, text: string) => Promise<unknown>;
+	}[] = [
+		{
+			name: "list",
+			line: `GET /projects?date=${DETAIL_DATE}`,
+			status: 200,
+			body: (text) => ({
+				projects: [{ ...PROJECT_ROW, name: text }],
+				counts: { inbox: 0, today: 0 },
+			}),
+			call: (projects) => projects.list(DETAIL_DATE),
+		},
+		{
+			name: "sections",
+			line: "GET /sections",
+			status: 200,
+			body: (text) => ({
+				sections: [{ ...SECTION_ROW, name: text }],
+				next: null,
+			}),
+			call: (projects) => projects.sections(null),
+		},
+		{
+			name: "tasks",
+			line: `GET /projects/${ID}/tasks`,
+			status: 200,
+			body: (text) => ({
+				project: { ...PROJECT_ROW, name: "Home" },
+				sections: [],
+				tasks: [{ ...OPEN_TASK, title: text }],
+				count: 1,
+				completed: { tasks: [], count: 0 },
+			}),
+			call: (projects) => projects.tasks(ID),
+		},
+		{
+			name: "inbox",
+			line: "GET /inbox",
+			status: 200,
+			body: (text) => ({ tasks: [{ ...OPEN_TASK, title: text }], count: 1 }),
+			call: (projects) => projects.inbox(),
+		},
+		{
+			// The input carries `text` too, so the reply's name matches it.
+			name: "create",
+			line: "POST /projects",
+			status: 201,
+			body: (text) => ({ ...PROJECT_ROW, name: text }),
+			call: (projects, text) => projects.create({ name: text }),
+		},
+		{
+			name: "update",
+			line: `PATCH /projects/${ID}`,
+			status: 200,
+			body: (text) => ({ ...PROJECT_ROW, name: text }),
+			call: (projects) => projects.update(ID, { pinned: true }),
+		},
+		{
+			name: "createSection",
+			line: "POST /sections",
+			status: 201,
+			body: (text) => ({ ...SECTION_ROW, name: text }),
+			call: (projects, text) => projects.createSection(ID, text),
+		},
+		{
+			name: "renameSection",
+			line: `PATCH /sections/${ID}`,
+			status: 200,
+			body: (text) => ({ ...SECTION_ROW, name: text }),
+			call: (projects, text) => projects.renameSection(ID, text),
+		},
+		{
+			name: "move",
+			line: PATCH_LINE,
+			status: 200,
+			body: (text) => ({ ...DETAIL, title: text }),
+			call: (projects) =>
+				projects.move(ID, { projectId: null, sectionId: null }, DETAIL_DATE),
+		},
+		{
+			name: "updateLabel",
+			line: `PATCH /labels/${ID}`,
+			status: 200,
+			body: (text) => ({ id: ID, name: text, color: "amber" }),
+			call: (projects) => projects.updateLabel(ID, { color: "amber" }),
+		},
+	];
+
+	it.each(TOKEN_CASES.map((row) => [row.name, row] as const))(
+		"REQ-010 a projects reply that carries the device token is invalid-response: %s",
+		async (_name, row) => {
+			const { connection, server } = setup(SAVED);
+			await connection.load();
+			server.replies.set(row.line, () => reply(row.status, row.body("Home")));
+			// Control: the reply decodes on its own, so only the token check can refuse it.
+			await expect(
+				row.call(connection.projects, "Home"),
+			).resolves.toMatchObject({ ok: true });
+			server.replies.set(row.line, () =>
+				reply(row.status, row.body(WITH_TOKEN)),
+			);
+
+			const result = await row.call(connection.projects, WITH_TOKEN);
+
+			expect(result).toEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+		},
+	);
+
+	const PROJECT_ID = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+	const SECTION_ID = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
+
+	const TODAY_TOKEN_CASES: {
+		name: string;
+		line: string;
+		// The reply, with `text` in the string a server could fill.
+		body: (text: string) => unknown;
+		call: (
+			connection: ReturnType<typeof setup>["connection"],
+		) => Promise<unknown>;
+	}[] = [
+		{
+			name: "a Today task title",
+			line: TODAY_LINE,
+			body: (text) => ({
+				...TODAY,
+				today: { tasks: [{ ...OPEN_TASK, title: `Water ${text}` }], count: 1 },
+			}),
+			call: (connection) => connection.tasks.today(QUERY),
+		},
+		{
+			name: "a Today task's project name",
+			line: TODAY_LINE,
+			body: (text) => ({
+				...TODAY,
+				today: {
+					tasks: [
+						{
+							...OPEN_TASK,
+							project: { id: PROJECT_ID, name: `Home ${text}`, color: "blue" },
+						},
+					],
+					count: 1,
+				},
+			}),
+			call: (connection) => connection.tasks.today(QUERY),
+		},
+		{
+			name: "a completed task title",
+			line: COMPLETE_LINE,
+			body: (text) => ({ ...DONE_TASK, title: `Water ${text}` }),
+			call: (connection) =>
+				connection.tasks.setCompleted(ID, true, "2026-11-29"),
+		},
+	];
+
+	it.each(TODAY_TOKEN_CASES.map((row) => [row.name, row] as const))(
+		"REQ-010 a Today or complete reply that carries the device token is invalid-response: %s",
+		async (_name, row) => {
+			const { connection, server } = setup(SAVED);
+			await connection.load();
+			server.replies.set(row.line, () => reply(200, row.body("")));
+			// Control: the reply decodes on its own, so only the token check can refuse it.
+			await expect(row.call(connection)).resolves.toMatchObject({ ok: true });
+			server.replies.set(row.line, () => reply(200, row.body(DEVICE_TOKEN)));
+
+			const result = await row.call(connection);
+
+			expect(result).toEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+		},
+	);
+
+	it("projects.move sends one PATCH with the destination and the Bearer header", async () => {
+		const moves = [
+			{
+				to: { projectId: PROJECT_ID, sectionId: SECTION_ID },
+				body: `{"projectId":"${PROJECT_ID}","sectionId":"${SECTION_ID}"}`,
+			},
+			{
+				to: { projectId: PROJECT_ID, sectionId: null },
+				body: `{"projectId":"${PROJECT_ID}","sectionId":null}`,
+			},
+			{
+				to: { projectId: null, sectionId: null },
+				body: '{"projectId":null,"sectionId":null}',
+			},
+		];
+		for (const { to, body } of moves) {
+			const { connection, server } = setup(SAVED);
+			server.replies.set(PATCH_LINE, () => reply(200, DETAIL));
+			await connection.load();
+			const before = server.requests.length;
+
+			const result = await connection.projects.move(ID, to, DETAIL_DATE);
+
+			expect(result, body).toMatchObject({ ok: true });
+			expect(server.requests.slice(before), body).toEqual([
+				{ line: PATCH_LINE, authorization: `Bearer ${DEVICE_TOKEN}` },
+			]);
+			expect(server.calls.at(-1)?.body, body).toBe(body);
+		}
 	});
 });
 

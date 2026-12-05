@@ -9,6 +9,7 @@ import {
 	MINTED,
 	memoryStore,
 	ORIGIN,
+	unusedProjects,
 } from "./connection.fakes";
 import { type IpcEventLike, type IpcMainLike, isTrustedSender } from "./ipc";
 import { registerTasksHandlers } from "./tasks-ipc";
@@ -694,6 +695,7 @@ describe("wireConnection: task calls", () => {
 				labels: unused,
 				createLabel: unused,
 			},
+			projects: unusedProjects(),
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({
@@ -715,12 +717,14 @@ describe("wireConnection: task calls", () => {
 	});
 });
 
-/** The four M7 keys decodeTask fills for a task the server sent without them. */
+/** The keys decodeTask fills for a task the server sent without the M7 or M8 keys. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 
 const TASK_BODY = {

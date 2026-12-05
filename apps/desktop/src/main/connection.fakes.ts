@@ -1,6 +1,6 @@
 // Test support for the desktop connection tests: an in-memory credential store and
 // a scripted server behind a Transport.
-import type { HealthResponse } from "@waw/api-contract/connect";
+import type { HealthResponse, ProjectsBridge } from "@waw/api-contract/connect";
 import { createTransport } from "./transport";
 import type {
 	CredentialStore,
@@ -33,6 +33,27 @@ export const HEALTH_FULL: HealthResponse = {
 	capabilities: ["connect", "today", "quick-add", "task-detail"],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };
+
+/** A projects bridge for tests that never call it: every call rejects. */
+export function unusedProjects(): ProjectsBridge {
+	const unused = () => Promise.reject(new Error("unused"));
+	return {
+		list: unused,
+		sections: unused,
+		tasks: unused,
+		cascade: unused,
+		inbox: unused,
+		create: unused,
+		update: unused,
+		remove: unused,
+		createSection: unused,
+		renameSection: unused,
+		removeSection: unused,
+		move: unused,
+		updateLabel: unused,
+		removeLabel: unused,
+	};
+}
 
 /** Only the stored fields, detached from the caller's object, as a file would be. */
 function snapshot(connection: StoredConnection): StoredConnection {

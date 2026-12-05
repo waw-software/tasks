@@ -43,6 +43,9 @@ function detail(extra: Partial<TaskDetailView> = {}): TaskDetailView {
 		createdAt: "2026-10-01T09:00:00.000Z",
 		subtaskItems: [],
 		nextDueDate: null,
+		project: null,
+		sectionId: null,
+		section: null,
 		...extra,
 	};
 }

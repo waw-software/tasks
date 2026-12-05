@@ -21,6 +21,9 @@ export const payRentDetail: TaskDetailView = {
 		},
 	],
 	subtasks: { done: 1, total: 3 },
+	project: null,
+	sectionId: null,
+	section: null,
 	subtaskItems: [
 		{
 			id: "00000000-0000-4000-8000-0000000000b1",

@@ -1,5 +1,7 @@
+import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
+import { PROJECT_COLORS } from "../src/project-fields.js";
 import {
 	CascadeCountsSchema,
 	CompleteTaskBodySchema,
@@ -376,6 +378,32 @@ describe("task schemas", () => {
 			false,
 		);
 		expect(Value.Check(ProjectSchema, { ...project, pinned: "yes" })).toBe(
+			false,
+		);
+	});
+
+	it("REQ-002 ProjectSchema colour is the six PROJECT_COLORS literals, in order", () => {
+		const colors = (
+			ProjectSchema.properties.color as unknown as {
+				anyOf: { const: string }[];
+			}
+		).anyOf.map((literal) => literal.const);
+		const color: Static<typeof ProjectSchema>["color"] = "red";
+
+		expect(colors).toStrictEqual([
+			"red",
+			"blue",
+			"green",
+			"amber",
+			"violet",
+			"black",
+		]);
+		expect(colors).toStrictEqual([...PROJECT_COLORS]);
+		expect(color).toBe("red");
+		expect(Value.Check(ProjectSchema, { ...project, color: "black" })).toBe(
+			true,
+		);
+		expect(Value.Check(ProjectSchema, { ...project, color: "pink" })).toBe(
 			false,
 		);
 	});

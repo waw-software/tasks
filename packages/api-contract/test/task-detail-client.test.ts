@@ -96,6 +96,15 @@ const NEXT_TASK = {
 	dueDate: "2026-12-22",
 };
 
+/** The keys the decoder adds to an M7 reply. */
+const M8_DEFAULTS = { project: null, sectionId: null };
+
+/** DETAIL, TASK, DONE_TASK and NEXT_TASK as the decoders return them. */
+const DETAIL_VIEW = { ...DETAIL, ...M8_DEFAULTS, section: null };
+const TASK_VIEW = { ...TASK, ...M8_DEFAULTS };
+const DONE_VIEW = { ...DONE_TASK, ...M8_DEFAULTS };
+const NEXT_VIEW = { ...NEXT_TASK, ...M8_DEFAULTS };
+
 function reply(status: number, body?: unknown): ConnectReply {
 	return {
 		status,
@@ -177,7 +186,29 @@ describe("task detail decoder", () => {
 			subtaskItems: [{ ...subtask(1), added: true }, subtask(2)],
 		});
 
-		expect(value).toStrictEqual(DETAIL);
+		expect(value).toStrictEqual(DETAIL_VIEW);
+	});
+
+	it("detail decodes section", () => {
+		const m8 = decodeTaskDetail({
+			...DETAIL,
+			project: { id: OTHER_ID, name: "Home", color: "red" },
+			sectionId: LABEL_ID,
+			section: { id: LABEL_ID, name: "Bills", added: 1 },
+		});
+
+		expect(m8?.section).toStrictEqual({ id: LABEL_ID, name: "Bills" });
+		expect(m8?.project).toStrictEqual({
+			id: OTHER_ID,
+			name: "Home",
+			color: "red",
+		});
+		expect(m8?.sectionId).toBe(LABEL_ID);
+		expect(decodeTaskDetail(DETAIL)?.section).toBeNull();
+		expect(
+			decodeTaskDetail({ ...DETAIL, section: { id: "x", name: "Bills" } }),
+		).toBeNull();
+		expect(decodeTaskDetail({ ...DETAIL, section: "Bills" })).toBeNull();
 	});
 
 	it("a TaskDetail with 101 subtaskItems is refused", () => {
@@ -229,7 +260,7 @@ describe("task detail requests", () => {
 		expect(init?.method).toBe("GET");
 		expect(init).not.toHaveProperty("body");
 		expect(init?.headers).toStrictEqual(BEARER_HEADERS);
-		expect(result).toStrictEqual({ ok: true, value: DETAIL });
+		expect(result).toStrictEqual({ ok: true, value: DETAIL_VIEW });
 
 		await expect(
 			getTask(
@@ -240,7 +271,7 @@ describe("task detail requests", () => {
 				ID.toUpperCase(),
 				DATE,
 			),
-		).resolves.toStrictEqual({ ok: true, value: DETAIL });
+		).resolves.toStrictEqual({ ok: true, value: DETAIL_VIEW });
 		await expect(
 			getTask(
 				answering(reply(200, { ...DETAIL, id: OTHER_ID })),
@@ -276,7 +307,7 @@ describe("task detail requests", () => {
 		expect(init?.body).toBe(
 			'{"title":"Pay","dueDate":null,"labels":["money"]}',
 		);
-		expect(result).toStrictEqual({ ok: true, value: DETAIL });
+		expect(result).toStrictEqual({ ok: true, value: DETAIL_VIEW });
 
 		const extra = answering(reply(200, DETAIL));
 		await updateTask(
@@ -311,6 +342,30 @@ describe("task detail requests", () => {
 		expect(full.mock.calls[0]?.[1].body).toBe(
 			'{"description":null,"dueTime":"10:30","recurrence":null,"priority":3,"labels":[]}',
 		);
+	});
+
+	it("TaskPatch with projectId null is sent as null", async () => {
+		const bodyOf = async (patch: TaskPatch) => {
+			const request = answering(reply(200, DETAIL));
+			await updateTask(request, null, ORIGIN, BEARER, ID, patch, DATE);
+			return request.mock.calls[0]?.[1].body;
+		};
+
+		await expect(bodyOf({ projectId: null, sectionId: null })).resolves.toBe(
+			'{"projectId":null,"sectionId":null}',
+		);
+		await expect(
+			bodyOf({ projectId: OTHER_ID, sectionId: null }),
+		).resolves.toBe(`{"projectId":"${OTHER_ID}","sectionId":null}`);
+		await expect(bodyOf({ title: "Pay", projectId: null })).resolves.toBe(
+			'{"title":"Pay","projectId":null}',
+		);
+
+		const unused = answering(reply(200, DETAIL));
+		await expect(
+			updateTask(unused, null, ORIGIN, BEARER, ID, { projectId: "x" }, DATE),
+		).resolves.toStrictEqual(INVALID_INPUT);
+		expect(unused).toHaveBeenCalledTimes(0);
 	});
 
 	it("REQ-002 deleteTask accepts 204 only", async () => {
@@ -357,7 +412,7 @@ describe("task detail requests", () => {
 		expect(init?.body).toBe('{"date":"2026-11-22"}');
 		expect(result).toStrictEqual({
 			ok: true,
-			value: { task: DONE_TASK, next: NEXT_TASK },
+			value: { task: DONE_VIEW, next: NEXT_VIEW },
 		});
 
 		const run = (body: unknown, completed = true) =>
@@ -374,7 +429,7 @@ describe("task detail requests", () => {
 			run({ ...DONE_TASK, nextOccurrence: null }),
 		).resolves.toStrictEqual({
 			ok: true,
-			value: { task: DONE_TASK, next: null },
+			value: { task: DONE_VIEW, next: null },
 		});
 		await expect(run(DONE_TASK)).resolves.toStrictEqual(INVALID);
 		await expect(
@@ -392,7 +447,7 @@ describe("task detail requests", () => {
 			completeTask(undo, null, ORIGIN, BEARER, ID, false, DATE),
 		).resolves.toStrictEqual({
 			ok: true,
-			value: { task: TASK, next: null },
+			value: { task: TASK_VIEW, next: null },
 		});
 		expect(undo.mock.calls[0]?.[0]).toBe(
 			`https://tasks.example.com/tasks/${ID}/uncomplete`,
@@ -457,8 +512,8 @@ describe("task detail requests", () => {
 		expect(result).toStrictEqual({
 			ok: true,
 			value: [
-				{ ...LABEL, openTasks: 3 },
-				{ id: OTHER_ID, name: "home", color: "green", openTasks: 0 },
+				{ ...LABEL, openTasks: 3, tasks: 3 },
+				{ id: OTHER_ID, name: "home", color: "green", openTasks: 0, tasks: 0 },
 			],
 		});
 
@@ -470,6 +525,26 @@ describe("task detail requests", () => {
 				listLabels(answering(reply(200, body)), null, ORIGIN, BEARER),
 			).resolves.toStrictEqual(INVALID);
 		}
+	});
+
+	it("an M7 label list without tasks decodes with tasks = openTasks", async () => {
+		const labelsOf = (row: object) =>
+			listLabels(
+				answering(reply(200, { labels: [{ ...LABEL, openTasks: 3, ...row }] })),
+				null,
+				ORIGIN,
+				BEARER,
+			);
+
+		await expect(labelsOf({})).resolves.toStrictEqual({
+			ok: true,
+			value: [{ ...LABEL, openTasks: 3, tasks: 3 }],
+		});
+		await expect(labelsOf({ tasks: 7 })).resolves.toStrictEqual({
+			ok: true,
+			value: [{ ...LABEL, openTasks: 3, tasks: 7 }],
+		});
+		await expect(labelsOf({ tasks: -1 })).resolves.toStrictEqual(INVALID);
 	});
 
 	it("REQ-002 createLabel accepts 200 and 201", async () => {
@@ -597,7 +672,13 @@ describe("task detail requests", () => {
 				true,
 				"2026-11-22",
 			),
-		).resolves.toStrictEqual({ ok: true, value: { task: heavy, next } });
+		).resolves.toStrictEqual({
+			ok: true,
+			value: {
+				task: { ...heavy, ...M8_DEFAULTS },
+				next: { ...next, ...M8_DEFAULTS },
+			},
+		});
 	});
 
 	it("REQ-002 a detail reply over 64 KiB decodes", async () => {
@@ -617,7 +698,10 @@ describe("task detail requests", () => {
 
 		await expect(
 			getTask(answering(textReply(200, text)), null, ORIGIN, BEARER, ID, DATE),
-		).resolves.toStrictEqual({ ok: true, value: big });
+		).resolves.toStrictEqual({
+			ok: true,
+			value: { ...big, ...M8_DEFAULTS, section: null },
+		});
 	});
 });
 

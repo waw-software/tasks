@@ -1,5 +1,6 @@
 export * from "./pairing-client.js";
 export * from "./project-fields.js";
+export * from "./projects-client.js";
 export * from "./quick-add-client.js";
 export * from "./task-detail-client.js";
 export * from "./task-detail-model.js";

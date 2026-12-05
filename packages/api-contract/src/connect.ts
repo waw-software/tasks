@@ -11,10 +11,22 @@ import {
 } from "./credential-patterns.js";
 import type { HealthResponse } from "./health.js";
 import type { PairingResult } from "./pairing-client.js";
+import type {
+	CascadeCountsView,
+	InboxView,
+	NewProjectInput,
+	ProjectListView,
+	ProjectPatch,
+	ProjectTasksView,
+	ProjectView,
+	SectionPageView,
+	SectionView,
+} from "./projects-client.js";
 import { type ConnectReply, discardReplyBody, readReplyJson } from "./reply.js";
 import type {
 	CompletionView,
 	LabelCountView,
+	LabelPatch,
 	TaskDetailView,
 	TaskPatch,
 } from "./task-detail-client.js";
@@ -68,6 +80,8 @@ export type ConnectError =
 	| "storage"
 	| "not-found"
 	| "conflict"
+	| "name-taken" // 409 name_taken
+	| "limit-reached" // 409 too_many_projects or too_many_sections
 	| "invalid-input";
 
 export type ConnectResult<T> =
@@ -139,6 +153,31 @@ export type TaskDetailBridge = {
 	createLabel(name: string): Promise<ConnectResult<LabelView>>;
 };
 
+/** Projects, sections, Inbox and label edits bound to the active credential: no token crosses this boundary. */
+export type ProjectsBridge = {
+	list(date: string): Promise<ConnectResult<ProjectListView>>;
+	sections(after: string | null): Promise<ConnectResult<SectionPageView>>;
+	tasks(id: string): Promise<ConnectResult<ProjectTasksView>>;
+	cascade(id: string): Promise<ConnectResult<CascadeCountsView>>;
+	inbox(): Promise<ConnectResult<InboxView>>;
+	create(input: NewProjectInput): Promise<ConnectResult<ProjectView>>;
+	update(id: string, patch: ProjectPatch): Promise<ConnectResult<ProjectView>>;
+	remove(id: string): Promise<ConnectResult<null>>;
+	createSection(
+		projectId: string,
+		name: string,
+	): Promise<ConnectResult<SectionView>>;
+	renameSection(id: string, name: string): Promise<ConnectResult<SectionView>>;
+	removeSection(id: string): Promise<ConnectResult<null>>;
+	move(
+		taskId: string,
+		to: { projectId: string | null; sectionId: string | null },
+		date: string,
+	): Promise<ConnectResult<TaskDetailView>>;
+	updateLabel(id: string, patch: LabelPatch): Promise<ConnectResult<LabelView>>;
+	removeLabel(id: string): Promise<ConnectResult<null>>;
+};
+
 /** The pairing call bound to the active credential: no token crosses this boundary. */
 export type PairingBridge = { issue(): Promise<PairingResult> };
 
@@ -152,6 +191,8 @@ export type DesktopBridge = {
 	tasks?: TasksBridge;
 	/** Absent on a preload without task detail. */
 	taskDetail?: TaskDetailBridge;
+	/** Absent on a preload without projects calls. */
+	projects?: ProjectsBridge;
 	/** Absent on a preload without pairing. */
 	pairing?: PairingBridge;
 	/**
