@@ -24,7 +24,12 @@ import {
 	readWithTheFile,
 	recordReads,
 } from "../test-support/react-native-reads";
-import { fixtureTask, mixedData } from "../today/today-fixtures";
+import {
+	fixtureTask,
+	inboxData,
+	mixedData,
+	navList,
+} from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
 import {
@@ -224,6 +229,14 @@ function fakeServer() {
 				},
 			],
 		}),
+		"POST /labels": (_url, body) =>
+			json(201, {
+				id: "00000000-0000-4000-8000-0000000000a9",
+				color: "green",
+				...JSON.parse(body ?? "{}"),
+			})(),
+		"GET /projects": json(200, navList),
+		"GET /inbox": json(200, inboxData),
 		"GET /health": json(200, HEALTH),
 		"GET /tokens/current": json(200, { id: ID }),
 		"POST /tokens": json(201, { id: ID, token: NEW_TOKEN }),
@@ -241,6 +254,8 @@ function fakeServer() {
 		if (!route) throw new Error("no such route");
 		return route(url, body);
 	};
+	/** Every raw request body, of any line. */
+	const allBodies = () => Object.values(bodies).flat();
 	/** The raw body of the last request of a line. */
 	const lastBody = (line: string) => bodies[line]?.at(-1);
 	/** How often a request line was sent. */
@@ -263,6 +278,7 @@ function fakeServer() {
 		routes,
 		sent,
 		lastBody,
+		allBodies,
 		hold,
 		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
@@ -390,11 +406,11 @@ function flush() {
 	return act(settle);
 }
 
-function button(name: string) {
+function button(name: string | RegExp) {
 	return screen.getByRole("button", { name });
 }
 
-async function press(name: string) {
+async function press(name: string | RegExp) {
 	await fireEvent.press(button(name));
 	await flush();
 }
@@ -420,8 +436,21 @@ function expectConnect() {
 }
 
 function expectShell() {
-	expect(button("Sign out")).toBeOnTheScreen();
+	expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
 }
+
+/** Signs out through the status menu of Browse; there is no other way in the projects shell. */
+async function signOutViaMenu() {
+	// The menu stays open after a press of Sign out: a second try needs no pill.
+	if (!screen.queryByRole("menuitem", { name: "Sign out" })) {
+		await press("Browse");
+		await press(PILL);
+	}
+	await fireEvent.press(screen.getByRole("menuitem", { name: "Sign out" }));
+	await flush();
+}
+
+const PILL = /^tasks\.example( · (connected|not reachable))?$/;
 
 /** Every string that is drawn or read out. A field's value is not part of it. */
 function exposedStrings(node: unknown): string[] {
@@ -501,9 +530,14 @@ describe("ConnectFlow at start", () => {
 		const { server } = await open({ item: SAVED_ITEM });
 
 		expectShell();
-		expect(server.requests).toEqual([
+		// With projects the nav reads its lists at start; their order is not part of the contract.
+		expect(server.requests.slice(0, 2)).toEqual([
 			"GET /tokens/current",
 			"GET /health",
+		]);
+		expect([...server.requests.slice(2)].sort()).toEqual([
+			"GET /labels",
+			"GET /projects",
 			"GET /today",
 		]);
 		expect(screen.queryByText(NOT_SAVED)).toBeNull();
@@ -765,7 +799,7 @@ describe("ConnectFlow leaving Scan during a pending pairing", () => {
 		expect(keychain.items.get(KEY)).toContain(NEW_TOKEN);
 
 		server.routes[REVOKE] = noContent;
-		await press("Sign out");
+		await signOutViaMenu();
 		expectConnect();
 	});
 
@@ -927,7 +961,7 @@ describe("ConnectFlow in the app", () => {
 	it("REQ-007 AC-28 Sign out revokes the token and shows Connect", async () => {
 		const { server, keychain } = await open({ item: SAVED_ITEM });
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expectConnect();
 		expect(server.sent(REVOKE)).toBe(1);
@@ -938,16 +972,16 @@ describe("ConnectFlow in the app", () => {
 		const { server, keychain } = await open({ item: SAVED_ITEM });
 		server.routes[REVOKE] = json(500, {});
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expectShell();
 		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
 		expect([...keychain.items]).toEqual([[KEY, SAVED_ITEM]]);
 
 		const revoke = server.hold(REVOKE);
-		await press("Sign out");
+		await signOutViaMenu();
 		expect(screen.queryByText(SIGN_OUT_FAILED)).toBeNull();
-		expect(button("Sign out")).toBeDisabled();
+		expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeDisabled();
 		await revoke(noContent);
 		expectConnect();
 	});
@@ -1058,10 +1092,10 @@ describe("ConnectFlow when a call rejects", () => {
 		const { view, rejecting } = await open({ item: SAVED_ITEM });
 		rejecting.add("signOut");
 
-		await press("Sign out");
+		await signOutViaMenu();
 
 		expect(screen.getByText(SIGN_OUT_FAILED)).toBeOnTheScreen();
-		expect(button("Sign out")).toBeEnabled();
+		expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeEnabled();
 		expectNoErrorText(view);
 	});
 });
@@ -1501,10 +1535,15 @@ describe("ConnectFlow task detail", () => {
 					screen.getByRole("checkbox", { name: "Pay rent" }),
 				);
 				await flush();
-				expect(server.sent("GET /labels")).toBe(0);
+				// With projects the nav reads /labels at start and after a write.
+				if (!withDetail) expect(server.sent("GET /labels")).toBe(0);
+				await flush();
+				const labelsBefore = server.sent("GET /labels");
 				await press("Add task");
 
-				expect(server.sent("GET /labels")).toBe(withDetail ? 1 : 0);
+				expect(server.sent("GET /labels") - labelsBefore).toBe(
+					withDetail ? 1 : 0,
+				);
 				expect(server.sent(complete)).toBe(1);
 				expect(server.lastBody(complete)).toBe(
 					withDetail ? '{"date":"2026-12-02"}' : undefined,
@@ -1796,6 +1835,179 @@ describe("ConnectFlow quick add", () => {
 			title: "Buy milk",
 			priority: 2,
 		});
+	});
+});
+
+describe("ConnectFlow navigation", () => {
+	const PROJECTS = "GET /projects";
+	const INBOX = "GET /inbox";
+
+	/** Types a task into the open sheet and submits the sheet's own button. */
+	async function addFromSheet(
+		server: ReturnType<typeof world>["server"],
+		text: string,
+	) {
+		await fireEvent.changeText(screen.getByLabelText("New task"), text);
+		await waitFor(() =>
+			expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+				text,
+			),
+		);
+		await flush();
+		await fireEvent.press(
+			within(screen.getByTestId("sheet-surface")).getByRole("button", {
+				name: "Add task",
+			}),
+		);
+		await flush();
+	}
+
+	it("REQ-010 AC-34 without projects there is no tab bar and the M7 header stays", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		});
+		const { server } = await open({}, given);
+
+		await press("Continue with limited features");
+
+		expectShell();
+		expect(screen.queryByRole("button", { name: "Browse" })).toBeNull();
+		expect(button("Add task")).toBeOnTheScreen();
+		expect(button("Sign out")).toBeOnTheScreen();
+		expect(server.sent(PROJECTS)).toBe(0);
+		expect(server.sent(INBOX)).toBe(0);
+
+		await press("Add task");
+		await addFromSheet(server, "Buy milk");
+
+		expect(server.lastBody("POST /tasks")).toBe('{"title":"Buy milk"}');
+		expect(server.sent(PROJECTS)).toBe(0);
+		expect(server.sent(INBOX)).toBe(0);
+		for (const body of server.allBodies()) {
+			expect(body).not.toContain("projectId");
+		}
+	});
+
+	it("REQ-004 AC-20 with projects the shell shows Today and Browse tabs and no header Sign out", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+
+		expectShell();
+		expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+		expect(button("Today")).toBeOnTheScreen();
+		expect(button("Browse")).toBeOnTheScreen();
+		// The nav is read at start, before Browse is pressed.
+		expect(server.sent(PROJECTS)).toBe(1);
+		expect(server.sent("GET /labels")).toBe(1);
+
+		await press("Browse");
+
+		expect(server.sent(PROJECTS)).toBe(2);
+		expect(button("Inbox")).toHaveTextContent(/^Inbox\s*3$/);
+	});
+
+	it("REQ-004 AC-20 completing a task on Today re-reads /projects", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		const complete = `POST /tasks/${PAY_RENT_ID}/complete`;
+		const before = server.sent(PROJECTS);
+
+		await fireEvent.press(screen.getByRole("checkbox", { name: "Pay rent" }));
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(server.sent(PROJECTS)).toBe(before + 1);
+	});
+
+	it("REQ-004 AC-20 an unreachable Today load shows the pill not reachable", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const { server, drive } = await open({}, given);
+		expect(server.sent(PROJECTS)).toBe(1);
+		server.routes["GET /today"] = down;
+
+		await drive((c) => c.today?.refresh());
+		// The lists answer nothing while Browse opens: only the failed Today read can set the pill.
+		const answer = server.hold(PROJECTS);
+		await press("Browse");
+
+		expect(button(/^tasks\.example · not reachable$/)).toBeOnTheScreen();
+		await answer(down);
+	});
+
+	it("REQ-004 AC-20 a failed detail save re-reads /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[`PATCH /tasks/${PAY_RENT_ID}`] = json(503, {});
+		const { server } = await open({}, given);
+		await press("Pay rent");
+		await press("Pay rent");
+		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay rent now");
+		const before = server.sent(PROJECTS);
+
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		await flush();
+
+		expect(server.sent(`PATCH /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(server.sent(PROJECTS)).toBe(before + 1);
+	});
+
+	it("REQ-004 AC-20 a label created in the detail re-reads /labels for Browse", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		await press("Pay rent");
+		await press("Priority Priority 1");
+		await screen.findByRole("checkbox", { name: /@money/ });
+		await flush();
+		const before = server.sent("GET /labels");
+
+		await fireEvent.changeText(
+			screen.getByLabelText("Find or create a label"),
+			"bills",
+		);
+		await fireEvent.press(button("New label"));
+		await flush();
+
+		expect(server.sent("POST /labels")).toBe(1);
+		expect(server.sent("GET /labels")).toBe(before + 1);
+	});
+
+	it("REQ-002 AC-06 completing an Inbox row re-reads /inbox and /projects", async () => {
+		const parcel = inboxData.tasks[1];
+		if (!parcel) throw new Error("the fixture has no second Inbox task");
+		const complete = `POST /tasks/${parcel.id}/complete`;
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[complete] = json(200, {
+			...parcel,
+			completedAt: "2026-12-02T10:00:00.000Z",
+		});
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+
+		await fireEvent.press(
+			screen.getByRole("checkbox", { name: "Return the parcel" }),
+		);
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+	});
+
+	it("REQ-002 AC-06 REQ-004 AC-20 a quick add from Inbox re-reads /inbox and /projects", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+		expect(inboxReads).toBeGreaterThan(0);
+
+		await press("Add task");
+		await addFromSheet(server, "Buy milk");
+
+		expect(server.sent(INBOX)).toBe(inboxReads + 1);
+		expect(server.sent(PROJECTS)).toBe(projectReads + 1);
+		expect(server.lastBody("POST /tasks")).not.toContain("projectId");
 	});
 });
 

@@ -50,8 +50,11 @@ function TomorrowRow({ task }: { task: TaskView }): React.JSX.Element {
 function detailProps(
 	task: TaskView,
 	onOpen: TodayViewProps["onOpen"],
-): Pick<TaskRowProps, "labels" | "subtasks" | "onOpen"> {
+): Pick<TaskRowProps, "labels" | "subtasks" | "onOpen" | "project"> {
 	return {
+		...(task.project
+			? { project: { name: task.project.name, color: task.project.color } }
+			: {}),
 		labels: (task.labels ?? []).map((label) => ({
 			name: `@${label.name}`,
 			color: label.color,
