@@ -633,6 +633,66 @@ describe("Gallery", () => {
 		expect(screen.getAllByText("Current")).toHaveLength(1);
 	});
 
+	it("REQ-002 edit-project shows Edit project for Home with Save", async () => {
+		await render(<Gallery section="edit-project" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Edit project" }),
+		).toBeOnTheScreen();
+		expect(screen.getByLabelText("Name")).toHaveDisplayValue("Home");
+		expect(screen.getByRole("button", { name: "Save" })).toBeOnTheScreen();
+	});
+
+	it("REQ-002 delete-project shows Delete “Home”? Its 5 tasks, 2 sections and 1 sub-project will be deleted.", async () => {
+		await render(<Gallery section="delete-project" onBack={jest.fn()} />);
+
+		expect(
+			await screen.findByRole("header", { name: "Delete “Home”?" }),
+		).toBeOnTheScreen();
+		expect(
+			await screen.findByText(
+				/Its 5 tasks, 2 sections and 1 sub-project will be deleted\./,
+			),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		for (const name of ["Cancel", "Delete"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+	});
+
+	it("REQ-002 edit-label shows Edit label for money with four hues", async () => {
+		await render(<Gallery section="edit-label" onBack={jest.fn()} />);
+
+		expect(
+			screen.getByRole("header", { name: "Edit label" }),
+		).toBeOnTheScreen();
+		const sheet = within(screen.getByTestId("sheet-surface"));
+		expect(sheet.getByLabelText("Name")).toHaveDisplayValue("money");
+		expect(sheet.getAllByRole("radio")).toHaveLength(4);
+		for (const name of ["Save", "Delete label"]) {
+			expect(sheet.getByRole("button", { name })).toBeOnTheScreen();
+		}
+	});
+
+	it("REQ-005 AC-22 AC-23 quick-add-project shows #Home highlighted red and the chip Home with the marker", async () => {
+		await render(<Gallery section="quick-add-project" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "New task" })).toBeOnTheScreen();
+		const segment = screen.getByTestId("segment-project");
+		expect(segment).toHaveTextContent("#Home");
+		expect(segment).toHaveStyle({ color: theme.project.red });
+		const chip = screen.getByTestId("chip-project");
+		expect(chip).toHaveTextContent("Home");
+		expect(
+			within(chip).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByText(
+				"Type it the way you say it: dates, p1 to p4, #project, @label.",
+			),
+		).toBeOnTheScreen();
+	});
+
 	it("REQ-002 the delete-task section shows the confirm sheet over the detail", async () => {
 		await render(<Gallery section="delete-task" onBack={jest.fn()} />);
 

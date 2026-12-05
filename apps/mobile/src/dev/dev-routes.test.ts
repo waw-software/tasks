@@ -81,6 +81,44 @@ const DETAIL_ACTIONS = [
 	"quick-add-open-date",
 ] as unknown as DevAction[];
 
+const PROJECT_ACTIONS = [
+	"browse-open",
+	"inbox-open",
+	"inbox-move-first-home",
+	"project-open-home",
+	"project-open-work",
+	"section-add-bills",
+	"project-archive",
+	"project-unarchive",
+	"project-delete-confirm",
+	"label-edit-money-rename",
+	"label-delete-money",
+	"quick-add-project",
+] as unknown as DevAction[];
+
+const NAV_METHODS = [
+	"openBrowse",
+	"openInbox",
+	"openProject",
+	"moveFirstInbox",
+	"addSection",
+	"archiveOpenProject",
+	"unarchiveOpenProject",
+	"deleteOpenProject",
+	"renameLabel",
+	"deleteLabel",
+] as const;
+
+/** A shell control whose `nav` is a set of jest.fn that all find their target. */
+function navControl() {
+	const base = fakeControl("shell");
+	const nav = Object.fromEntries(
+		NAV_METHODS.map((name) => [name, jest.fn(() => true)]),
+	) as Record<(typeof NAV_METHODS)[number], jest.Mock>;
+	const control = { ...base.control, nav } as unknown as FlowControl;
+	return { control, nav, calls: base.calls };
+}
+
 const QUICK_ADD_ACTIONS = [
 	"quick-add-open",
 	"quick-add-type-sample",
@@ -216,6 +254,113 @@ describe("devRoute", () => {
 				expect(other.calls).toEqual([]);
 			}
 		}
+	});
+
+	it("REQ-004 every new dev action is listed", () => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+		expect(PROJECT_ACTIONS).toHaveLength(12);
+		for (const action of PROJECT_ACTIONS) {
+			expect(devRoute(`${BASE}/dev/do/${action}`)).toEqual({
+				kind: "action",
+				action,
+			});
+		}
+	});
+
+	it("REQ-004 each projects dev action acts only on shell and only from 127.0.0.1:8081 with the flag", () => {
+		for (const action of PROJECT_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`exp://localhost:8081/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`${url}?x=1`)).toBeNull();
+			expect(devRoute(`https://127.0.0.1:8081/--/dev/do/${action}`)).toBeNull();
+
+			for (const name of SCREENS.filter((other) => other !== "shell")) {
+				const { control, nav, calls } = navControl();
+				const other = { ...control, screen: name } as FlowControl;
+				expect(runDevAction(action, other)).toBe("not-here");
+				expect(calls).toEqual([]);
+				for (const method of NAV_METHODS) {
+					expect(nav[method]).not.toHaveBeenCalled();
+				}
+			}
+		}
+	});
+
+	it("REQ-010 AC-34 each projects dev action is no-target without control.nav", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			for (const action of PROJECT_ACTIONS) {
+				const { control, calls } = fakeControl("shell");
+				Reflect.deleteProperty(control, "nav");
+				Reflect.deleteProperty(control, "quickAdd");
+
+				expect(runDevAction(action, control)).toBe("no-target");
+				expect(calls).toEqual([]);
+			}
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it.each<[string, string, unknown[]]>([
+		["browse-open", "openBrowse", []],
+		["inbox-open", "openInbox", []],
+		["inbox-move-first-home", "moveFirstInbox", ["Home", "Bills"]],
+		["project-open-home", "openProject", ["Home"]],
+		["project-open-work", "openProject", ["Work"]],
+		["section-add-bills", "addSection", ["Bills"]],
+		["project-archive", "archiveOpenProject", []],
+		["project-unarchive", "unarchiveOpenProject", []],
+		["project-delete-confirm", "deleteOpenProject", []],
+		["label-edit-money-rename", "renameLabel", ["money", "Money"]],
+		["label-delete-money", "deleteLabel", ["money"]],
+	])(
+		"REQ-004 %s calls nav.%s with %j and reports done, or no-target when it finds nothing",
+		(action, method, args) => {
+			const info = jest.spyOn(console, "info").mockImplementation(() => {});
+			try {
+				const { control, nav } = navControl();
+
+				expect(runDevAction(action as DevAction, control)).toBe("done");
+
+				for (const name of NAV_METHODS) {
+					expect(nav[name]).toHaveBeenCalledTimes(name === method ? 1 : 0);
+				}
+				expect(
+					nav[method as (typeof NAV_METHODS)[number]],
+				).toHaveBeenCalledWith(...args);
+
+				const miss = navControl();
+				miss.nav[method as (typeof NAV_METHODS)[number]]?.mockReturnValue(
+					false,
+				);
+
+				expect(runDevAction(action as DevAction, miss.control)).toBe(
+					"no-target",
+				);
+			} finally {
+				info.mockRestore();
+			}
+		},
+	);
+
+	it("REQ-005 quick-add-project types Fix the gate into the open quick add", () => {
+		const { control, calls } = fakeControl("shell");
+
+		expect(runDevAction("quick-add-project" as DevAction, control)).toBe(
+			"done",
+		);
+
+		expect(calls).toEqual([["quickAdd.setText", "Fix the gate"]]);
 	});
 
 	it("REQ-010 AC-34 each detail dev action acts only on shell and only from 127.0.0.1:8081 with the flag", () => {

@@ -301,6 +301,28 @@ describe("App", () => {
 		}
 	});
 
+	it("REQ-004 the gallery routes edit-project, delete-project, edit-label and quick-add-project open their gallery sections", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		for (const name of [
+			"edit-project",
+			"delete-project",
+			"edit-label",
+			"quick-add-project",
+		]) {
+			expect(galleryRoute(`${base}/${name}`)).toBe(name);
+			expect(galleryRoute(`${base}/${name}?from=test#top`)).toBe(name);
+			for (const url of [
+				`${base}/${name}x`,
+				`${base}/${name}/more`,
+				`exp://127.0.0.1:8081/?next=/--/gallery/${name}`,
+				`exp://127.0.0.1:8081/#/--/gallery/${name}`,
+			]) {
+				expect(galleryRoute(url)).toBeNull();
+			}
+		}
+	});
+
 	it("REQ-007 AC-28: a dev screen link at start opens its fixture", async () => {
 		jest
 			.spyOn(Linking, "getInitialURL")
