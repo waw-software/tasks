@@ -265,6 +265,8 @@ function fakeServer() {
 	const allBodies = () => Object.values(bodies).flat();
 	/** The raw body of the last request of a line. */
 	const lastBody = (line: string) => bodies[line]?.at(-1);
+	/** The raw bodies of a request line, in the order they were sent. */
+	const allBodiesOf = (line: string) => bodies[line] ?? [];
 	/** How often a request line was sent. */
 	const sent = (line: string) => requests.filter((r) => r === line).length;
 	/** Holds one route until the test answers it. */
@@ -286,6 +288,7 @@ function fakeServer() {
 		sent,
 		lastBody,
 		allBodies,
+		allBodiesOf,
 		hold,
 		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
@@ -2075,6 +2078,56 @@ describe("ConnectFlow navigation", () => {
 		expect(button("Home")).toBeOnTheScreen();
 		expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
 		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+	});
+
+	it("REQ-002 AC-12 the detail breadcrumb shows the last move sent when an earlier move answers last", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const patch = `PATCH /tasks/${parcel.id}`;
+		const answerFor = given.server.routes[patch];
+		if (!answerFor) throw new Error("serveMoves has no PATCH route");
+		// The first PATCH waits to be released; the second is answered at once.
+		let release: () => void = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let patches = 0;
+		given.server.routes[patch] = async (url, body) => {
+			patches += 1;
+			if (patches === 1) await released;
+			return answerFor(url, body);
+		};
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		await press("Return the parcel");
+
+		await press("Inbox");
+		await press("Home");
+		expect(server.sent(patch)).toBe(1);
+		await press("Close sheet");
+		expect(screen.queryByText("Move to")).toBeNull();
+		await press("Inbox");
+		await press("Bills");
+
+		expect(server.sent(patch)).toBe(2);
+		expect(JSON.parse(server.allBodiesOf(patch)[0] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: null,
+		});
+		expect(JSON.parse(server.allBodiesOf(patch)[1] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: SECTION_IDS.bills,
+		});
+		expect(button("Home / Bills")).toBeOnTheScreen();
+
+		await act(async () => {
+			release();
+			await settle();
+		});
+
+		expect(button("Home / Bills")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
 	});
 
 	it("REQ-004 AC-20 with projects the shell shows Today and Browse tabs and no header Sign out", async () => {
