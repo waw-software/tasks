@@ -1,4 +1,4 @@
-import { TaskIdParamsSchema } from "@waw/api-contract";
+import { type ProjectRef, TaskIdParamsSchema } from "@waw/api-contract";
 import { drizzle } from "drizzle-orm/node-postgres";
 import Fastify from "fastify";
 import type { Pool } from "pg";
@@ -16,6 +16,7 @@ import {
 	projectRefsOf,
 	type StoreRefusal,
 	type TaskChanges,
+	type TaskRow,
 	toTask,
 	updateTask,
 } from "../src/tasks/task-store.js";
@@ -146,7 +147,19 @@ const SA = "5a000000-0000-4000-8000-0000000000a1";
 const SB = "5b000000-0000-4000-8000-0000000000b1";
 const SX = "5f000000-0000-4000-8000-0000000000f1";
 
-const homeRef = { id: PA, name: "Home", color: "red" };
+const homeRef: ProjectRef = { id: PA, name: "Home", color: "red" };
+
+/** A task row as the store's functions see it: the timestamp columns are Dates. */
+function domainRow(overrides: Record<string, unknown> = {}): TaskRow {
+	const row: Record<string, unknown> = taskRow(overrides);
+	for (const key of ["createdAt", "updatedAt", "completedAt", "deletedAt"]) {
+		const value = row[key];
+		if (typeof value === "string") {
+			row[key] = new Date(value);
+		}
+	}
+	return row as TaskRow;
+}
 
 type World = {
 	projects?: Rows;
@@ -1516,7 +1529,7 @@ describe("task store, task detail", () => {
 		expect((await projectRefsOf(none.db, [])).size).toBe(0);
 		expect(none.statements).toStrictEqual([]);
 
-		const placed = toTask(taskRow({ projectId: PA, sectionId: SA }) as never, {
+		const placed = toTask(domainRow({ projectId: PA, sectionId: SA }), {
 			labels: [],
 			subtasks: { done: 0, total: 0 },
 			project: homeRef,
@@ -1524,7 +1537,7 @@ describe("task store, task detail", () => {
 
 		expect(placed.project).toStrictEqual(homeRef);
 		expect(placed.sectionId).toBe(SA);
-		expect(toTask(taskRow() as never).project).toBeNull();
+		expect(toTask(domainRow()).project).toBeNull();
 	});
 
 	it("REQ-002 getTaskDetail of a task in a section answers project and section {id, name}", async () => {
