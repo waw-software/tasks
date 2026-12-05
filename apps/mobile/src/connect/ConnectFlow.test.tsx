@@ -67,7 +67,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail"],
+	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
 };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({

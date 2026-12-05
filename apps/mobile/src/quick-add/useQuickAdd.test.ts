@@ -982,6 +982,31 @@ describe("useQuickAdd", () => {
 			},
 		);
 
+		it("REQ-010 AC-34 a server listing projects keeps #Home in the title with no project chip, highlight or #project hint", async () => {
+			const { detail } = fakeDetail();
+			const m = await mount(new Set([...M7, "projects"]), detail);
+			await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+
+			expect(
+				m.current().sheet.chips.filter((chip) => chip.kind === "project"),
+			).toStrictEqual([]);
+			expect(
+				m.current().sheet.segments.filter((seg) => seg.kind === "project"),
+			).toStrictEqual([]);
+			expect(m.current().sheet.hintText).toBe(
+				"Type it the way you say it: dates, p1 to p4, @label.",
+			);
+
+			await submit(m);
+
+			const body = m.create.mock.calls[0]?.[0] as object;
+			expect(body).toMatchObject({
+				title: "Pay rent #Home",
+				labels: ["money"],
+			});
+			expect(Object.keys(body)).not.toContain("projectId");
+		});
+
 		it("REQ-005 AC-24 openDate opens the date picker without picking a date", async () => {
 			const m = await mount(M7, fakeDetail().detail);
 			await open(m);
