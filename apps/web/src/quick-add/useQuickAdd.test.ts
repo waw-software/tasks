@@ -1344,6 +1344,21 @@ test("REQ-005 the default and the choices are read when saving", async () => {
 		title: "Buy milk",
 		projectId: HOME,
 	});
+
+	const gone = projectsOption([HOME_CHOICE], null);
+	const later = setup(PROJECTS_CAPS, { projects: gone.option });
+	later.type("Buy milk #Home");
+	await reply(later, 0, homeReply());
+	expect(projectSegments(later)).toEqual([
+		{ text: "#Home", kind: "project", color: "red" },
+	]);
+	gone.state.choices = [];
+	gone.state.def = WORK;
+	await later.submit();
+	expect(later.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Buy milk #Home",
+		projectId: WORK,
+	});
 });
 
 test("REQ-005 a list that arrives after the parse re-matches #Home", async () => {

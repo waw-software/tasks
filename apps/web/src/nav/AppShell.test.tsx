@@ -647,11 +647,14 @@ test("REQ-005 below 700 px Inbox and project views show the add button; Today ke
 		const { all } = quickAddRoutes();
 		await show(all);
 		await screen.findByRole("heading", { level: 2, name: heading });
-		const main = within(screen.getByRole("navigation", { name: "Main" }));
-		expect(main.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+		const main = screen.getByRole("navigation", { name: "Main" });
+		expect(
+			Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+		).toEqual(["Today", "Browse"]);
+		expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
 
 		await act(async () => {
-			fireEvent.click(main.getByRole("button", { name: "Add task" }));
+			fireEvent.click(screen.getByRole("button", { name: "Add task" }));
 		});
 
 		expect(
@@ -675,9 +678,9 @@ test("REQ-005 AC-21 an archived project view saves without projectId", async () 
 	await show(all);
 	await screen.findByText("This project is archived.");
 
-	const main = within(screen.getByRole("navigation", { name: "Main" }));
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
 	await act(async () => {
-		fireEvent.click(main.getByRole("button", { name: "Add task" }));
+		fireEvent.click(screen.getByRole("button", { name: "Add task" }));
 	});
 	const dialog = await typeInQuickAdd("Buy milk");
 

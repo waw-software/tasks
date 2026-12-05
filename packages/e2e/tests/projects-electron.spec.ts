@@ -475,6 +475,23 @@ test("REQ-010 AC-34 desktop against connect, today, quick-add and task-detail th
 					panel.getByRole("button", { name: /^(Inbox|Home)/ }),
 				).toHaveCount(0);
 
+				// One edit through the detail, so R3 has a PATCH to inspect.
+				await panel
+					.getByRole("button", { name: "Dentist", exact: true })
+					.click();
+				const titleField = panel.getByRole("textbox", {
+					name: "Title",
+					exact: true,
+				});
+				await titleField.fill("Dentist visit");
+				await titleField.press("Enter");
+				await expect
+					.poll(
+						() =>
+							recorded(recorder.requests(), "PATCH", /^\/tasks\/[^/]+$/).length,
+					)
+					.toBeGreaterThanOrEqual(1);
+
 				await addTaskButton(win).click();
 				await expect(newTaskDialog(win)).toBeVisible();
 				await field(win).pressSequentially(SENTENCE);
@@ -523,7 +540,9 @@ test("REQ-010 AC-34 desktop against connect, today, quick-add and task-detail th
 						(request.method === "PATCH" &&
 							/^\/tasks\/[^/]+$/.test(request.path)),
 				);
-				expect(writes.length).toBeGreaterThanOrEqual(1);
+				expect(new Set(writes.map((write) => write.method))).toEqual(
+					new Set(["PATCH", "POST"]),
+				);
 				for (const write of writes) {
 					expect(write.bodyKeys).not.toBeNull();
 					for (const key of ["projectId", "sectionId"]) {

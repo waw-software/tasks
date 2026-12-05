@@ -1298,15 +1298,20 @@ test("REQ-010 AC-34 against connect, today, quick-add and task-detail the web cl
 			const token = await claim(origin, setupCode);
 			// The limited server still serves the M8 routes: with a real Home and label,
 			// nothing may match or be requested by the M7 client.
-			await seedProject(origin, token, { name: "Home", color: "red" });
+			const home = await seedProject(origin, token, {
+				name: "Home",
+				color: "red",
+			});
 			await seedLabel(origin, token, "money");
 			await seedTask(origin, token, {
 				title: "Seeded",
 				dueDate: "2026-12-01",
 			});
+			// A task of Home: an M8 client would mark its Today row with the project.
 			await seedTask(origin, token, {
 				title: "Open me",
 				dueDate: "2026-12-01",
+				projectId: home,
 			});
 			const requests: { method: string; path: string; body: string | null }[] =
 				[];
@@ -1353,6 +1358,25 @@ test("REQ-010 AC-34 against connect, today, quick-add and task-detail the web cl
 			await expect(
 				page.getByRole("button", { name: /^(Inbox|Home)( \/ .+)?$/ }),
 			).toHaveCount(0);
+
+			// One edit from the detail, so that a PATCH /tasks/<id> exists to check (R3).
+			const detailTitle = page
+				.getByRole("heading")
+				.getByRole("button", { name: "Open me", exact: true });
+			await detailTitle.click();
+			const patched = page.waitForRequest(
+				(request) =>
+					request.method() === "PATCH" &&
+					/^\/tasks\/[^/]+$/.test(new URL(request.url()).pathname),
+			);
+			await page
+				.getByRole("textbox", { name: "Title", exact: true })
+				.fill("Open me now");
+			await page
+				.getByRole("textbox", { name: "Title", exact: true })
+				.press("Enter");
+			await patched;
+			await expect(rowOf(page, "Open me now")).toBeVisible();
 			await page
 				.getByRole("button", { name: "Close panel", exact: true })
 				.click();
@@ -1400,7 +1424,11 @@ test("REQ-010 AC-34 against connect, today, quick-add and task-detail the web cl
 					(r.method === "POST" && r.path === "/tasks") ||
 					(r.method === "PATCH" && /^\/tasks\/[^/]+$/.test(r.path)),
 			);
-			expect(writes.length).toBeGreaterThan(0);
+			expect(
+				writes.filter(
+					(r) => r.method === "PATCH" && /^\/tasks\/[^/]+$/.test(r.path),
+				).length,
+			).toBeGreaterThan(0);
 			for (const write of writes) {
 				const keys = Object.keys(
 					JSON.parse(write.body ?? "{}") as Record<string, unknown>,
@@ -1431,7 +1459,8 @@ test("REQ-010 AC-34 against connect, today, quick-add and task-detail the web cl
 			await expect(
 				page.getByRole("link", { name: /^(Browse|Inbox|Home)/ }),
 			).toHaveCount(0);
-			// U6 no project marker in the Today rows.
+			// U6 no project marker in the Today rows, the row of the Home task included.
+			await expect(rowOf(page, "Open me now")).toBeVisible();
 			await expect(page.locator('[data-part="project"]')).toHaveCount(0);
 			// U7 the hash stays empty.
 			expect(await page.evaluate(() => window.location.hash)).toBe("");
