@@ -74,6 +74,8 @@ const section = {
 	createdAt: "2026-11-29T10:00:00.000Z",
 };
 
+const projectSection = { ...section, tasks: 2 };
+
 const { description: _description, ...listTask } = task;
 
 const many = <T>(item: T, count: number): T[] =>
@@ -261,6 +263,30 @@ describe("task schemas", () => {
 		}
 	});
 
+	it("ProjectTasksSchema requires tasks on sections; SectionPageSchema does not", () => {
+		const projectTasks = {
+			project,
+			sections: [{ ...section, tasks: 0 }, projectSection],
+			tasks: [],
+			count: 0,
+			completed: { tasks: [], count: 0 },
+		};
+
+		expect(Value.Check(ProjectTasksSchema, projectTasks)).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, { ...projectTasks, sections: [section] }),
+		).toBe(false);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				sections: [{ ...section, tasks: -1 }],
+			}),
+		).toBe(false);
+		expect(
+			Value.Check(SectionPageSchema, { sections: [section], next: null }),
+		).toBe(true);
+	});
+
 	it("REQ-002 SectionPageQuerySchema refuses limit 0 and 501", () => {
 		expect(Value.Check(SectionPageQuerySchema, { limit: 0 })).toBe(false);
 		expect(Value.Check(SectionPageQuerySchema, { limit: 501 })).toBe(false);
@@ -273,7 +299,7 @@ describe("task schemas", () => {
 	it("REQ-002 list replies cap their arrays", () => {
 		const projectTasks = {
 			project,
-			sections: [section],
+			sections: [projectSection],
 			tasks: [listTask],
 			count: 1,
 			completed: { tasks: [listTask], count: 1 },
@@ -302,7 +328,7 @@ describe("task schemas", () => {
 		expect(
 			Value.Check(ProjectTasksSchema, {
 				...projectTasks,
-				sections: many(section, 200),
+				sections: many(projectSection, 200),
 			}),
 		).toBe(true);
 		expect(
@@ -338,7 +364,7 @@ describe("task schemas", () => {
 		expect(
 			Value.Check(ProjectTasksSchema, {
 				...projectTasks,
-				sections: many(section, 201),
+				sections: many(projectSection, 201),
 			}),
 		).toBe(false);
 		expect(
@@ -438,7 +464,7 @@ describe("task schemas", () => {
 	it("REQ-002 list replies require their counts and cursors", () => {
 		const projectTasks = {
 			project,
-			sections: [section],
+			sections: [projectSection],
 			tasks: [listTask],
 			count: 1,
 			completed: { tasks: [listTask], count: 1 },
