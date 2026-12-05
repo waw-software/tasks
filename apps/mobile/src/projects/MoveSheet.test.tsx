@@ -144,6 +144,9 @@ test("REQ-002 AC-12 rows from moveRows, current marked; sections appear as pages
 	expect(screen.getByText(SECTIONS_ERROR_TEXT)).toBeTruthy();
 	expect(screen.queryByText("Loading sections…")).toBeNull();
 
+	// A failed move keeps the sheet open, so the cancellation check below is the
+	// first close.
+	onMove.mockResolvedValueOnce({ ok: false, error: "unreachable" });
 	await fireEvent.press(screen.getByRole("button", { name: "Home" }));
 	const expected: MoveChoice = {
 		projectId: homeRef.id,
@@ -153,6 +156,7 @@ test("REQ-002 AC-12 rows from moveRows, current marked; sections appear as pages
 	};
 	expect(onMove).toHaveBeenCalledWith(expected);
 	expect(onMove).toHaveBeenCalledTimes(1);
+	expect(onClose).not.toHaveBeenCalled();
 
 	await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
 	await waitFor(() => expect(calls).toHaveLength(3));
@@ -162,8 +166,15 @@ test("REQ-002 AC-12 rows from moveRows, current marked; sections appear as pages
 	closing.current = true;
 	await fireEvent.press(screen.getByRole("button", { name: "Close sheet" }));
 	expect(onClose).toHaveBeenCalledTimes(1);
+	// A page with a next cursor, answered after the close: no further request.
 	await act(async () => {
-		calls[2]?.answer({ ok: true, value: sectionPages[1] as SectionPageView });
+		calls[2]?.answer({
+			ok: true,
+			value: {
+				sections: (sectionPages[1] as SectionPageView).sections,
+				next: SECTION_IDS.beds,
+			},
+		});
 	});
 	expect(calls).toHaveLength(3);
 

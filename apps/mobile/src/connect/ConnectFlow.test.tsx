@@ -1946,7 +1946,16 @@ describe("ConnectFlow navigation", () => {
 			homeTasksFixture,
 		);
 		given.server.routes[`GET /tasks/${PARCEL.id}`] = json(200, parcelDetail);
+		// The Inbox lists the parcel until the PATCH has been received.
+		let moved = false;
+		given.server.routes[INBOX] = () => {
+			const tasks = moved
+				? inboxData.tasks.filter((task) => task.id !== PARCEL.id)
+				: inboxData.tasks;
+			return json(200, { tasks, count: tasks.length })();
+		};
 		given.server.routes[`PATCH /tasks/${PARCEL.id}`] = (_url, body) => {
+			moved = true;
 			const sent = JSON.parse(body ?? "{}") as {
 				projectId: string | null;
 				sectionId: string | null;
@@ -1977,17 +1986,37 @@ describe("ConnectFlow navigation", () => {
 
 		expect(server.sent(`GET /projects/${homeRef.id}/tasks`)).toBe(1);
 		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
-		expect(
-			screen
-				.getAllByRole("header", { name: /^(Bills|Repairs|No section) \d+$/ })
-				.map((header) => header.props.accessibilityLabel),
-		).toEqual(["Bills 2", "Repairs 2", "No section 1"]);
-		expect(
-			screen.getByRole("checkbox", { name: "Pay rent" }),
-		).toBeOnTheScreen();
-		expect(
-			screen.getByRole("checkbox", { name: "Buy milk" }),
-		).toBeOnTheScreen();
+		// Section headers and open task titles in the order they are drawn: each task sits
+		// under its own section, not in one flat list below the headings.
+		const titles = [
+			"Pay rent",
+			"Electricity bill",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"Buy milk",
+		];
+		// The queries leave out the hidden Today under the project screen; the tree gives the order.
+		const tree = screen.container.queryAll(() => true);
+		const drawn = [
+			...screen.getAllByRole("header", {
+				name: /^(Bills|Repairs|No section) \d+$/,
+			}),
+			...screen.getAllByRole("checkbox", {
+				name: new RegExp(`^(${titles.join("|")})$`),
+			}),
+		]
+			.sort((a, b) => tree.indexOf(a as never) - tree.indexOf(b as never))
+			.map((node) => node.props.accessibilityLabel);
+		expect(drawn).toEqual([
+			"Bills 2",
+			"Pay rent",
+			"Electricity bill",
+			"Repairs 2",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"No section 1",
+			"Buy milk",
+		]);
 	});
 
 	it("REQ-002 AC-12 Move on an Inbox row PATCHes /tasks/:id with projectId and sectionId and re-reads /inbox and /projects", async () => {
@@ -2014,6 +2043,14 @@ describe("ConnectFlow navigation", () => {
 		expect(screen.queryByText("Move to")).toBeNull();
 		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
 		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+		// The re-read Inbox no longer lists the moved task.
+		expect(screen.getByText("2 to sort")).toBeOnTheScreen();
+		expect(
+			screen.queryByRole("checkbox", { name: "Return the parcel" }),
+		).toBeNull();
+		expect(
+			screen.getByRole("checkbox", { name: "Ask about the gym membership" }),
+		).toBeOnTheScreen();
 	});
 
 	it("REQ-002 AC-12 the detail breadcrumb Inbox opens Move to; a move shows Home and re-reads /projects", async () => {
