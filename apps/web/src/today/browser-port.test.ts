@@ -1,7 +1,11 @@
-import type { TaskDetailBridge } from "@waw/api-contract/connect";
+import type {
+	ProjectsBridge,
+	TaskDetailBridge,
+} from "@waw/api-contract/connect";
 import { TODAY_MAX_REPLY_BYTES } from "@waw/api-contract/today";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
 } from "./browser-port.ts";
@@ -313,6 +317,202 @@ describe("createBrowserTaskDetailPort", () => {
 			);
 
 			expect(calls.map((call) => call.url)).toEqual([row.url]);
+			expectCookieRequest(calls[0]?.init, row.method);
+			expect(calls[0]?.init.body).toBe(row.body);
+			expect(result).toEqual({ ok: true, value: row.value });
+		},
+	);
+});
+
+const projectId = "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f61";
+const sectionId = "0197b2c4-5a6e-7c31-9f0a-1b2c3d4e5f62";
+const project = {
+	id: projectId,
+	name: "Home",
+	color: "green",
+	parentId: null,
+	pinned: false,
+	archivedAt: null,
+	createdAt: "2026-11-01T08:00:00.000Z",
+	openTasks: 0,
+};
+const pinnedProject = { ...project, pinned: true };
+const section = {
+	id: sectionId,
+	projectId,
+	name: "Errands",
+	createdAt: "2026-11-01T08:00:00.000Z",
+};
+const noTasks = { tasks: [], count: 0 };
+const projectTasks = {
+	project,
+	sections: [section],
+	...noTasks,
+	completed: noTasks,
+};
+const movedBody = detailBody;
+
+/** One row per projects call: the request it sends and what its reply decodes to. */
+const projectRows: {
+	name: string;
+	call: (port: ProjectsBridge) => Promise<unknown>;
+	method: string;
+	url: string;
+	body: string | undefined;
+	answer: { status: number; body: unknown };
+	value: unknown;
+}[] = [
+	{
+		name: "list",
+		call: (port) => port.list(FIXTURE_DATE),
+		method: "GET",
+		url: `${origin}/projects?date=2026-11-22`,
+		body: undefined,
+		answer: {
+			status: 200,
+			body: { projects: [project], counts: { inbox: 1, today: 2 } },
+		},
+		value: { projects: [project], counts: { inbox: 1, today: 2 } },
+	},
+	{
+		name: "sections first page",
+		call: (port) => port.sections(null),
+		method: "GET",
+		url: `${origin}/sections`,
+		body: undefined,
+		answer: { status: 200, body: { sections: [section], next: null } },
+		value: { sections: [section], next: null },
+	},
+	{
+		name: "sections after",
+		call: (port) => port.sections(sectionId),
+		method: "GET",
+		url: `${origin}/sections?after=${sectionId}`,
+		body: undefined,
+		answer: { status: 200, body: { sections: [section], next: null } },
+		value: { sections: [section], next: null },
+	},
+	{
+		name: "tasks",
+		call: (port) => port.tasks(projectId),
+		method: "GET",
+		url: `${origin}/projects/${projectId}/tasks`,
+		body: undefined,
+		answer: { status: 200, body: projectTasks },
+		value: projectTasks,
+	},
+	{
+		name: "cascade",
+		call: (port) => port.cascade(projectId),
+		method: "GET",
+		url: `${origin}/projects/${projectId}/cascade`,
+		body: undefined,
+		answer: { status: 200, body: { tasks: 3, sections: 1, subProjects: 0 } },
+		value: { tasks: 3, sections: 1, subProjects: 0 },
+	},
+	{
+		name: "inbox",
+		call: (port) => port.inbox(),
+		method: "GET",
+		url: `${origin}/inbox`,
+		body: undefined,
+		answer: { status: 200, body: noTasks },
+		value: noTasks,
+	},
+	{
+		name: "create",
+		call: (port) => port.create({ name: "Home" }),
+		method: "POST",
+		url: `${origin}/projects`,
+		body: '{"name":"Home"}',
+		answer: { status: 201, body: project },
+		value: project,
+	},
+	{
+		name: "update",
+		call: (port) => port.update(projectId, { pinned: true }),
+		method: "PATCH",
+		url: `${origin}/projects/${projectId}`,
+		body: '{"pinned":true}',
+		answer: { status: 200, body: pinnedProject },
+		value: pinnedProject,
+	},
+	{
+		name: "remove",
+		call: (port) => port.remove(projectId),
+		method: "DELETE",
+		url: `${origin}/projects/${projectId}`,
+		body: undefined,
+		answer: { status: 204, body: undefined },
+		value: null,
+	},
+	{
+		name: "createSection",
+		call: (port) => port.createSection(projectId, "Errands"),
+		method: "POST",
+		url: `${origin}/sections`,
+		body: `{"projectId":"${projectId}","name":"Errands"}`,
+		answer: { status: 201, body: section },
+		value: section,
+	},
+	{
+		name: "renameSection",
+		call: (port) => port.renameSection(sectionId, "Errands"),
+		method: "PATCH",
+		url: `${origin}/sections/${sectionId}`,
+		body: '{"name":"Errands"}',
+		answer: { status: 200, body: section },
+		value: section,
+	},
+	{
+		name: "removeSection",
+		call: (port) => port.removeSection(sectionId),
+		method: "DELETE",
+		url: `${origin}/sections/${sectionId}`,
+		body: undefined,
+		answer: { status: 204, body: undefined },
+		value: null,
+	},
+	{
+		name: "move",
+		call: (port) => port.move(id, { projectId, sectionId: null }, FIXTURE_DATE),
+		method: "PATCH",
+		url: `${origin}/tasks/${id}?date=2026-11-22`,
+		body: `{"projectId":"${projectId}","sectionId":null}`,
+		answer: { status: 200, body: movedBody },
+		value: movedBody,
+	},
+	{
+		name: "updateLabel",
+		call: (port) => port.updateLabel(label.id, { name: "money" }),
+		method: "PATCH",
+		url: `${origin}/labels/${label.id}`,
+		body: '{"name":"money"}',
+		answer: { status: 200, body: label },
+		value: label,
+	},
+	{
+		name: "removeLabel",
+		call: (port) => port.removeLabel(label.id),
+		method: "DELETE",
+		url: `${origin}/labels/${label.id}`,
+		body: undefined,
+		answer: { status: 204, body: undefined },
+		value: null,
+	},
+];
+
+describe("createBrowserProjectsPort", () => {
+	it.each(projectRows.map((row) => [row.name, row] as const))(
+		"REQ-010 uses the cookie and the own origin, never a token: %s",
+		async (_name, row) => {
+			const { calls, fetcher } = fakeFetcher(row.answer);
+
+			const result = await row.call(createBrowserProjectsPort(origin, fetcher));
+
+			expect(calls.map((call) => call.url)).toEqual([row.url]);
+			expect(calls[0]?.url.startsWith(`${origin}/`)).toBe(true);
+			expect(calls[0]?.url).not.toContain("token");
 			expectCookieRequest(calls[0]?.init, row.method);
 			expect(calls[0]?.init.body).toBe(row.body);
 			expect(result).toEqual({ ok: true, value: row.value });
