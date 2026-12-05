@@ -5,6 +5,7 @@ import type {
 	DesktopBridge,
 	PairingBridge,
 	PairingResult,
+	ProjectsBridge,
 	ServerProbe,
 	TaskDetailBridge,
 	TasksBridge,
@@ -48,6 +49,23 @@ const TASK_DETAIL_CALLS = [
 	"createLabel",
 ] as const satisfies readonly (keyof TaskDetailBridge)[];
 
+const PROJECT_CALLS = [
+	"list",
+	"sections",
+	"tasks",
+	"cascade",
+	"inbox",
+	"create",
+	"update",
+	"remove",
+	"createSection",
+	"renameSection",
+	"removeSection",
+	"move",
+	"updateLabel",
+	"removeLabel",
+] as const satisfies readonly (keyof ProjectsBridge)[];
+
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
 }): DesktopBridge["connect"] | null {
@@ -86,6 +104,20 @@ export function findDesktopTaskDetail(host: {
 	const calls = taskDetail as Record<string, unknown>;
 	return TASK_DETAIL_CALLS.every((name) => typeof calls[name] === "function")
 		? (taskDetail as TaskDetailBridge)
+		: null;
+}
+
+/** The preload's projects namespace when it has every project call, else null. */
+export function findDesktopProjects(host: {
+	wawDesktop?: unknown;
+}): ProjectsBridge | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { projects } = root as { projects?: unknown };
+	if (typeof projects !== "object" || projects === null) return null;
+	const calls = projects as Record<string, unknown>;
+	return PROJECT_CALLS.every((name) => typeof calls[name] === "function")
+		? (projects as ProjectsBridge)
 		: null;
 }
 
@@ -142,6 +174,28 @@ export function createDesktopTaskDetailAdapter(
 			guard(() => bridge.addSubtask(parentId, title)),
 		labels: () => guard(() => bridge.labels()),
 		createLabel: (name) => guard(() => bridge.createLabel(name)),
+	});
+}
+
+export function createDesktopProjectsAdapter(
+	bridge: ProjectsBridge,
+): ProjectsBridge {
+	return Object.freeze<ProjectsBridge>({
+		list: (date) => guard(() => bridge.list(date)),
+		sections: (after) => guard(() => bridge.sections(after)),
+		tasks: (id) => guard(() => bridge.tasks(id)),
+		cascade: (id) => guard(() => bridge.cascade(id)),
+		inbox: () => guard(() => bridge.inbox()),
+		create: (input) => guard(() => bridge.create(input)),
+		update: (id, patch) => guard(() => bridge.update(id, patch)),
+		remove: (id) => guard(() => bridge.remove(id)),
+		createSection: (projectId, name) =>
+			guard(() => bridge.createSection(projectId, name)),
+		renameSection: (id, name) => guard(() => bridge.renameSection(id, name)),
+		removeSection: (id) => guard(() => bridge.removeSection(id)),
+		move: (taskId, to, date) => guard(() => bridge.move(taskId, to, date)),
+		updateLabel: (id, patch) => guard(() => bridge.updateLabel(id, patch)),
+		removeLabel: (id) => guard(() => bridge.removeLabel(id)),
 	});
 }
 

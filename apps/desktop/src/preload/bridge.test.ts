@@ -1,5 +1,6 @@
 import type {
 	DesktopBridge,
+	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
@@ -127,8 +128,103 @@ const DETAIL_CALLS: {
 	},
 ];
 
+const SECTION_ID = "01234567-89ab-4cde-8f01-23456789abcd";
+const TO_INBOX = { projectId: null, sectionId: null };
+
+const PROJECTS_CALLS: {
+	method: keyof ProjectsBridge;
+	channel: string;
+	args: unknown[];
+	call: (projects: ProjectsBridge) => Promise<unknown>;
+}[] = [
+	{
+		method: "list",
+		channel: "waw:projects:list",
+		args: ["2026-11-22"],
+		call: (p) => p.list("2026-11-22"),
+	},
+	{
+		method: "sections",
+		channel: "waw:projects:sections",
+		args: [null],
+		call: (p) => p.sections(null),
+	},
+	{
+		method: "tasks",
+		channel: "waw:projects:tasks",
+		args: [TASK_ID],
+		call: (p) => p.tasks(TASK_ID),
+	},
+	{
+		method: "cascade",
+		channel: "waw:projects:cascade",
+		args: [TASK_ID],
+		call: (p) => p.cascade(TASK_ID),
+	},
+	{
+		method: "inbox",
+		channel: "waw:projects:inbox",
+		args: [],
+		call: (p) => p.inbox(),
+	},
+	{
+		method: "create",
+		channel: "waw:projects:create",
+		args: [{ name: "Home", color: "red" }],
+		call: (p) => p.create({ name: "Home", color: "red" }),
+	},
+	{
+		method: "update",
+		channel: "waw:projects:update",
+		args: [TASK_ID, { pinned: true }],
+		call: (p) => p.update(TASK_ID, { pinned: true }),
+	},
+	{
+		method: "remove",
+		channel: "waw:projects:remove",
+		args: [TASK_ID],
+		call: (p) => p.remove(TASK_ID),
+	},
+	{
+		method: "createSection",
+		channel: "waw:projects:create-section",
+		args: [TASK_ID, "Errands"],
+		call: (p) => p.createSection(TASK_ID, "Errands"),
+	},
+	{
+		method: "renameSection",
+		channel: "waw:projects:rename-section",
+		args: [SECTION_ID, "Chores"],
+		call: (p) => p.renameSection(SECTION_ID, "Chores"),
+	},
+	{
+		method: "removeSection",
+		channel: "waw:projects:remove-section",
+		args: [SECTION_ID],
+		call: (p) => p.removeSection(SECTION_ID),
+	},
+	{
+		method: "move",
+		channel: "waw:projects:move",
+		args: [TASK_ID, TO_INBOX, "2026-11-22"],
+		call: (p) => p.move(TASK_ID, TO_INBOX, "2026-11-22"),
+	},
+	{
+		method: "updateLabel",
+		channel: "waw:projects:update-label",
+		args: [TASK_ID, { color: "violet" }],
+		call: (p) => p.updateLabel(TASK_ID, { color: "violet" }),
+	},
+	{
+		method: "removeLabel",
+		channel: "waw:projects:remove-label",
+		args: [TASK_ID],
+		call: (p) => p.removeLabel(TASK_ID),
+	},
+];
+
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 the bridge has exactly the six connect calls, the five task calls, the seven task-detail calls, pairing.issue, and also onQuickAddRequest", () => {
+	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 REQ-010 the bridge has exactly the six connect calls, the five task calls, the seven task-detail calls, the fourteen projects calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
 		const methods: (keyof TasksBridge)[] = Object.keys(
 			bridge.tasks,
@@ -138,9 +234,27 @@ describe("createBridge", () => {
 			"connect",
 			"tasks",
 			"taskDetail",
+			"projects",
 			"pairing",
 			"onQuickAddRequest",
 		]);
+		expect(Object.keys(bridge.projects).sort()).toEqual([
+			"cascade",
+			"create",
+			"createSection",
+			"inbox",
+			"list",
+			"move",
+			"remove",
+			"removeLabel",
+			"removeSection",
+			"renameSection",
+			"sections",
+			"tasks",
+			"update",
+			"updateLabel",
+		]);
+		expect(Object.isFrozen(bridge.projects)).toBe(true);
 		expect(Object.keys(bridge.taskDetail).sort()).toEqual([
 			"addSubtask",
 			"complete",
@@ -219,6 +333,21 @@ describe("createBridge", () => {
 			}, noListen);
 
 			await expect(call(bridge.taskDetail)).resolves.toBe(sentinel);
+			expect(seen).toStrictEqual([[channel, ...args]]);
+		},
+	);
+
+	it.each(PROJECTS_CALLS)(
+		"REQ-010 each projects call forwards on its own channel only ($method)",
+		async ({ channel, args, call }) => {
+			const sentinel = { answerOf: channel };
+			const seen: unknown[][] = [];
+			const bridge = createBridge(async (name, ...rest) => {
+				seen.push([name, ...rest]);
+				return sentinel;
+			}, noListen);
+
+			await expect(call(bridge.projects)).resolves.toBe(sentinel);
 			expect(seen).toStrictEqual([[channel, ...args]]);
 		},
 	);
