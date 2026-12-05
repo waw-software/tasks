@@ -73,7 +73,7 @@ function toProject(
 	return {
 		id: row.id,
 		name: row.name,
-		// Project["color"] is inferred as never from the contract's mapped literals.
+		// Cast until ProjectColorSchema is a tuple (P7): Project["color"] is inferred as never.
 		color: row.color as ProjectColorName as Project["color"],
 		parentId: row.parentId ?? null,
 		pinned: row.pinned,
@@ -403,6 +403,21 @@ export async function deleteProject(
 			const tree = await lockTree(tx, id);
 			if (!tree.some((row) => row.id === id)) return false;
 			const ids = tree.map((row) => row.id);
+			// The top-level tasks are locked in ascending id (the M7 order: top-level before
+			// subtasks), so a subtask create or a task edit either commits before the cascade's
+			// updates (which then see it) or waits and finds the task deleted.
+			await tx
+				.select({ id: tasks.id })
+				.from(tasks)
+				.where(
+					and(
+						isNull(tasks.parentId),
+						isNull(tasks.deletedAt),
+						inArray(tasks.projectId, ids),
+					),
+				)
+				.orderBy(asc(tasks.id))
+				.for("update");
 			const list = sql.join(
 				ids.map((i) => sql`${i}`),
 				sql`, `,

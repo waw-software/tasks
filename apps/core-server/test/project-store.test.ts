@@ -402,7 +402,14 @@ describe("project store", () => {
 		expect(isTreeLock(texts[2] as Statement)).toBe(true);
 		expect(texts[2]?.params).toEqual([A, A]);
 		expect(texts.slice(0, 3).filter(isWrite)).toHaveLength(0);
+		expect(texts[3]?.text).toMatch(
+			/^select "id" from "tasks" where \("tasks"\."parent_id" is null and "tasks"\."deleted_at" is null and "tasks"\."project_id" in \(\$1, \$2\)\) order by "tasks"\."id" asc for update$/,
+		);
+		expect(texts[3]?.params).toEqual([S0, A]);
 		const writes = texts.filter(isWrite);
+		expect(texts.indexOf(texts[3] as Statement)).toBeLessThan(
+			texts.indexOf(writes[0] as Statement),
+		);
 		expect(writes).toHaveLength(3);
 		expect(writes[0]?.text).toBe(
 			'update "projects" set "deleted_at" = now(), "updated_at" = now() where "projects"."id" in ($1, $2)',
@@ -584,6 +591,10 @@ describe("project store", () => {
 		expect(await deleteProject(fresh.db, C)).toBe(true);
 		const lock = fresh.statements.find(isTreeLock);
 		expect(lock?.params).toEqual([C, C]);
+		const taskLock = fresh.statements.find((s) =>
+			/^select "id" from "tasks" .* for update$/.test(s.text),
+		);
+		expect(taskLock?.params).toEqual([C]);
 		const writes = fresh.statements.filter(isWrite);
 		expect(writes.map((w) => w.params)).toEqual([[C], [C], [C, C]]);
 		for (const statement of fresh.statements)

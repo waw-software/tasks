@@ -200,6 +200,7 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 				"tasks_completed_at",
 				"tasks_open_due",
 				"tasks_parent",
+				"tasks_project",
 			]);
 			const [completedAt, openDue] = indexes.rows;
 			expect(completedAt?.indexdef).toContain("(completed_at)");
