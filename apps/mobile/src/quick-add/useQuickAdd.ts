@@ -56,6 +56,13 @@ export type UseQuickAddOptions = {
 	detail?: TaskDetailBridge;
 };
 
+/** Until P16 wires matchProject, quick add stays as in M7 on a server that lists projects. */
+function withoutProjects(
+	has: (name: string) => boolean,
+): (name: string) => boolean {
+	return (name) => name !== "projects" && has(name);
+}
+
 export type QuickAdd = {
 	sheet: QuickAddSheetProps;
 	sheetKey: number;
@@ -214,7 +221,7 @@ function createMachine(
 		if (m.live) m.rerender();
 	};
 	const quickAdd = () => m.options.hasCapability("quick-add");
-	const shown = () => shownKinds(m.options.hasCapability);
+	const shown = () => shownKinds(withoutProjects(m.options.hasCapability));
 
 	const cancelParse = () => {
 		m.seq += 1;
@@ -425,7 +432,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 
 	const { state } = machine;
 	const quickAdd = options.hasCapability("quick-add");
-	const shown = shownKinds(options.hasCapability);
+	const shown = shownKinds(withoutProjects(options.hasCapability));
 	const { text, view } = state;
 
 	let segments: HighlightSegment[];
@@ -462,7 +469,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		today: state.day,
 		hintText: quickAddHint({
 			labels: options.hasCapability("task-detail"),
-			projects: options.hasCapability("projects"),
+			projects: shown.has("project"),
 			desktop: false,
 		}),
 		pending: state.pending,

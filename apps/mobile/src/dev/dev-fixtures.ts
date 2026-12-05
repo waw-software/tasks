@@ -37,7 +37,13 @@ export const fixtureProbe: ClientConnection["probe"] = async () => ({
 		serverUrl: FIXTURE_SERVER_URL,
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		},
 	},
 });

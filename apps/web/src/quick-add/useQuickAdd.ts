@@ -55,6 +55,13 @@ export type UseQuickAddOptions = {
 	detail?: TaskDetailBridge;
 };
 
+/** Until P13 wires matchProject, quick add stays as in M7 on a server that lists projects. */
+function withoutProjects(
+	has: (name: string) => boolean,
+): (name: string) => boolean {
+	return (name) => name !== "projects" && has(name);
+}
+
 export type QuickAdd = {
 	open: boolean;
 	show(): void;
@@ -232,7 +239,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	};
 
 	const quickAdd = options.hasCapability("quick-add");
-	const shown = shownKinds(options.hasCapability);
+	const shown = shownKinds(withoutProjects(options.hasCapability));
 	const detailUi = quickAdd && options.hasCapability("task-detail");
 	const labelsOn = shown.has("label") && options.detail !== undefined;
 
@@ -306,7 +313,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		const submittedManual = manualRef.current;
 		const o = optionsRef.current;
 		const isQuickAdd = o.hasCapability("quick-add");
-		const kinds = shownKinds(o.hasCapability);
+		const kinds = shownKinds(withoutProjects(o.hasCapability));
 		const finish = () => {
 			pendingRef.current = false;
 			if (mountedRef.current) setPending(false);

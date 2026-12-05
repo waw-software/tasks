@@ -6,6 +6,7 @@ export const KNOWN_CAPABILITIES = [
 	"today",
 	"quick-add",
 	"task-detail",
+	"projects",
 ] as const;
 export type KnownCapability = (typeof KNOWN_CAPABILITIES)[number];
 export const APP_API_VERSION: number = API_VERSION;
@@ -14,6 +15,7 @@ export const CAPABILITY_LABELS: Readonly<Record<KnownCapability, string>> = {
 	today: "Today view",
 	"quick-add": "Quick add",
 	"task-detail": "Task detail",
+	projects: "Projects",
 };
 
 export function capabilitiesFromHealth(health: HealthResponse): {
