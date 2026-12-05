@@ -1,7 +1,12 @@
 import { Type } from "@fastify/type-provider-typebox";
 import {
+	type Conflict,
 	checkLabelName,
+	checkProjectName,
 	type DescriptionError,
+	LABEL_HUES,
+	type NameError,
+	PROJECT_COLORS,
 	type TitleError,
 } from "@waw/api-contract";
 import type {
@@ -9,6 +14,9 @@ import type {
 	preHandlerAsyncHookHandler,
 	preValidationAsyncHookHandler,
 } from "fastify";
+import type { LabelRefusal } from "./labels-store.ts";
+import type { ProjectRefusal } from "./project-store.ts";
+import type { SectionRefusal } from "./section-store.ts";
 import type { StoreRefusal } from "./task-store.ts";
 
 export const noStore: onRequestAsyncHookHandler = async (_request, reply) => {
@@ -54,6 +62,31 @@ export const DESCRIPTION_MESSAGES: Record<DescriptionError, string> = {
 	"too-long": "body/description must NOT have more than 10000 characters",
 };
 
+export const NAME_MESSAGES: Record<NameError, string> = {
+	"control-character": "body/name must not contain control characters",
+	malformed: "body/name must be well-formed text",
+	blank: "body/name must not be blank",
+	"too-long": "body/name must NOT have more than 120 characters",
+};
+
+// Runs before ajv, so a bad project or section name is answered with the name rule.
+export const projectNameRule: preValidationAsyncHookHandler = async (
+	request,
+	reply,
+) => {
+	const body: unknown = request.body;
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		return;
+	}
+	const name = (body as Record<string, unknown>).name;
+	if (typeof name === "string") {
+		const checked = checkProjectName(name);
+		if (!checked.ok) {
+			return reply.code(400).send(badRequest(NAME_MESSAGES[checked.error]));
+		}
+	}
+};
+
 export function labelNameMessage(path: string): string {
 	return `${path} must be 1 to 64 letters, digits, _ or -`;
 }
@@ -80,9 +113,12 @@ export const bodyErrors: preHandlerAsyncHookHandler = async (
 export type FieldType =
 	| "string"
 	| "number"
+	| "boolean"
 	| "string-or-null"
 	| "nonempty-string-or-null"
-	| "label-names";
+	| "label-names"
+	| "color-project"
+	| "color-label";
 
 // ajv coerces types (123 → "123", true → 1) and strips unknown keys; the raw JSON types
 // are checked first. A body that is not an object is left to the schema.
@@ -123,7 +159,18 @@ function typeMessage(
 	switch (type) {
 		case "string":
 		case "number":
+		case "boolean":
 			return typeof value === type ? null : `body/${name} must be ${type}`;
+		case "color-project":
+			if (typeof value !== "string") return `body/${name} must be string`;
+			return (PROJECT_COLORS as readonly string[]).includes(value)
+				? null
+				: `body/${name} must be one of ${PROJECT_COLORS.join(", ")}`;
+		case "color-label":
+			if (typeof value !== "string") return `body/${name} must be string`;
+			return (LABEL_HUES as readonly string[]).includes(value)
+				? null
+				: `body/${name} must be one of ${LABEL_HUES.join(", ")}`;
 		case "string-or-null":
 			return typeof value === "string" || value === null
 				? null
@@ -157,6 +204,8 @@ export const POST_FIELDS = [
 	["description", "string"],
 	["labels", "label-names"],
 	["parentId", "string"],
+	["projectId", "string"],
+	["sectionId", "string"],
 ] as const;
 
 export const PATCH_FIELDS = [
@@ -167,6 +216,8 @@ export const PATCH_FIELDS = [
 	["recurrence", "nonempty-string-or-null"],
 	["priority", "number"],
 	["labels", "label-names"],
+	["projectId", "string-or-null"],
+	["sectionId", "string-or-null"],
 ] as const;
 
 export const SUBTASK_KEYS = [
@@ -176,6 +227,33 @@ export const SUBTASK_KEYS = [
 	"dueTime",
 	"recurrence",
 	"priority",
+	"projectId",
+	"sectionId",
+] as const;
+
+export const PROJECT_POST_FIELDS = [
+	["name", "string"],
+	["color", "color-project"],
+	["parentId", "string"],
+	["pinned", "boolean"],
+] as const;
+
+export const PROJECT_PATCH_FIELDS = [
+	["name", "string"],
+	["color", "color-project"],
+	["parentId", "string-or-null"],
+	["pinned", "boolean"],
+	["archived", "boolean"],
+] as const;
+
+export const SECTION_FIELDS = [
+	["projectId", "string"],
+	["name", "string"],
+] as const;
+
+export const LABEL_PATCH_FIELDS = [
+	["name", "string"],
+	["color", "color-label"],
 ] as const;
 
 // The schema checks only the shape, and Date rolls 2026-02-30 over into March, so the
@@ -206,15 +284,30 @@ export function utcToday(): string {
 export type RefusalReply =
 	| { status: 400; body: BadRequest }
 	| { status: 404; body: { error: "not_found" } }
-	| {
-			status: 409;
-			body: { error: "too_many_subtasks" | "too_many_labels" | "conflict" };
-	  };
+	| { status: 409; body: { error: Conflict["error"] } };
 
-export function refusalReply(refusal: StoreRefusal): RefusalReply {
+export function refusalReply(
+	refusal: StoreRefusal | ProjectRefusal | SectionRefusal | LabelRefusal,
+): RefusalReply {
 	switch (refusal.refused) {
 		case "not-found":
 			return { status: 404, body: { error: "not_found" } };
+		case "name-taken":
+			return { status: 409, body: { error: "name_taken" } };
+		case "too-many-projects":
+			return { status: 409, body: { error: "too_many_projects" } };
+		case "too-many-sections":
+			return { status: 409, body: { error: "too_many_sections" } };
+		case "parent-archived":
+			return { status: 409, body: { error: "parent_archived" } };
+		case "parent-invalid":
+			return bad("body/parentId must name a live top-level project");
+		case "parent-has-children":
+			return bad("body/parentId is not allowed on a project with sub-projects");
+		case "archived-field":
+			return bad(
+				`body/${refusal.field ?? "field"} is not allowed on an archived project`,
+			);
 		case "too-many-subtasks":
 			return { status: 409, body: { error: "too_many_subtasks" } };
 		case "too-many-labels":
