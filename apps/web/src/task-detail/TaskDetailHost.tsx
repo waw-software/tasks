@@ -214,6 +214,8 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	const [pickerOpen, setPickerOpen] = useState(false);
 	// Where a Move put the task, until the reload brings the same.
 	const [place, setPlace] = useState<Place | null>(null);
+	const currentId = useRef(p.id);
+	currentId.current = p.id;
 
 	const state = useTaskDetail({
 		bridge: p.bridge,
@@ -480,12 +482,16 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 							align="end"
 							onClose={() => setPickerOpen(false)}
 							onMove={async (choice) => {
+								const sentFor = currentId.current;
 								const result = await move.onMove(choice);
 								if (result.ok) {
-									setPlace({
-										project: choice.project,
-										section: choice.section,
-									});
+									// The result belongs to the task it was sent for.
+									if (currentId.current === sentFor) {
+										setPlace({
+											project: choice.project,
+											section: choice.section,
+										});
+									}
 									p.onChanged();
 								}
 								return result;

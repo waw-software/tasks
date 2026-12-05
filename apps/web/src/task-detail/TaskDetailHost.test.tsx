@@ -1,4 +1,5 @@
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -17,6 +18,7 @@ import {
 	galleryLabels,
 	payRentDetail,
 	payRentInHome,
+	payRentInRepairs,
 } from "./task-detail-fixtures.ts";
 
 // jsdom has no modal dialog methods.
@@ -265,6 +267,64 @@ test.each([
 		expect(screen.getByRole("heading", { name: "Pay rent" })).toBeDefined();
 	},
 );
+
+test("REQ-002 AC-12 a move that finishes after another task was opened does not change that task's breadcrumb", async () => {
+	stubViewport(1440);
+	const taskB: TaskDetailView = {
+		...payRentInRepairs,
+		id: "task-b",
+		title: "Water plants",
+	};
+	const bridge = fakeBridge(async (id) => ({
+		ok: true,
+		value: id === taskB.id ? taskB : payRentInHome,
+	}));
+	let finish: (result: { ok: true; value: null }) => void = () => {};
+	const pending = new Promise<{ ok: true; value: null }>((resolve) => {
+		finish = resolve;
+	});
+	const move = {
+		list: () => galleryProjectList,
+		sections: {
+			sections: async () => ({
+				ok: true as const,
+				value: { sections: [], next: null },
+			}),
+		},
+		onMove: () => pending,
+	};
+	const host = (id: string) => (
+		<TaskDetailHost
+			bridge={bridge}
+			id={id}
+			today={() => DETAIL_TODAY}
+			list={<p>List</p>}
+			onClose={vi.fn()}
+			onChanged={vi.fn()}
+			onUnauthorized={async () => {}}
+			move={move}
+		/>
+	);
+	const { rerender } = render(host(payRentInHome.id));
+	await panel();
+
+	fireEvent.click(button("Home / Bills"));
+	fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+	fireEvent.keyDown(screen.getByRole("heading", { name: "Move to" }), {
+		key: "Escape",
+	});
+	rerender(host(taskB.id));
+	await screen.findByRole("heading", { name: "Water plants" });
+	expect(button("Home / Repairs")).toBeDefined();
+
+	await act(async () => {
+		finish({ ok: true, value: null });
+		await pending;
+	});
+
+	expect(button("Home / Repairs")).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+});
 
 test("REQ-002 a gone task closes the detail", async () => {
 	const bridge = fakeBridge(async () => ({ ok: false, error: "not-found" }));
