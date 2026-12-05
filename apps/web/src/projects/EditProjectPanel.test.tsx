@@ -87,8 +87,10 @@ function panel(overrides: Partial<EditProjectPanelProps> = {}) {
 		onUnauthorized: vi.fn(),
 		...overrides,
 	};
-	render(<EditProjectPanel {...props} />);
-	return { props, fakes };
+	const view = render(<EditProjectPanel {...props} />);
+	const rerender = (next: EditProjectPanelProps) =>
+		view.rerender(<EditProjectPanel {...next} />);
+	return { props, fakes, rerender, unmount: view.unmount };
 }
 
 async function click(element: HTMLElement) {
@@ -225,6 +227,56 @@ describe("EditProjectPanel", () => {
 			name: "Office",
 			color: "violet",
 		});
+	});
+
+	test("a retry after a failed save sends the same body although the list changed", async () => {
+		const update = vi.fn(async () => fail("unreachable"));
+		const { props, rerender } = panel({
+			mode: { kind: "edit", project: { ...work, color: "red" } },
+			projects: {
+				create: vi.fn(),
+				update,
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await setName("Office");
+		await click(screen.getByRole("button", { name: "Save changes" }));
+		expect(update).toHaveBeenCalledTimes(1);
+		expect(update).toHaveBeenNthCalledWith(1, PROJECT_IDS.work, {
+			name: "Office",
+		});
+		await act(async () => {
+			rerender({
+				...props,
+				mode: { kind: "edit", project: { ...work, color: "blue" } },
+			});
+		});
+		await click(screen.getByRole("button", { name: "Save changes" }));
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenNthCalledWith(2, PROJECT_IDS.work, {
+			name: "Office",
+		});
+	});
+
+	test("a write that settles after the panel unmounted still refreshes the nav", async () => {
+		const pending = deferred<ConnectResult<ProjectData>>();
+		const { props, unmount } = panel({
+			projects: {
+				create: vi.fn(),
+				update: vi.fn(() => pending.promise),
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await setName("Office");
+		await click(screen.getByRole("button", { name: "Save changes" }));
+		unmount();
+		await act(async () => {
+			pending.resolve(ok({ ...work, name: "Office" }));
+		});
+		expect(props.onChanged).toHaveBeenCalledTimes(1);
+		expect(props.onSaved).not.toHaveBeenCalled();
 	});
 
 	test("an invalid-input answer shows the generic alert", async () => {

@@ -260,6 +260,20 @@ describe("DeleteProjectDialog", () => {
 		expect(props.onDeleted).not.toHaveBeenCalled();
 	});
 
+	test("a remove that settles after the dialog closed still refreshes the nav", async () => {
+		const pending = deferred<ConnectResult<null>>();
+		const { props, setOpen } = await dialog({ remove: () => pending.promise });
+		await click(deleteButton());
+		await act(async () => {
+			setOpen(false);
+		});
+		await act(async () => {
+			pending.resolve(ok(null));
+		});
+		expect(props.onChanged).toHaveBeenCalledTimes(1);
+		expect(props.onDeleted).not.toHaveBeenCalled();
+	});
+
 	test("Cancel calls onCancel and deletes nothing", async () => {
 		const { props, remove } = await dialog();
 		await click(screen.getByRole("button", { name: "Cancel" }));

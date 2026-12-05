@@ -78,9 +78,9 @@ function renderPanel(
 		onUnauthorized: vi.fn(),
 		...overrides,
 	};
-	render(
+	const element = (label: LabelCountView) => (
 		<EditLabelPanel
-			label={money}
+			label={label}
 			layout={overrides.layout ?? "panel"}
 			labels={calls.labels}
 			projects={{
@@ -92,10 +92,20 @@ function renderPanel(
 			onDeleted={calls.onDeleted}
 			onClose={calls.onClose}
 			onUnauthorized={calls.onUnauthorized}
-		/>,
+		/>
 	);
+	const view = render(element(money));
+	panelView = {
+		rerender: (label) => view.rerender(element(label)),
+		unmount: view.unmount,
+	};
 	return calls;
 }
+
+let panelView: {
+	rerender: (label: LabelCountView) => void;
+	unmount: () => void;
+};
 
 function typeName(value: string) {
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
@@ -255,6 +265,39 @@ describe("EditLabelPanel save", () => {
 		expect(updateLabel).toHaveBeenCalledTimes(2);
 		expect(updateLabel).toHaveBeenNthCalledWith(1, LABEL_ID, { name: "cash" });
 		expect(updateLabel).toHaveBeenNthCalledWith(2, LABEL_ID, { name: "cash" });
+	});
+
+	test("a retry after a failed save sends the same body although the list changed", async () => {
+		const updateLabel = vi.fn<ProjectsBridge["updateLabel"]>(async () =>
+			fail("unreachable"),
+		);
+		renderPanel({ updateLabel });
+		typeName("cash");
+		save();
+		expect(await screen.findByText(SAVE_ERROR)).toBeTruthy();
+		expect(updateLabel).toHaveBeenNthCalledWith(1, LABEL_ID, { name: "cash" });
+		panelView.rerender({ ...money, color: "blue" });
+		save();
+		await waitFor(() => expect(updateLabel).toHaveBeenCalledTimes(2));
+		expect(updateLabel).toHaveBeenNthCalledWith(2, LABEL_ID, { name: "cash" });
+	});
+
+	test("a write that settles after the panel unmounted still refreshes the nav", async () => {
+		let release: (reply: ConnectResult<LabelCountView>) => void = () => {};
+		const updateLabel = vi.fn(
+			() =>
+				new Promise<ConnectResult<LabelCountView>>((resolve) => {
+					release = resolve;
+				}),
+		);
+		const calls = renderPanel({ updateLabel });
+		typeName("cash");
+		save();
+		await waitFor(() => expect(updateLabel).toHaveBeenCalledTimes(1));
+		panelView.unmount();
+		release(ok({ ...money, name: "cash" }));
+		await waitFor(() => expect(calls.onChanged).toHaveBeenCalledTimes(1));
+		expect(calls.onSaved).not.toHaveBeenCalled();
 	});
 });
 

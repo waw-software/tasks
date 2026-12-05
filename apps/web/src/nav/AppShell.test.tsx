@@ -17,7 +17,7 @@ import type {
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
-import type { ProjectListView } from "@waw/api-contract/today";
+import type { LabelCountView, ProjectListView } from "@waw/api-contract/today";
 import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
@@ -1104,6 +1104,107 @@ test("REQ-002 deleting a project from Edit project goes to Today", async () => {
 	expect(
 		await screen.findByRole("heading", { level: 2, name: "Today" }),
 	).toBeTruthy();
+});
+
+test("REQ-002 a not-found project delete keeps the confirm open even when the refreshed list no longer has the project", async () => {
+	stubViewport(1440);
+	window.location.hash = HOME_HASH;
+	let removed = false;
+	const withoutHome: ProjectListView = {
+		...galleryProjectList,
+		projects: galleryProjectList.projects.filter(
+			(project) => project.id !== PROJECT_IDS.home,
+		),
+	};
+	const list = vi.fn<ProjectsBridge["list"]>(async () =>
+		ok(removed ? withoutHome : galleryProjectList),
+	);
+	const { all, projects } = editRig({
+		list,
+		remove: vi.fn<ProjectsBridge["remove"]>(async () => {
+			removed = true;
+			return { ok: false, error: "not-found" };
+		}),
+	});
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+	});
+	const confirm = within(
+		await screen.findByRole("dialog", { name: "Delete “Home”?" }),
+	);
+	expect(
+		await confirm.findByText(
+			"Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+		),
+	).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
+	});
+
+	expect(projects.remove).toHaveBeenCalledWith(PROJECT_IDS.home);
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	const still = within(screen.getByRole("dialog", { name: "Delete “Home”?" }));
+	expect(still.getByRole("alert").textContent).toBe(
+		"Couldn't save. Check the connection and try again.",
+	);
+	expect(
+		still.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled,
+	).toBe(false);
+	await act(async () => {
+		fireEvent.click(still.getByRole("button", { name: "Cancel" }));
+	});
+	expect(screen.queryByRole("dialog", { name: "Delete “Home”?" })).toBeNull();
+});
+
+test("REQ-002 a not-found label delete keeps the confirm open even when the refreshed labels no longer have it", async () => {
+	stubViewport(1440);
+	let removed = false;
+	const money = { ...galleryLabels[0], tasks: 9 } as LabelCountView;
+	const labels = vi.fn<TaskDetailBridge["labels"]>(async () =>
+		ok(removed ? galleryLabels.slice(1) : [money, ...galleryLabels.slice(1)]),
+	);
+	const { all } = editRig({
+		removeLabel: vi.fn<ProjectsBridge["removeLabel"]>(async () => {
+			removed = true;
+			return { ok: false, error: "not-found" };
+		}),
+	});
+	await show({
+		...all,
+		detail: { bridge: { ...fakeDetail(), labels }, today: () => FIXTURE_DATE },
+	});
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "@money" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete label" }));
+	});
+	const confirm = within(await screen.findByRole("dialog"));
+	expect(
+		confirm.getByRole("heading", {
+			level: 1,
+			name: "Delete @money? It is removed from 9 tasks; the tasks stay.",
+		}),
+	).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
+	});
+
+	await waitFor(() => expect(removed).toBe(true));
+	const still = within(await screen.findByRole("dialog"));
+	expect(still.getByRole("alert").textContent).toContain(
+		"Couldn't save. Check the connection and try again.",
+	);
+	expect(
+		still.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled,
+	).toBe(false);
 });
 
 test("REQ-002 Escape in the delete confirm inside the 900 px overlay closes only the confirm", async () => {
