@@ -1,9 +1,16 @@
-import type { TaskDetailBridge } from "@waw/api-contract/connect";
+import type {
+	ConnectResult,
+	TaskDetailBridge,
+} from "@waw/api-contract/connect";
 import {
+	breadcrumbText,
 	type LabelCountView,
 	labelKey,
+	type ProjectListView,
+	type ProjectRefView,
 	recurrenceText,
 	repeatOptions,
+	type SectionsPort,
 	type TaskDetailView as TaskDetailData,
 	type TaskPatch,
 } from "@waw/api-contract/today";
@@ -11,6 +18,7 @@ import { theme } from "@waw/design-tokens";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
+import { type MovePlace, MoveSheet } from "../projects/MoveSheet";
 import { DateSheet } from "./DateSheet";
 import { PriorityLabelsScreen } from "./PriorityLabelsScreen";
 import { RepeatScreen } from "./RepeatScreen";
@@ -28,7 +36,19 @@ export type TaskDetailActions = {
 	deleteConfirmed(): void;
 };
 
+export type TaskDetailMove = {
+	list(): ProjectListView | null;
+	sections: SectionsPort;
+	onMove(taskId: string, to: MovePlace): Promise<ConnectResult<TaskDetailData>>;
+};
+
+type ShownPlace = {
+	project: ProjectRefView | null;
+	section: { id: string; name: string } | null;
+};
+
 export type TaskDetailHostProps = {
+	move?: TaskDetailMove;
 	bridge: TaskDetailBridge;
 	id: string;
 	today(): string;
@@ -68,6 +88,13 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		null,
 	);
 	const [labelPending, setLabelPending] = useState(false);
+	const [moveOpen, setMoveOpen] = useState(false);
+	const [place, setPlace] = useState<ShownPlace | null>(null);
+	const [placeId, setPlaceId] = useState(p.id);
+	if (placeId !== p.id) {
+		setPlaceId(p.id);
+		setPlace(null);
+	}
 
 	const state = useTaskDetail({
 		bridge: p.bridge,
@@ -274,9 +301,23 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		dueDate: detail.dueDate,
 		dueTime: detail.dueTime,
 	};
+	const { move } = p;
+	const shown: ShownPlace = place ?? {
+		project: detail.project ?? null,
+		section: detail.section ?? null,
+	};
 	return (
 		<>
 			<TaskDetailScreen
+				{...(move === undefined
+					? {}
+					: {
+							breadcrumb: {
+								text: breadcrumbText(shown.project, shown.section),
+								color: shown.project?.color ?? null,
+								onPress: () => setMoveOpen(true),
+							},
+						})}
 				detail={detail}
 				today={today}
 				onClose={p.onClose}
@@ -319,6 +360,31 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 				}}
 				onClose={() => setScreen(null)}
 			/>
+			{move !== undefined && (
+				<MoveSheet
+					open={moveOpen}
+					list={move.list()}
+					sections={move.sections}
+					current={{
+						projectId: shown.project?.id ?? null,
+						sectionId: shown.section?.id ?? null,
+					}}
+					onMove={async (choice) => {
+						const r = await move.onMove(detail.id, {
+							projectId: choice.projectId,
+							sectionId: choice.sectionId,
+						});
+						if (r.ok) {
+							setPlace({
+								project: r.value.project ?? null,
+								section: r.value.section ?? null,
+							});
+						}
+						return r;
+					}}
+					onClose={() => setMoveOpen(false)}
+				/>
+			)}
 		</>
 	);
 }
