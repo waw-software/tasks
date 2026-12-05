@@ -193,7 +193,7 @@ test("REQ-005 AC-21 AC-22 AC-23 the sample saves the label", async ({
 		).toHaveAttribute("data-color", "green");
 		await expect(
 			newTaskDialog(page).getByText(
-				"Type it the way you say it: dates, p1 to p4, @label.",
+				"Type it the way you say it: dates, p1 to p4, #project, @label.",
 				{ exact: true },
 			),
 		).toBeVisible();

@@ -28,6 +28,7 @@ export default defineConfig({
 		"today-web.spec.ts",
 		"quick-add-web.spec.ts",
 		"task-detail-web.spec.ts",
+		"projects-web.spec.ts",
 	],
 	retries: 0,
 	workers: 1,
