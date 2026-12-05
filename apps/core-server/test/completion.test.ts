@@ -51,6 +51,8 @@ function taskRow(overrides: Record<string, unknown> = {}) {
 		deletedAt: null,
 		nextOccurrenceId: null,
 		recurrenceAnchor: null,
+		projectId: null,
+		sectionId: null,
 		...overrides,
 	};
 }
@@ -301,6 +303,65 @@ const nextRow = (overrides: Record<string, unknown> = {}) =>
 		recurrenceAnchor: "2027-01-31",
 		...overrides,
 	});
+
+const PA = "11111111-1111-4111-8111-111111111111";
+const PB = "22222222-2222-4222-8222-222222222222";
+const SA = "33333333-3333-4333-8333-333333333333";
+
+const projectRow = (id: string) => ({
+	id,
+	name: "Home",
+	color: "red",
+	parentId: null,
+	position: 0,
+	pinned: false,
+	archivedAt: null,
+	deletedAt: null,
+	createdAt: "2026-11-29T10:00:00.000Z",
+	updatedAt: "2026-11-29T10:00:00.000Z",
+});
+
+const SHARE_LOCK = /from "projects" .* for share$/s;
+const LABELS_LOCK = "select pg_advisory_xact_lock($1)";
+
+/**
+ * Wraps the world: the project share lock answers project PA, the refs query answers the tasks
+ * of its params that have a project, and the `for update` select of C answers the project
+ * `lockedProject(call)` (1-based) when given.
+ */
+function withProjects(
+	world: ReturnType<typeof completionWorld>,
+	lockedProject?: (call: number) => string,
+) {
+	let calls = 0;
+	return (s: Statement): Rows => {
+		if (SHARE_LOCK.test(s.text)) {
+			return [projectRow(PA)];
+		}
+		if (/inner join "tasks"/.test(s.text)) {
+			return s.params.flatMap((id) => {
+				const row = world.rows[String(id)];
+				return row?.projectId
+					? [
+							{
+								taskId: row.id,
+								id: String(row.projectId),
+								name: "Home",
+								color: "red",
+							},
+						]
+					: [];
+			});
+		}
+		const rows = world.respond(s);
+		if (lockedProject && s.text.endsWith(" for update") && s.params[0] === C) {
+			calls += 1;
+			const projectId = lockedProject(calls);
+			return rows.map((r) => ({ ...r, projectId }));
+		}
+		return rows;
+	};
+}
 
 /** The update of `statements` that sets `column`. */
 function updateSetting(statements: Statement[], column: string) {
@@ -679,6 +740,116 @@ describe("task completion", () => {
 		await expect(completeTask(db, C, "2027-01-31")).rejects.toThrow(
 			/^task query failed \(23514\)$/,
 		);
+	});
+
+	it("REQ-003 AC-13 the next occurrence and its subtasks copy project_id and section_id", async () => {
+		const world = completionWorld({
+			rows: [
+				monthly({ projectId: PA, sectionId: SA }),
+				subtask(S1, C, {
+					title: "Pack",
+					position: 1,
+					projectId: PA,
+					sectionId: SA,
+				}),
+			],
+		});
+		const { db, statements } = sqlDb(withProjects(world));
+
+		const reply = await completeTask(db, C, "2027-01-31");
+
+		const [next, child] = insertsOf(statements, "tasks");
+		expect(next).toMatchObject({ project_id: PA, section_id: SA });
+		expect(child).toMatchObject({
+			title: "Pack",
+			project_id: PA,
+			section_id: SA,
+		});
+		const ref = { id: PA, name: "Home", color: "red" };
+		expect(reply?.nextOccurrence?.project).toEqual(ref);
+		expect(reply?.nextOccurrence?.sectionId).toBe(SA);
+		expect(reply?.project).toEqual(ref);
+	});
+
+	it("complete locks the task's project for share before the task and re-checks it", async () => {
+		const shareIndex = (statements: Statement[]) =>
+			statements.findIndex(
+				(s) => SHARE_LOCK.test(s.text) && s.params[0] === PA,
+			);
+
+		// (a) the share lock comes before the first row lock of C
+		const a = completionWorld({
+			rows: [taskRow({ id: C, projectId: PA })],
+		});
+		const first = sqlDb(withProjects(a));
+		await completeTask(first.db, C, "2027-01-31");
+		const lockIndex = first.statements.findIndex(
+			(s) => s.text.endsWith(" for update") && s.params[0] === C,
+		);
+		expect(shareIndex(first.statements)).toBeGreaterThanOrEqual(0);
+		expect(shareIndex(first.statements)).toBeLessThan(lockIndex);
+
+		// (b) the project moved between the read and the lock: one retry completes
+		const b = completionWorld({
+			rows: [taskRow({ id: C, projectId: PA })],
+		});
+		const retried = sqlDb(withProjects(b, (call) => (call === 1 ? PB : PA)));
+		const reply = await completeTask(retried.db, C, "2027-01-31");
+		const texts = retried.statements.map((s) => s.text);
+		expect(texts.filter((t) => t === "begin")).toHaveLength(2);
+		const firstEnd = texts.indexOf("rollback");
+		expect(firstEnd).toBeGreaterThan(0);
+		expect(writes(retried.statements.slice(0, firstEnd))).toEqual([]);
+		expect(reply?.id).toBe(C);
+		expect(reply?.completedAt).toBe(NOW);
+
+		// (c) the project moved again: a conflict and nothing written
+		const c = completionWorld({
+			rows: [taskRow({ id: C, projectId: PA })],
+		});
+		const conflicted = sqlDb(withProjects(c, () => PB));
+		await expect(
+			completeTask(conflicted.db, C, "2027-01-31"),
+		).rejects.toMatchObject({ message: "conflict", statusCode: 409 });
+		const conflictTexts = conflicted.statements.map((s) => s.text);
+		expect(conflictTexts.filter((t) => t === "begin")).toHaveLength(2);
+		expect(conflictTexts.filter((t) => t === "rollback")).toHaveLength(2);
+		expect(writes(conflicted.statements)).toEqual([]);
+
+		// (d) a task without a project takes no share lock
+		const d = completionWorld({ rows: [taskRow({ id: C })] });
+		const plain = sqlDb(withProjects(d));
+		await completeTask(plain.db, C, "2027-01-31");
+		expect(plain.statements.some((s) => SHARE_LOCK.test(s.text))).toBe(false);
+	});
+
+	it("createNext takes the labels advisory lock before it reads the labels", async () => {
+		const world = completionWorld({
+			rows: [monthly()],
+			labels: { [labelOne]: { name: "Money", color: "green" } },
+			links: [[C, labelOne]],
+		});
+		const { db, statements } = sqlDb(world.respond);
+
+		await completeTask(db, C, "2027-01-31");
+
+		const insertIndex = statements.findIndex((s) =>
+			/^insert into "tasks"/.test(s.text),
+		);
+		const lockIndex = statements.findIndex((s) => s.text === LABELS_LOCK);
+		const readIndex = statements.findIndex(
+			(s, index) =>
+				index > insertIndex && /^select .*from "task_labels"/s.test(s.text),
+		);
+		const lastRowLock = statements.reduce(
+			(last, s, index) => (/ for (update|share)$/.test(s.text) ? index : last),
+			-1,
+		);
+		expect(lockIndex).toBeGreaterThanOrEqual(0);
+		expect(statements[lockIndex]?.params).toEqual([72026207]);
+		expect(lockIndex).toBeGreaterThan(insertIndex);
+		expect(lockIndex).toBeLessThan(readIndex);
+		expect(lockIndex).toBeGreaterThan(lastRowLock);
 	});
 
 	it("no next occurrence past 9999-12-31", async () => {
