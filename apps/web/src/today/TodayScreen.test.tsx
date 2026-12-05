@@ -13,9 +13,18 @@ import type {
 import type { TaskView, TodayData } from "@waw/api-contract/today";
 import { StrictMode } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
-import { TodayScreen } from "./TodayScreen.tsx";
-import { fixtureTask, mixedData } from "./today-fixtures.ts";
+import {
+	payRentDetail,
+	payRentInHome,
+} from "../task-detail/task-detail-fixtures.ts";
+import { TodayScreen, type TodayScreenProps } from "./TodayScreen.tsx";
+import {
+	fixtureTask,
+	galleryProjectList,
+	mixedData,
+} from "./today-fixtures.ts";
+
+const sectionPage = { sections: [], next: null };
 
 // jsdom has no AnimationEvent, and without it React DOM listens only for the
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
@@ -424,6 +433,60 @@ test("REQ-003 with task-detail a row title opens the detail", async () => {
 	).toBeNull();
 	expect(screen.getByRole("checkbox", { name: "Pay rent" })).toBeTruthy();
 	expect(screen.getByRole("heading", { level: 2, name: "Today" })).toBeTruthy();
+});
+
+/** Opens the Pay rent detail (placed in Home / Bills) with or without `move`. */
+async function openPayRentInHome(move?: TodayScreenProps["move"]) {
+	const { tasks } = fakeTasks();
+	const { bridge } = fakeBridge();
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ({
+		ok: true,
+		value: payRentInHome,
+	}));
+	render(
+		<TodayScreen
+			tasks={tasks}
+			onUnauthorized={async () => {}}
+			detail={{ bridge: { ...bridge, get }, today: () => "2026-11-22" }}
+			{...(move ? { move } : {})}
+		/>,
+	);
+	await act(async () => {});
+	await click(screen.getByRole("button", { name: "Pay rent" }));
+}
+
+test("REQ-002 AC-12 Today's detail shows the breadcrumb and opens Move when move is given", async () => {
+	const onMove = vi.fn<NonNullable<TodayScreenProps["move"]>["onMove"]>(
+		async () => ({ ok: true, value: null }),
+	);
+	await openPayRentInHome({
+		list: () => galleryProjectList,
+		sections: { sections: async () => ({ ok: true, value: sectionPage }) },
+		onMove,
+	});
+
+	await click(screen.getByRole("button", { name: "Home / Bills" }));
+	expect(screen.getByRole("heading", { name: "Move to" })).toBeTruthy();
+
+	await click(screen.getByRole("button", { name: /^Inbox/ }));
+
+	expect(onMove).toHaveBeenCalledExactlyOnceWith({
+		projectId: null,
+		sectionId: null,
+		project: null,
+		section: null,
+	});
+	expect(screen.getByRole("button", { name: "Inbox" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Home / Bills" })).toBeNull();
+});
+
+test("REQ-010 AC-34 without move Today's detail has no breadcrumb", async () => {
+	await openPayRentInHome();
+
+	expect(
+		screen.getByRole("heading", { level: 2, name: "Pay rent" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Home / Bills" })).toBeNull();
 });
 
 test("REQ-004 unmount disposes: focus after unmount reads nothing", async () => {

@@ -1,0 +1,434 @@
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import type {
+	ConnectResult,
+	ProjectsBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
+import type { ProjectTasksView, SectionView } from "@waw/api-contract/today";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import {
+	archivedTasksFixture,
+	billsSection,
+	homeTasksFixture,
+	plainTasksFixture,
+	repairsSection,
+	SECTION_IDS,
+} from "../task-detail/task-detail-fixtures.ts";
+import { SAVE_ERROR_TEXT } from "../task-detail/useTaskDetail.ts";
+import {
+	FIXTURE_DATE,
+	galleryProjectList,
+	PROJECT_IDS,
+} from "../today/today-fixtures.ts";
+import {
+	ARCHIVED_TEXT,
+	GONE_TEXT,
+	ProjectView,
+	type ProjectViewProps,
+} from "./ProjectView.tsx";
+import {
+	SECTION_LIMIT_TEXT,
+	SECTION_NAME_TAKEN_TEXT,
+} from "./useProjectView.ts";
+
+// Pointer and key input through fireEvent, each step flushed inside act.
+function setup() {
+	return {
+		async click(element: HTMLElement) {
+			await act(async () => {
+				fireEvent.click(element);
+			});
+		},
+		/** Appends `text` to the field; a trailing "{Enter}" then presses Enter. */
+		async type(element: HTMLElement, text: string) {
+			const field = element as HTMLInputElement;
+			const enter = text.endsWith("{Enter}");
+			const body = enter ? text.slice(0, -"{Enter}".length) : text;
+			await act(async () => {
+				if (body !== "") {
+					fireEvent.change(field, { target: { value: field.value + body } });
+				}
+				if (enter) fireEvent.keyDown(field, { key: "Enter" });
+			});
+		},
+		async clear(element: HTMLElement) {
+			await act(async () => {
+				fireEvent.change(element, { target: { value: "" } });
+			});
+		},
+	};
+}
+
+// jsdom has no modal dialog methods.
+beforeAll(() => {
+	HTMLDialogElement.prototype.showModal = function showModal() {
+		this.setAttribute("open", "");
+	};
+	HTMLDialogElement.prototype.close = function close() {
+		this.removeAttribute("open");
+		this.dispatchEvent(new Event("close"));
+	};
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
+
+// Answers the "(width < Npx)" queries as a viewport of the given width would.
+function stubViewport(width: number) {
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: width < Number(/\d+/.exec(query)?.[0]),
+		addEventListener: () => {},
+		removeEventListener: () => {},
+	}));
+}
+
+function ok<T>(value: T): ConnectResult<T> {
+	return { ok: true, value };
+}
+
+const unscripted = () => Promise.reject(new Error("unscripted"));
+const never = () => new Promise<never>(() => {});
+
+function fakeProjects(extra: Partial<ProjectsBridge>): ProjectsBridge {
+	return {
+		list: unscripted,
+		sections: unscripted,
+		tasks: async () => ok(homeTasksFixture),
+		cascade: unscripted,
+		inbox: unscripted,
+		create: unscripted,
+		update: unscripted,
+		remove: unscripted,
+		createSection: unscripted,
+		renameSection: unscripted,
+		removeSection: unscripted,
+		move: unscripted,
+		updateLabel: unscripted,
+		removeLabel: unscripted,
+		...extra,
+	};
+}
+
+const tasksBridge: TasksBridge = {
+	today: never,
+	setCompleted: never,
+	parse: never,
+	cancelParse: async () => {},
+	create: never,
+};
+
+function props(
+	projects: ProjectsBridge,
+	extra: Partial<ProjectViewProps> = {},
+): ProjectViewProps {
+	return {
+		id: PROJECT_IDS.home,
+		projects,
+		tasks: tasksBridge,
+		detail: null,
+		list: galleryProjectList,
+		today: () => FIXTURE_DATE,
+		onChanged: vi.fn(),
+		onUnauthorized: async () => {},
+		...extra,
+	};
+}
+
+async function show(all: ProjectViewProps) {
+	await act(async () => {
+		render(<ProjectView {...all} />);
+	});
+}
+
+function squashed(element: HTMLElement): string {
+	return (element.textContent ?? "").replace(/\s+/g, "");
+}
+
+const errandsSection: SectionView = {
+	id: "00000000-0000-4000-8000-0000000000d4",
+	projectId: PROJECT_IDS.home,
+	name: "Errands",
+	createdAt: "2026-10-13T08:00:00.000Z",
+};
+
+function sectionRows(): string[] {
+	return screen
+		.getAllByRole("heading")
+		.map(squashed)
+		.filter((text) => /^(Bills|Repairs|Nosection|Errands)\d/.test(text));
+}
+
+test("REQ-002 AC-07 sections with counts, No section last, Add section adds one", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const withErrands: ProjectTasksView = {
+		...homeTasksFixture,
+		sections: [billsSection, repairsSection, errandsSection],
+	};
+	const tasks = vi
+		.fn<ProjectsBridge["tasks"]>()
+		.mockResolvedValueOnce(ok(homeTasksFixture))
+		.mockResolvedValue(ok(withErrands));
+	const createSection = vi.fn<ProjectsBridge["createSection"]>(async () =>
+		ok(errandsSection),
+	);
+	const all = props(fakeProjects({ tasks, createSection }));
+	await show(all);
+
+	expect(await screen.findByText("5 tasks")).toBeTruthy();
+	expect(screen.getByRole("heading", { name: "Home", level: 2 })).toBeTruthy();
+	expect(sectionRows()).toEqual(["Bills2", "Repairs2", "Nosection1"]);
+
+	await user.click(screen.getByRole("button", { name: "Add section" }));
+	await user.type(screen.getByLabelText("Section name"), "Errands{Enter}");
+
+	expect(createSection).toHaveBeenCalledWith(PROJECT_IDS.home, "Errands");
+	await waitFor(() =>
+		expect(sectionRows()).toEqual([
+			"Bills2",
+			"Repairs2",
+			"Errands0",
+			"Nosection1",
+		]),
+	);
+	expect(all.onChanged).toHaveBeenCalled();
+});
+
+test("rename via … menu; a name-taken refusal shows 'A section with this name exists' and keeps the text", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const renameSection = vi
+		.fn<ProjectsBridge["renameSection"]>()
+		.mockResolvedValueOnce({ ok: false, error: "name-taken" })
+		.mockResolvedValueOnce(ok({ ...billsSection, name: "Repairs 2" }));
+	await show(props(fakeProjects({ renameSection })));
+
+	await user.click(
+		await screen.findByRole("button", { name: "Section actions for Bills" }),
+	);
+	await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+	const input = screen.getByLabelText("Section name") as HTMLInputElement;
+	expect(input.value).toBe("Bills");
+	await user.clear(input);
+	await user.type(input, "Repairs{Enter}");
+
+	expect(renameSection).toHaveBeenCalledWith(SECTION_IDS.bills, "Repairs");
+	expect(await screen.findByText(SECTION_NAME_TAKEN_TEXT)).toBeTruthy();
+	expect(SECTION_NAME_TAKEN_TEXT).toBe("A section with this name exists");
+	expect(
+		(screen.getByLabelText("Section name") as HTMLInputElement).value,
+	).toBe("Repairs");
+
+	await user.type(screen.getByLabelText("Section name"), "{Enter}");
+
+	expect(renameSection).toHaveBeenCalledTimes(2);
+	expect(renameSection).toHaveBeenLastCalledWith(SECTION_IDS.bills, "Repairs");
+});
+
+test("delete confirm copy and removal", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const withoutBills: ProjectTasksView = {
+		...homeTasksFixture,
+		sections: [repairsSection],
+		count: 3,
+		tasks: homeTasksFixture.tasks.filter(
+			(task) => task.sectionId !== SECTION_IDS.bills,
+		),
+		completed: { tasks: [], count: 0 },
+	};
+	const tasks = vi
+		.fn<ProjectsBridge["tasks"]>()
+		.mockResolvedValueOnce(ok(homeTasksFixture))
+		.mockResolvedValue(ok(withoutBills));
+	const removeSection = vi.fn<ProjectsBridge["removeSection"]>(async () =>
+		ok(null),
+	);
+	const all = props(fakeProjects({ tasks, removeSection }));
+	await show(all);
+
+	await user.click(
+		await screen.findByRole("button", { name: "Section actions for Bills" }),
+	);
+	await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+	const dialog = screen.getByRole("dialog");
+	expect(
+		within(dialog).getByText(
+			"Delete section “Bills”? Its 3 tasks will be deleted.",
+		),
+	).toBeTruthy();
+	expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+	await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+	expect(removeSection).toHaveBeenCalledWith(SECTION_IDS.bills);
+	await waitFor(() =>
+		expect(
+			screen.queryByRole("button", { name: "Section actions for Bills" }),
+		).toBeNull(),
+	);
+	expect(screen.queryByRole("heading", { name: /^Bills/ })).toBeNull();
+	expect(all.onChanged).toHaveBeenCalled();
+});
+
+test("a failed section delete keeps the confirm open with the error and Delete re-sends", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const removeSection = vi
+		.fn<ProjectsBridge["removeSection"]>()
+		.mockResolvedValueOnce({ ok: false, error: "unreachable" })
+		.mockResolvedValueOnce(ok(null));
+	await show(props(fakeProjects({ removeSection })));
+
+	await user.click(
+		await screen.findByRole("button", { name: "Section actions for Bills" }),
+	);
+	await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+	const dialog = screen.getByRole("dialog");
+	await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+	expect(removeSection).toHaveBeenCalledTimes(1);
+	expect(within(dialog).getByText(SAVE_ERROR_TEXT)).toBeTruthy();
+	expect(SAVE_ERROR_TEXT).toBe(
+		"Couldn't save. Check the connection and try again.",
+	);
+	expect(screen.getByRole("dialog")).toBeTruthy();
+
+	await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+	expect(removeSection).toHaveBeenCalledTimes(2);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("archived project: no checkboxes, banner, Unarchive calls update {archived:false}", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const tasks = vi
+		.fn<ProjectsBridge["tasks"]>()
+		.mockResolvedValue(ok(archivedTasksFixture));
+	const update = vi.fn<ProjectsBridge["update"]>(async () =>
+		ok({ ...archivedTasksFixture.project, archivedAt: null }),
+	);
+	const all = props(fakeProjects({ tasks, update }), { id: PROJECT_IDS.old });
+	await show(all);
+
+	expect(await screen.findByText(ARCHIVED_TEXT)).toBeTruthy();
+	expect(ARCHIVED_TEXT).toBe("This project is archived.");
+	expect(screen.getByText("Close the old account")).toBeTruthy();
+	expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+	expect(screen.queryByRole("button", { name: "Add section" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+
+	await user.click(screen.getByRole("button", { name: "Unarchive" }));
+
+	expect(update).toHaveBeenCalledWith(PROJECT_IDS.old, { archived: false });
+	await waitFor(() => expect(tasks).toHaveBeenCalledTimes(2));
+	expect(all.onChanged).toHaveBeenCalled();
+});
+
+test("N completed · Show", async () => {
+	stubViewport(1440);
+	const user = setup();
+	await show(props(fakeProjects({})));
+
+	expect(screen.queryByText("Call the plumber")).toBeNull();
+	await user.click(
+		await screen.findByRole("button", { name: "1 completed · Show" }),
+	);
+
+	expect(screen.getByText("Call the plumber")).toBeTruthy();
+	expect(
+		screen.getByRole("button", { name: "1 completed · Hide" }),
+	).toBeTruthy();
+});
+
+test("a project without sections shows a plain list without No section", async () => {
+	stubViewport(1440);
+	await show(
+		props(fakeProjects({ tasks: async () => ok(plainTasksFixture) }), {
+			id: PROJECT_IDS.work,
+		}),
+	);
+
+	expect(await screen.findByText("Review the pull request")).toBeTruthy();
+	expect(screen.getByText("Send the invoice to the client")).toBeTruthy();
+	expect(screen.queryByText("No section")).toBeNull();
+});
+
+test("REQ-004 a deleted project shows 'This project no longer exists.' with a link to Today", async () => {
+	stubViewport(1440);
+	await show(
+		props(
+			fakeProjects({ tasks: async () => ({ ok: false, error: "not-found" }) }),
+		),
+	);
+
+	expect(await screen.findByText(GONE_TEXT)).toBeTruthy();
+	expect(GONE_TEXT).toBe("This project no longer exists.");
+	expect(screen.getByRole("link", { name: "Today" }).getAttribute("href")).toBe(
+		"#/today",
+	);
+});
+
+test("a section cap shows 'A project can have at most 200 sections.' and keeps the text", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const createSection = vi.fn<ProjectsBridge["createSection"]>(async () => ({
+		ok: false,
+		error: "limit-reached",
+	}));
+	await show(props(fakeProjects({ createSection })));
+
+	await user.click(await screen.findByRole("button", { name: "Add section" }));
+	await user.type(screen.getByLabelText("Section name"), "Errands{Enter}");
+
+	expect(createSection).toHaveBeenCalledWith(PROJECT_IDS.home, "Errands");
+	expect(await screen.findByText(SECTION_LIMIT_TEXT)).toBeTruthy();
+	expect(SECTION_LIMIT_TEXT).toBe("A project can have at most 200 sections.");
+	expect(
+		(screen.getByLabelText("Section name") as HTMLInputElement).value,
+	).toBe("Errands");
+});
+
+test("Add section is a header button at 1440 and a dashed button at the end at 390", async () => {
+	stubViewport(1440);
+	await show(props(fakeProjects({})));
+	const header = await screen.findByRole("button", { name: "Add section" });
+	const firstSection = screen.getByRole("heading", { name: /^Bills/ });
+	expect(
+		header.compareDocumentPosition(firstSection) &
+			Node.DOCUMENT_POSITION_FOLLOWING,
+	).toBeTruthy();
+
+	cleanup();
+	stubViewport(390);
+	await show(props(fakeProjects({})));
+	const end = await screen.findByRole("button", { name: "Add section" });
+	const lastRow = screen.getByText("Buy milk");
+	expect(
+		end.compareDocumentPosition(lastRow) & Node.DOCUMENT_POSITION_PRECEDING,
+	).toBeTruthy();
+});
+
+test("an empty project reads 'No tasks in this project yet.'", async () => {
+	stubViewport(1440);
+	const empty: ProjectTasksView = {
+		...plainTasksFixture,
+		project: homeTasksFixture.project,
+		tasks: [],
+		count: 0,
+	};
+	await show(props(fakeProjects({ tasks: async () => ok(empty) })));
+
+	expect(await screen.findByText("No tasks in this project yet.")).toBeTruthy();
+	expect(screen.getByText("0 tasks")).toBeTruthy();
+});
