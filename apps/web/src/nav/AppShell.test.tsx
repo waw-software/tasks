@@ -17,7 +17,12 @@ import type {
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
-import type { LabelCountView, ProjectListView } from "@waw/api-contract/today";
+import type {
+	LabelCountView,
+	NewTaskInput,
+	ParseView,
+	ProjectListView,
+} from "@waw/api-contract/today";
 import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
@@ -496,81 +501,237 @@ test("REQ-004 under 700 px Inbox and a project mark the Browse tab current", asy
 	}
 });
 
-test("REQ-004 the sidebar Add task on Inbox and Project opens quick add on Today; below 700 px Inbox and Project have no add button", async () => {
-	stubViewport(1440);
-	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
-		window.location.hash = hash;
-		// Like the ConnectFlow emitter: a request with no listener is kept for the next one.
-		const listeners = new Set<() => void>();
-		let pending = false;
-		const open = () => {
-			if (listeners.size > 0) for (const l of [...listeners]) l();
-			else pending = true;
-		};
-		const requests = {
-			subscribe: (listener: () => void) => {
-				listeners.add(listener);
-				if (pending) {
-					pending = false;
-					listener();
-				}
-				return () => {
-					listeners.delete(listener);
-				};
+const QUICK_SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
+
+function parseView(text: string, over: Partial<ParseView> = {}): ParseView {
+	return {
+		text,
+		title: text,
+		dueDate: null,
+		dueTime: null,
+		recurrence: null,
+		priority: null,
+		project: null,
+		labels: [],
+		tokens: [],
+		...over,
+	};
+}
+
+function sampleParse(): ParseView {
+	return parseView(QUICK_SAMPLE, {
+		title: "Pay rent #Home @money",
+		dueDate: FIXTURE_DATE,
+		dueTime: "09:00",
+		recurrence: {
+			rule: "FREQ=MONTHLY;BYMONTHDAY=1",
+			text: "Every month on the 1st",
+		},
+		priority: 1,
+		project: "Home",
+		labels: ["money"],
+		tokens: [
+			{ kind: "recurrence", start: 9, end: 18 },
+			{ kind: "time", start: 19, end: 26 },
+			{ kind: "priority", start: 27, end: 29 },
+			{ kind: "project", start: 30, end: 35 },
+			{ kind: "label", start: 36, end: 42 },
+		],
+	});
+}
+
+/** The project routes with a tasks fake that parses by script and records every create input. */
+function quickAddRoutes() {
+	const creates: NewTaskInput[] = [];
+	const tasks: TasksBridge = {
+		...fakeTasks(),
+		parse: async (body) =>
+			ok(body.text === QUICK_SAMPLE ? sampleParse() : parseView(body.text)),
+		create: async (input) => {
+			creates.push(input);
+			return ok(fixtureTask({ id: "created-1", title: input.title }));
+		},
+	};
+	// Like the ConnectFlow emitter: a request with no listener is kept for the next one.
+	const listeners = new Set<() => void>();
+	let pending = false;
+	const emit = () => {
+		if (listeners.size > 0) for (const l of [...listeners]) l();
+		else pending = true;
+	};
+	const requests = {
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			if (pending) {
+				pending = false;
+				listener();
+			}
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+	const all = {
+		...projectRoutes(),
+		tasks,
+		quickAdd: { requests, open: emit },
+	};
+	return { all, creates, emit };
+}
+
+async function typeInQuickAdd(text: string) {
+	const dialog = await screen.findByRole("dialog", { name: "New task" });
+	await act(async () => {
+		fireEvent.change(
+			within(dialog).getByRole("textbox", { name: "New task" }),
+			{
+				target: { value: text },
 			},
-		};
-		await show({ ...projectRoutes(), quickAdd: { requests, open } });
-		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
-		expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+		);
+	});
+	return dialog;
+}
+
+async function addInQuickAdd(dialog: HTMLElement) {
+	await act(async () => {
+		fireEvent.click(within(dialog).getByRole("button", { name: "Add task" }));
+	});
+}
+
+test("REQ-005 AC-21 the sidebar Add task on a project view opens quick add there and saves into that project", async () => {
+	stubViewport(1440);
+	window.location.hash = `#/project/${PROJECT_IDS.home}`;
+	const { all, creates } = quickAddRoutes();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+	});
+	const dialog = await typeInQuickAdd("Buy milk");
+
+	expect(window.location.hash).toBe(`#/project/${PROJECT_IDS.home}`);
+	await addInQuickAdd(dialog);
+	await waitFor(() => expect(creates).toHaveLength(1));
+	expect(creates).toEqual([{ title: "Buy milk", projectId: PROJECT_IDS.home }]);
+	expect(window.location.hash).toBe(`#/project/${PROJECT_IDS.home}`);
+});
+
+test("REQ-005 AC-21 on Inbox quick add opens there and saves without projectId", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/inbox";
+	const { all, creates } = quickAddRoutes();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Inbox" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+	});
+	const dialog = await typeInQuickAdd("Buy milk");
+
+	expect(window.location.hash).toBe("#/inbox");
+	await addInQuickAdd(dialog);
+	await waitFor(() => expect(creates).toHaveLength(1));
+	expect(creates).toEqual([{ title: "Buy milk" }]);
+	expect("projectId" in (creates[0] ?? {})).toBe(false);
+});
+
+test("REQ-005 below 700 px Inbox and project views show the add button; Today keeps it; narrow Browse has none", async () => {
+	stubViewport(390);
+	for (const [hash, heading] of [
+		["#/inbox", "Inbox"],
+		[`#/project/${PROJECT_IDS.home}`, "Home"],
+		["#/today", "Today"],
+	] as const) {
+		window.location.hash = hash;
+		const { all } = quickAddRoutes();
+		await show(all);
+		await screen.findByRole("heading", { level: 2, name: heading });
+		const main = within(screen.getByRole("navigation", { name: "Main" }));
+		expect(main.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
 
 		await act(async () => {
-			fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+			fireEvent.click(main.getByRole("button", { name: "Add task" }));
 		});
 
-		expect(window.location.hash).toBe("#/today");
 		expect(
 			await screen.findByRole("dialog", { name: "New task" }),
 		).toBeTruthy();
+		expect(window.location.hash).toBe(hash);
 		cleanup();
 	}
 
-	stubViewport(390);
-	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
-		window.location.hash = hash;
-		await show(projectRoutes());
-		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
-		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-		cleanup();
-	}
-	stubViewport(1440);
-	window.location.hash = "#/today";
-	await show(projectRoutes());
-	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
-	cleanup();
-
-	stubViewport(390);
-	window.location.hash = "#/inbox";
-	await show(projectRoutes());
-	await screen.findByRole("heading", { level: 2, name: "Inbox" });
-	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-	cleanup();
-
-	window.location.hash = "#/today";
-	await show(projectRoutes());
-	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
-	cleanup();
-
-	// Narrow Browse has no add button today (P10) and keeps none.
 	window.location.hash = "#/browse";
-	await show(projectRoutes());
+	const { all } = quickAddRoutes();
+	await show(all);
 	await screen.findByRole("heading", { level: 2, name: "Browse" });
 	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-	cleanup();
+});
 
-	// Wide Browse shows Today with its add button.
+test("REQ-005 AC-21 an archived project view saves without projectId", async () => {
+	stubViewport(390);
+	window.location.hash = `#/project/${PROJECT_IDS.old}`;
+	const { all, creates } = quickAddRoutes();
+	await show(all);
+	await screen.findByText("This project is archived.");
+
+	const main = within(screen.getByRole("navigation", { name: "Main" }));
+	await act(async () => {
+		fireEvent.click(main.getByRole("button", { name: "Add task" }));
+	});
+	const dialog = await typeInQuickAdd("Buy milk");
+
+	expect(window.location.hash).toBe(`#/project/${PROJECT_IDS.old}`);
+	await addInQuickAdd(dialog);
+	await waitFor(() => expect(creates).toHaveLength(1));
+	expect(creates).toEqual([{ title: "Buy milk" }]);
+	expect("projectId" in (creates[0] ?? {})).toBe(false);
+});
+
+test("REQ-005 AC-22 AC-23 quick add on Today matches #Home from the sidebar list", async () => {
 	stubViewport(1440);
-	await show(projectRoutes());
-	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+	window.location.hash = "#/today";
+	const { all, creates } = quickAddRoutes();
+	await show(all);
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+	});
+	const dialog = await typeInQuickAdd(QUICK_SAMPLE);
+
+	await waitFor(() =>
+		expect(
+			dialog.querySelector('li[data-kind="project"][data-color="red"]')
+				?.textContent,
+		).toBe("Home"),
+	);
+	const mirror = dialog.querySelector(
+		'span[data-kind="project"][data-color="red"]',
+	);
+	expect(mirror?.textContent).toBe("#Home");
+	expect(
+		mirror?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+	await addInQuickAdd(dialog);
+	await waitFor(() => expect(creates).toHaveLength(1));
+	expect(creates[0]?.title).toBe("Pay rent");
+	expect(creates[0]?.projectId).toBe(PROJECT_IDS.home);
+});
+
+test("REQ-005 a desktop quick-add request on a project view opens quick add there", async () => {
+	stubViewport(1440);
+	window.location.hash = `#/project/${PROJECT_IDS.home}`;
+	const { all, emit } = quickAddRoutes();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+
+	await act(async () => {
+		emit();
+	});
+
+	expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy();
+	expect(window.location.hash).toBe(`#/project/${PROJECT_IDS.home}`);
 });
 
 test("REQ-004 AC-20 a completed Today task refreshes the counts", async () => {
