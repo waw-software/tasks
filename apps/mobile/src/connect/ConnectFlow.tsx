@@ -320,6 +320,7 @@ function ShellWithNav({
 							tasks={navTasks}
 							onUnauthorized={onUnauthorized}
 							actions={todayActions}
+							projectMarkers
 							{...(detail
 								? {
 										detail: {

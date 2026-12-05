@@ -734,6 +734,7 @@ function NavGallery({
 						onShowCompleted={setShowCompleted}
 						onToggle={() => {}}
 						onRetry={() => {}}
+						projectMarkers
 					/>
 				) : null}
 				{section === "browse" ? (
