@@ -656,15 +656,20 @@ test("REQ-005 AC-21 AC-22 AC-23 quick add #Home highlights red, shows the chip H
 	});
 });
 
-test("REQ-005 AC-22 #Nowhere stays text with no chip and saves to Inbox from Today", async ({
+test("REQ-005 AC-21 AC-22 #Nowhere stays text with no chip and saves into the open project Home", async ({
 	page,
 }) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const token = await claim(origin, setupCode);
-		await seedProject(origin, token, { name: "Home", color: "red" });
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
 		await signIn(page, origin, token);
-		await expect(sidebarLink(page, "Home, 0 tasks")).toBeVisible();
 
+		await sidebarLink(page, "Home, 0 tasks").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		expect(new URL(page.url()).hash).toBe(`#/project/${home}`);
 		await openQuickAdd(page);
 		await quickAddField(page).pressSequentially("Buy #Nowhere");
 		await expect(mirrorSpans(page, "project")).toHaveCount(0);
@@ -674,12 +679,17 @@ test("REQ-005 AC-22 #Nowhere stays text with no chip and saves to Inbox from Tod
 
 		const requested = createRequest(page);
 		await submitButton(page).click();
-		const body = (await requested).postDataJSON() as Record<string, unknown>;
-		expect(body.title).toBe("Buy #Nowhere");
-		expect(Object.keys(body)).not.toContain("projectId");
+		expect((await requested).postDataJSON()).toEqual({
+			title: "Buy #Nowhere",
+			projectId: home,
+		});
+		await expect(newTaskDialog(page)).toHaveCount(0);
 
-		await expect(sidebarLink(page, "Inbox, 1 task")).toBeVisible();
-		await expect(sidebarLink(page, "Home, 0 tasks")).toBeVisible();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		await expect(
+			page.getByRole("checkbox", { name: "Buy #Nowhere", exact: true }),
+		).toBeVisible();
+		await expect(sidebarLink(page, "Home, 1 task")).toBeVisible();
 	});
 });
 
@@ -715,9 +725,15 @@ test("REQ-005 AC-21 quick add opened from Home's view saves into Home", async ({
 	});
 });
 
-test("REQ-005 AC-22 an archived #Old stays text", async ({ page }) => {
+test("REQ-005 AC-21 AC-22 an archived #Old stays text and saves into the open project Home", async ({
+	page,
+}) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const token = await claim(origin, setupCode);
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
 		const old = await seedProject(origin, token, { name: "Old" });
 		await api(origin, token, "PATCH", `/projects/${old}`, { archived: true });
 		await signIn(page, origin, token);
@@ -725,8 +741,10 @@ test("REQ-005 AC-22 an archived #Old stays text", async ({ page }) => {
 			sidebar(page).getByRole("button", { name: "Archived (1)", exact: true }),
 		).toBeVisible();
 
+		await sidebarLink(page, "Home, 0 tasks").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
 		await openQuickAdd(page);
-		await quickAddField(page).pressSequentially("Buy #Old");
+		await quickAddField(page).pressSequentially("Call #Old");
 		await expect(mirrorSpans(page, "project")).toHaveCount(0);
 		await expect(chipList(page).locator('li[data-kind="project"]')).toHaveCount(
 			0,
@@ -734,9 +752,15 @@ test("REQ-005 AC-22 an archived #Old stays text", async ({ page }) => {
 
 		const requested = createRequest(page);
 		await submitButton(page).click();
-		const body = (await requested).postDataJSON() as Record<string, unknown>;
-		expect(body.title).toBe("Buy #Old");
-		expect(Object.keys(body)).not.toContain("projectId");
+		expect((await requested).postDataJSON()).toEqual({
+			title: "Call #Old",
+			projectId: home,
+		});
+		await expect(newTaskDialog(page)).toHaveCount(0);
+
+		await expect(
+			page.getByRole("checkbox", { name: "Call #Old", exact: true }),
+		).toBeVisible();
 	});
 });
 
