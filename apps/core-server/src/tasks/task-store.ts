@@ -619,128 +619,201 @@ export async function updateTask(
 	today: string,
 ): Promise<TaskDetail | StoreRefusal> {
 	const id = idKey(taskId);
-	return db
-		.transaction(async (tx): Promise<TaskDetail | StoreRefusal> => {
-			const top = await lockTopLevel(tx, id);
-			if (!top) {
-				return { refused: "not-found" };
+	const moving =
+		changes.projectId !== undefined || changes.sectionId !== undefined;
+	const attempt = async (tx: AppTx): Promise<TaskDetail> => {
+		let current: string | null = null;
+		let target: string | null = null;
+		let locked = new Map<string, typeof projects.$inferSelect>();
+		if (moving) {
+			const seen = await readLiveTask(tx, id);
+			if (!seen) {
+				throw new Refused({ refused: "not-found" });
 			}
-			if (top.id !== id) {
-				const sub = await lockSubtask(tx, id, top.id);
-				if (!sub) {
-					return { refused: "not-found" };
-				}
-				const field = SUBTASK_FIELDS.find((key) => changes[key] !== undefined);
-				if (field !== undefined) {
-					return { refused: "subtask-field", field };
-				}
-				const [updated] = await tx
-					.update(tasks)
-					.set({
-						updatedAt: sql`now()`,
-						...(changes.title !== undefined && { title: changes.title }),
-					})
-					.where(eq(tasks.id, id))
-					.returning();
-				if (!updated) {
-					return { refused: "not-found" };
-				}
-				await touchTopLevel(tx, top.id);
-				return detailOf(tx, updated, today);
+			if (seen.parentId !== null) {
+				throw new Refused({
+					refused: "subtask-field",
+					field: changes.projectId !== undefined ? "projectId" : "sectionId",
+				});
 			}
-
-			const datesChanged =
-				changes.dueDate !== undefined ||
-				changes.dueTime !== undefined ||
-				changes.recurrence !== undefined;
-			let dueDate =
-				changes.dueDate !== undefined ? changes.dueDate : top.dueDate;
-			if (dueDate === null && changes.dueTime) {
-				return { refused: "time-needs-date", field: "dueTime" };
-			}
-			if (dueDate === null && changes.recurrence) {
-				return { refused: "recurrence-needs-date", field: "recurrence" };
-			}
-			const dueTime =
-				dueDate === null
-					? null
-					: changes.dueTime !== undefined
-						? changes.dueTime
-						: top.dueTime;
-			// An undated task keeps its stored rule unless the PATCH clears the date or the rule.
-			const recurrence =
-				changes.recurrence !== undefined
-					? changes.recurrence
-					: changes.dueDate === null
+			current = seen.projectId ?? null;
+			target =
+				changes.projectId === undefined
+					? current
+					: changes.projectId === null
 						? null
-						: top.recurrence;
-			const ruleChanged =
-				changes.dueDate !== undefined || changes.recurrence !== undefined;
-			if (
-				ruleChanged &&
-				dueDate !== null &&
-				recurrence !== null &&
-				(recurrence.startsWith("FREQ=WEEKLY;BYDAY=") ||
-					recurrence.startsWith("FREQ=MONTHLY;BYMONTHDAY="))
-			) {
-				const moved = firstOccurrence(recurrence, dueDate);
-				if (moved === null) {
-					// Thrown to roll the transaction back; updateTask turns it into the refusal.
-					throw new RuleHasNoDate();
-				}
-				dueDate = moved;
+						: idKey(changes.projectId);
+			locked = await lockProjectsShare(
+				tx,
+				[current, target].filter((v): v is string => v !== null),
+			);
+		}
+		const top = await lockTopLevel(tx, id);
+		if (!top) {
+			throw new Refused({ refused: "not-found" });
+		}
+		if (top.id !== id) {
+			const sub = await lockSubtask(tx, id, top.id);
+			if (!sub) {
+				throw new Refused({ refused: "not-found" });
 			}
-			const anchor = recurrence
-				? ruleChanged && dueDate !== null
-					? dueDate
-					: top.recurrenceAnchor
-				: null;
-
-			let linked: Label[] | undefined;
-			if (changes.labels !== undefined) {
-				if (mergeLabelNames(changes.labels).length > LABELS_PER_TASK_MAX) {
-					return { refused: "too-many-labels", field: "labels" };
-				}
-				const ensured = await ensureLabels(tx, changes.labels);
-				if ("refused" in ensured) {
-					return { refused: "too-many-labels", field: "labels" };
-				}
-				linked = ensured;
+			const field = SUBTASK_FIELDS.find((key) => changes[key] !== undefined);
+			if (field !== undefined) {
+				throw new Refused({ refused: "subtask-field", field });
 			}
-
 			const [updated] = await tx
 				.update(tasks)
 				.set({
 					updatedAt: sql`now()`,
 					...(changes.title !== undefined && { title: changes.title }),
-					...(changes.description !== undefined && {
-						description: changes.description,
-					}),
-					...(changes.priority !== undefined && { priority: changes.priority }),
-					...(datesChanged && {
-						dueDate,
-						dueTime,
-						recurrence,
-						recurrenceAnchor: anchor,
-					}),
 				})
 				.where(eq(tasks.id, id))
 				.returning();
 			if (!updated) {
-				return { refused: "not-found" };
+				throw new Refused({ refused: "not-found" });
 			}
-			if (linked !== undefined) {
-				await tx.delete(taskLabels).where(eq(taskLabels.taskId, id));
-				await linkLabels(tx, id, linked);
-			}
+			await touchTopLevel(tx, top.id);
 			return detailOf(tx, updated, today);
-		})
-		.catch((error: unknown): StoreRefusal => {
-			if (error instanceof RuleHasNoDate) {
-				return { refused: "rule-has-no-date", field: "recurrence" };
+		}
+
+		if (moving) {
+			await lockChildren(tx, id);
+			if ((top.projectId ?? null) !== current) {
+				throw new ProjectChanged();
 			}
-			return hideQuery(error);
-		});
+		}
+		const datesChanged =
+			changes.dueDate !== undefined ||
+			changes.dueTime !== undefined ||
+			changes.recurrence !== undefined;
+		let dueDate = changes.dueDate !== undefined ? changes.dueDate : top.dueDate;
+		if (dueDate === null && changes.dueTime) {
+			throw new Refused({ refused: "time-needs-date", field: "dueTime" });
+		}
+		if (dueDate === null && changes.recurrence) {
+			throw new Refused({
+				refused: "recurrence-needs-date",
+				field: "recurrence",
+			});
+		}
+		const dueTime =
+			dueDate === null
+				? null
+				: changes.dueTime !== undefined
+					? changes.dueTime
+					: top.dueTime;
+		// An undated task keeps its stored rule unless the PATCH clears the date or the rule.
+		const recurrence =
+			changes.recurrence !== undefined
+				? changes.recurrence
+				: changes.dueDate === null
+					? null
+					: top.recurrence;
+		const ruleChanged =
+			changes.dueDate !== undefined || changes.recurrence !== undefined;
+		if (
+			ruleChanged &&
+			dueDate !== null &&
+			recurrence !== null &&
+			(recurrence.startsWith("FREQ=WEEKLY;BYDAY=") ||
+				recurrence.startsWith("FREQ=MONTHLY;BYMONTHDAY="))
+		) {
+			const moved = firstOccurrence(recurrence, dueDate);
+			if (moved === null) {
+				// Thrown to roll the transaction back; updateTask turns it into the refusal.
+				throw new RuleHasNoDate();
+			}
+			dueDate = moved;
+		}
+		const anchor = recurrence
+			? ruleChanged && dueDate !== null
+				? dueDate
+				: top.recurrenceAnchor
+			: null;
+
+		if (
+			changes.labels !== undefined &&
+			mergeLabelNames(changes.labels).length > LABELS_PER_TASK_MAX
+		) {
+			throw new Refused({ refused: "too-many-labels", field: "labels" });
+		}
+
+		let newSection: string | null = null;
+		if (moving) {
+			if (changes.projectId !== undefined && changes.projectId !== null) {
+				const row = target === null ? undefined : locked.get(target);
+				if (!row || row.archivedAt !== null) {
+					throw new Refused({ refused: "project-missing" });
+				}
+			}
+			if (changes.sectionId === undefined) {
+				newSection = changes.projectId !== undefined ? null : top.sectionId;
+			} else if (changes.sectionId !== null) {
+				if (target === null) {
+					throw new Refused({
+						refused:
+							changes.projectId === null
+								? "section-missing"
+								: "section-needs-project",
+					});
+				}
+				if (!(await liveSectionOf(tx, changes.sectionId, target))) {
+					throw new Refused({ refused: "section-missing" });
+				}
+				newSection = idKey(changes.sectionId);
+			}
+		}
+
+		let linked: Label[] | undefined;
+		if (changes.labels !== undefined) {
+			const ensured = await ensureLabels(tx, changes.labels);
+			if ("refused" in ensured) {
+				throw new Refused({ refused: "too-many-labels", field: "labels" });
+			}
+			linked = ensured;
+		}
+
+		const [updated] = await tx
+			.update(tasks)
+			.set({
+				updatedAt: sql`now()`,
+				...(changes.title !== undefined && { title: changes.title }),
+				...(changes.description !== undefined && {
+					description: changes.description,
+				}),
+				...(changes.priority !== undefined && { priority: changes.priority }),
+				...(datesChanged && {
+					dueDate,
+					dueTime,
+					recurrence,
+					recurrenceAnchor: anchor,
+				}),
+				...(moving && { projectId: target, sectionId: newSection }),
+			})
+			.where(eq(tasks.id, id))
+			.returning();
+		if (!updated) {
+			throw new Refused({ refused: "not-found" });
+		}
+		if (moving) {
+			await tx
+				.update(tasks)
+				.set({
+					updatedAt: sql`now()`,
+					projectId: target,
+					sectionId: newSection,
+				})
+				.where(and(eq(tasks.parentId, id), isNull(tasks.deletedAt)));
+		}
+		if (linked !== undefined) {
+			await tx.delete(taskLabels).where(eq(taskLabels.taskId, id));
+			await linkLabels(tx, id, linked);
+		}
+		return detailOf(tx, updated, today);
+	};
+	return retryOnProjectChange(() => db.transaction((tx) => attempt(tx))).catch(
+		refusalOf,
+	);
 }
 
 export async function deleteTask(db: AppDb, taskId: string): Promise<boolean> {
