@@ -69,8 +69,10 @@ function dialog(
 		onDeleted: vi.fn(),
 		onUnauthorized: vi.fn(),
 	};
-	render(<DeleteProjectDialog {...props} />);
-	return { props, cascade, remove };
+	const view = render(<DeleteProjectDialog {...props} />);
+	const setOpen = (open: boolean) =>
+		view.rerender(<DeleteProjectDialog {...props} open={open} />);
+	return { props, cascade, remove, setOpen };
 }
 
 async function click(element: HTMLElement) {
@@ -179,6 +181,69 @@ describe("DeleteProjectDialog", () => {
 		const { props } = dialog({ remove: async () => fail("unauthorized") });
 		await click(deleteButton());
 		expect(props.onUnauthorized).toHaveBeenCalledTimes(1);
+		expect(props.onDeleted).not.toHaveBeenCalled();
+	});
+
+	test("after an unreachable remove, Delete again removes the same id", async () => {
+		const { remove } = dialog({ remove: async () => fail("unreachable") });
+		await click(deleteButton());
+		await click(deleteButton());
+		expect(remove).toHaveBeenCalledTimes(2);
+		expect(remove).toHaveBeenNthCalledWith(1, HOME.id);
+		expect(remove).toHaveBeenNthCalledWith(2, HOME.id);
+	});
+
+	test("after a failed remove, Cancel calls onCancel", async () => {
+		const { props } = dialog({ remove: async () => fail("unreachable") });
+		await click(deleteButton());
+		await click(screen.getByRole("button", { name: "Cancel" }));
+		expect(props.onCancel).toHaveBeenCalledTimes(1);
+		expect(props.onDeleted).not.toHaveBeenCalled();
+	});
+
+	test("a cascade reply that lands after the dialog closed is dropped, and reopening loads again", async () => {
+		const first = deferred<ConnectResult<CascadeCountsView>>();
+		const replies = [first.promise, Promise.resolve(ok(COUNTS))];
+		const { props, cascade, setOpen } = dialog({
+			cascade: () =>
+				replies.shift() as Promise<ConnectResult<CascadeCountsView>>,
+		});
+		await act(async () => {
+			setOpen(false);
+		});
+		await act(async () => {
+			first.resolve(fail("unauthorized"));
+		});
+		expect(props.onUnauthorized).not.toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(
+			screen.queryByText(
+				"Its 7 tasks, 3 sections and 1 sub-project will be deleted.",
+			),
+		).toBeNull();
+		await act(async () => {
+			setOpen(true);
+		});
+		expect(cascade).toHaveBeenCalledTimes(2);
+		expect(cascade).toHaveBeenLastCalledWith(HOME.id);
+		expect(
+			screen.getByText(
+				"Its 7 tasks, 3 sections and 1 sub-project will be deleted.",
+			),
+		).toBeTruthy();
+		expect(deleteButton().disabled).toBe(false);
+	});
+
+	test("a remove reply that lands after the dialog closed does not call onDeleted", async () => {
+		const pending = deferred<ConnectResult<null>>();
+		const { props, setOpen } = dialog({ remove: () => pending.promise });
+		await click(deleteButton());
+		await act(async () => {
+			setOpen(false);
+		});
+		await act(async () => {
+			pending.resolve(ok(null));
+		});
 		expect(props.onDeleted).not.toHaveBeenCalled();
 	});
 

@@ -169,7 +169,17 @@ describe("EditProjectPanel", () => {
 		});
 		await setName("Office");
 		await click(screen.getByRole("button", { name: "Save changes" }));
-		expect(screen.getByText("A project with this name exists")).toBeTruthy();
+		const message = screen.getByText("A project with this name exists");
+		const describedBy = screen
+			.getByRole("textbox", { name: "Name" })
+			.getAttribute("aria-describedby");
+		expect(describedBy).not.toBeNull();
+		expect(
+			(describedBy ?? "")
+				.split(" ")
+				.map((id) => document.getElementById(id)?.textContent),
+		).toContain("A project with this name exists");
+		expect(message.getAttribute("role")).not.toBe("alert");
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
 			"Edit project",
 		);
@@ -352,6 +362,54 @@ describe("EditProjectPanel", () => {
 		expect(props.onSaved).toHaveBeenCalledTimes(1);
 	});
 
+	test("a pending Archive disables Archive and keeps its label", async () => {
+		const pending = deferred<ConnectResult<ProjectData>>();
+		panel({
+			projects: {
+				create: vi.fn(),
+				update: vi.fn(() => pending.promise),
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await click(screen.getByRole("button", { name: "Archive" }));
+		const archive = screen.getByRole("button", {
+			name: "Archive",
+		}) as HTMLButtonElement;
+		expect(archive.disabled).toBe(true);
+		expect(archive.textContent).toBe("Archive");
+		await act(async () => {
+			pending.resolve(ok(work));
+		});
+	});
+
+	test("a failed Archive shows the alert, keeps Archive enabled and re-sends {archived:true}", async () => {
+		const update = vi.fn(async () => fail("unreachable"));
+		const { props } = panel({
+			projects: {
+				create: vi.fn(),
+				update,
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await click(screen.getByRole("button", { name: "Archive" }));
+		expect(screen.getByRole("alert").textContent).toBe(SAVE_ERROR);
+		const archive = screen.getByRole("button", {
+			name: "Archive",
+		}) as HTMLButtonElement;
+		expect(archive.disabled).toBe(false);
+		await click(archive);
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenNthCalledWith(1, PROJECT_IDS.work, {
+			archived: true,
+		});
+		expect(update).toHaveBeenNthCalledWith(2, PROJECT_IDS.work, {
+			archived: true,
+		});
+		expect(props.onSaved).not.toHaveBeenCalled();
+	});
+
 	test("Delete project opens the confirm, which loads the cascade counts", async () => {
 		const { fakes } = panel();
 		await click(screen.getByRole("button", { name: "Delete project" }));
@@ -431,6 +489,59 @@ describe("EditProjectPanel", () => {
 		expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
 			"Garage",
 		);
+		expect(props.onSaved).not.toHaveBeenCalled();
+	});
+
+	test("a failed create keeps the name and colour and a second press sends the same body", async () => {
+		const create = vi.fn(async () => fail("unreachable"));
+		const { props } = panel({
+			mode: { kind: "new" },
+			projects: {
+				create,
+				update: vi.fn(),
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await setName("Garage");
+		await click(screen.getByRole("radio", { name: "Violet" }));
+		await click(screen.getByRole("button", { name: "Add project" }));
+		expect(screen.getByRole("alert").textContent).toBe(SAVE_ERROR);
+		expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
+			"Garage",
+		);
+		expect(
+			(screen.getByRole("radio", { name: "Violet" }) as HTMLInputElement)
+				.checked,
+		).toBe(true);
+		const add = screen.getByRole("button", {
+			name: "Add project",
+		}) as HTMLButtonElement;
+		expect(add.disabled).toBe(false);
+		await click(add);
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+		expect(create.mock.calls[0]).toEqual([{ name: "Garage", color: "violet" }]);
+		expect(props.onSaved).not.toHaveBeenCalled();
+	});
+
+	test("an unauthorized create calls onUnauthorized and not onSaved", async () => {
+		const create = vi.fn(async () => ({
+			ok: false as const,
+			error: "unauthorized" as const,
+		}));
+		const { props } = panel({
+			mode: { kind: "new" },
+			projects: {
+				create,
+				update: vi.fn(),
+				remove: vi.fn(),
+				cascade: vi.fn(),
+			} as never,
+		});
+		await setName("Garage");
+		await click(screen.getByRole("button", { name: "Add project" }));
+		expect(props.onUnauthorized).toHaveBeenCalledTimes(1);
 		expect(props.onSaved).not.toHaveBeenCalled();
 	});
 
