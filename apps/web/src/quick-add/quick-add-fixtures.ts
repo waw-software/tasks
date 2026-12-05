@@ -3,6 +3,7 @@ import {
 	highlightSegments,
 	type LabelView,
 	type ParseView,
+	type ProjectChoice,
 	type QuickAddChip,
 	quickAddChips,
 	shownKinds,
@@ -59,6 +60,28 @@ export const labelsFixture: QuickAddFixture = {
 	text: sampleText,
 	segments: highlightSegments(sampleText, sampleParse.tokens, labelsShown),
 	chips: quickAddChips(sampleParse, sampleToday, labelsShown),
+	showTime: true,
+};
+
+export const homeChoice: ProjectChoice = {
+	id: "00000000-0000-4000-8000-0000000000b1",
+	name: "Home",
+	color: "red",
+};
+
+const projectShown = shownKinds((name) =>
+	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+);
+
+export const projectFixture: QuickAddFixture = {
+	text: sampleText,
+	segments: highlightSegments(
+		sampleText,
+		sampleParse.tokens,
+		projectShown,
+		homeChoice,
+	),
+	chips: quickAddChips(sampleParse, sampleToday, projectShown, homeChoice),
 	showTime: true,
 };
 

@@ -8,6 +8,7 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { Fragment } from "react";
+import { ProjectMarker } from "../ui/ProjectMarker.tsx";
 import "./quick-add.css";
 
 export type HighlightFieldProps = {
@@ -112,6 +113,41 @@ function mirrorContent(
 				);
 	return segments.map((segment, index) => {
 		const { kind } = segment;
+		if (kind === "project" && segment.color !== undefined) {
+			const colours = highlightStyle(kind);
+			return (
+				<span
+					// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
+					key={index}
+					data-kind={kind}
+					data-color={segment.color}
+					style={{
+						...colours,
+						position: "relative",
+						borderRadius: theme.radius.chip,
+						boxShadow: `0 0 0 ${theme.space.chipBlock}px ${colours.backgroundColor}`,
+						boxDecorationBreak: "clone",
+						WebkitBoxDecorationBreak: "clone",
+					}}
+				>
+					{/* Out of the flow: the mirror text keeps the width of the textarea's. */}
+					<span
+						aria-hidden="true"
+						style={{
+							position: "absolute",
+							right: "100%",
+							top: "50%",
+							marginRight: theme.space.chipBlock,
+							transform: "translateY(-50%)",
+							display: "flex",
+						}}
+					>
+						<ProjectMarker color={segment.color} />
+					</span>
+					{segment.text}
+				</span>
+			);
+		}
 		if (
 			kind === null ||
 			kind === "project" ||
