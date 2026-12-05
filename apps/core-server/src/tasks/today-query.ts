@@ -23,7 +23,14 @@ import {
 	localDayBounds,
 	parseCalendarDate,
 } from "./local-day.ts";
-import { labelsOf, subtaskCounts, type TaskRow, toTask } from "./task-store.ts";
+import {
+	labelsOf,
+	projectRefsOf,
+	subtaskCounts,
+	type TaskRow,
+	toTask,
+} from "./task-store.ts";
+import { visibleTask } from "./visible.ts";
 
 // Drizzle puts the query parameters into its error message.
 // Only the driver's error code is kept, so none reaches a log or a response.
@@ -49,7 +56,7 @@ export async function queryToday(
 	const { start, end } = localDayBounds(date, tz);
 
 	const topLevel = isNull(tasks.parentId);
-	const live = isNull(tasks.deletedAt);
+	const live = visibleTask;
 	const overdue = and(
 		isNull(tasks.completedAt),
 		lt(tasks.dueDate, date),
@@ -129,20 +136,26 @@ export async function queryToday(
 	if (!counts) {
 		throw new Error("today query failed");
 	}
-	const ids = [
+	const rows = [
 		...overdueRows,
 		...todayRows,
 		...completedRows,
 		...tomorrowRows,
-	].map((row) => row.id);
-	const [labelMap, subtaskMap] = await Promise.all([
+	];
+	const ids = rows.map((row) => row.id);
+	const [labelMap, subtaskMap, projectMap] = await Promise.all([
 		labelsOf(db, ids),
 		subtaskCounts(db, ids),
+		projectRefsOf(
+			db,
+			rows.filter((row) => row.projectId).map((row) => row.id),
+		),
 	]).catch(hideQuery);
 	const toRow = (row: TaskRow): TodayTask => {
 		const { description: _description, ...task } = toTask(row, {
 			labels: labelMap.get(row.id) ?? [],
 			subtasks: subtaskMap.get(row.id) ?? { done: 0, total: 0 },
+			project: projectMap.get(row.id) ?? null,
 		});
 		return task;
 	};
