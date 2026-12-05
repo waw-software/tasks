@@ -211,7 +211,8 @@ export function EditProjectPanel({
 	onUnauthorized,
 	initialConfirmDelete = false,
 }: EditProjectPanelProps): React.JSX.Element {
-	const base = mode.kind === "edit" ? mode.project : null;
+	// Captured once: a later refresh of the list never changes what a retry sends (T18).
+	const [base] = useState(() => (mode.kind === "edit" ? mode.project : null));
 	const editId = base?.id ?? null;
 	const full = layout === "full";
 	const [name, setName] = useState(base?.name ?? "");
@@ -225,6 +226,8 @@ export function EditProjectPanel({
 	const [error, setError] = useState<string | undefined>();
 	const [confirmDelete, setConfirmDelete] = useState(initialConfirmDelete);
 	const alive = useRef(true);
+	const latest = useRef({ onChanged, onSaved, onUnauthorized });
+	latest.current = { onChanged, onSaved, onUnauthorized };
 	const selectId = useId();
 	const nameId = useId();
 	const nameErrorId = useId();
@@ -247,16 +250,16 @@ export function EditProjectPanel({
 		setError(undefined);
 		setNameError(undefined);
 		const result = await send();
+		latest.current.onChanged();
 		if (!alive.current) return;
 		setPending(false);
-		onChanged();
 		if (result.ok) {
-			onSaved(result.value);
+			latest.current.onSaved(result.value);
 			return;
 		}
 		if (result.error === "name-taken") setNameError(PROJECT_NAME_TAKEN_TEXT);
 		else if (result.error === "limit-reached") setError(PROJECT_LIMIT_TEXT);
-		else if (result.error === "unauthorized") onUnauthorized();
+		else if (result.error === "unauthorized") latest.current.onUnauthorized();
 		else setError(SAVE_ERROR_TEXT);
 	}
 

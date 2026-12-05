@@ -47,7 +47,9 @@ const errorLine: React.CSSProperties = {
 };
 
 export function EditLabelPanel(p: EditLabelPanelProps): React.JSX.Element {
-	const { label, layout, projects } = p;
+	const { layout, projects } = p;
+	// Captured once: a later refresh of the list never changes what a retry sends (T18).
+	const [label] = useState(() => p.label);
 	const full = layout === "full";
 	const [name, setName] = useState(label.name);
 	const [color, setColor] = useState(label.color);
@@ -79,9 +81,9 @@ export function EditLabelPanel(p: EditLabelPanelProps): React.JSX.Element {
 		setError(undefined);
 		setNameError(undefined);
 		const result = await projects.updateLabel(label.id, patch);
+		latest.current.onChanged();
 		if (!alive.current) return;
 		setPending(false);
-		latest.current.onChanged();
 		if (result.ok) {
 			latest.current.onSaved();
 			return;
@@ -149,8 +151,8 @@ export function EditLabelPanel(p: EditLabelPanelProps): React.JSX.Element {
 		setDeleting(true);
 		setDeleteError(false);
 		const result = await projects.removeLabel(label.id);
-		if (!alive.current) return;
 		latest.current.onChanged();
+		if (!alive.current) return;
 		if (result.ok) {
 			latest.current.onDeleted();
 			return;

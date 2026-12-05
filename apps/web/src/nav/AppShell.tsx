@@ -7,6 +7,7 @@ import type {
 import {
 	archivedRows,
 	type LabelCountView,
+	type ProjectView as ProjectData,
 	type ProjectListView,
 	projectRows,
 } from "@waw/api-contract/today";
@@ -105,6 +106,16 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		p.initialStatusMenuOpen ?? false,
 	);
 	const [panel, setPanel] = useState<ShellPanel | null>(p.initialPanel ?? null);
+	// The project or label the open panel started with: kept while the panel is open, even when a
+	// refreshed list no longer has it, so a failed delete keeps its confirm.
+	const panelTarget = useRef<{
+		key: string;
+		value: ProjectData | LabelCountView;
+	} | null>(null);
+	const changePanel = (next: ShellPanel | null) => {
+		panelTarget.current = null;
+		setPanel(next);
+	};
 	const [projectVersion, setProjectVersion] = useState(0);
 	const beside = !useViewportBelow(DETAIL_BESIDE_FROM);
 	const { snapshot } = nav;
@@ -189,16 +200,16 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				key={`${route.id}:${projectVersion}`}
 				id={route.id}
 				{...viewProps}
-				onEdit={(id) => setPanel({ kind: "edit-project", id })}
+				onEdit={(id) => changePanel({ kind: "edit-project", id })}
 			/>
 		) : (
 			today
 		);
 
-	const closePanel = () => setPanel(null);
-	const onNewProject = () => setPanel({ kind: "new-project" });
+	const closePanel = () => changePanel(null);
+	const onNewProject = () => changePanel({ kind: "new-project" });
 	const onEditLabel = nav.detail
-		? (id: string) => setPanel({ kind: "edit-label", id })
+		? (id: string) => changePanel({ kind: "edit-label", id })
 		: undefined;
 
 	function panelNode(layout: "panel" | "full"): React.JSX.Element | null {
@@ -215,7 +226,12 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				snapshot.labels.length > 0
 					? snapshot.labels
 					: (p.panelSeed?.labels ?? []);
-			const label = labelList.find((item) => item.id === panel.id);
+			const key = `label:${panel.id}`;
+			if (panelTarget.current?.key !== key) {
+				const found = labelList.find((item) => item.id === panel.id);
+				panelTarget.current = found ? { key, value: found } : null;
+			}
+			const label = panelTarget.current?.value as LabelCountView | undefined;
 			if (!label || !nav.detail) return null;
 			return (
 				<EditLabelPanel
@@ -230,7 +246,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			);
 		}
 		const onSaved = () => {
-			setPanel(null);
+			changePanel(null);
 			setProjectVersion((version) => version + 1);
 		};
 		if (panel.kind === "new-project") {
@@ -246,7 +262,12 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				/>
 			);
 		}
-		const project = panelList.projects.find((item) => item.id === panel.id);
+		const key = `project:${panel.id}`;
+		if (panelTarget.current?.key !== key) {
+			const found = panelList.projects.find((item) => item.id === panel.id);
+			panelTarget.current = found ? { key, value: found } : null;
+		}
+		const project = panelTarget.current?.value as ProjectData | undefined;
 		if (!project) return null;
 		return (
 			<EditProjectPanel
@@ -257,7 +278,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				projects={p.projects}
 				onSaved={onSaved}
 				onDeleted={() => {
-					setPanel(null);
+					changePanel(null);
 					navigate({ name: "today" });
 				}}
 				{...(panel.confirmDelete ? { initialConfirmDelete: true } : {})}

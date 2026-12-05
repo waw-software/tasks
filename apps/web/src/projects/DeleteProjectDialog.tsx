@@ -76,8 +76,8 @@ export function DeleteProjectDialog(
 		setDeleting(true);
 		setError(false);
 		const result = await projects.remove(project.id);
-		if (generation.current !== mine) return;
 		latest.current.onChanged();
+		if (generation.current !== mine) return;
 		if (result.ok) {
 			latest.current.onDeleted();
 			return;
