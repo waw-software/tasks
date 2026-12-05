@@ -21,7 +21,13 @@ import type { ProjectListView } from "@waw/api-contract/today";
 import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
-import { galleryLabels } from "../task-detail/task-detail-fixtures.ts";
+import {
+	archivedTasksFixture,
+	galleryLabels,
+	homeTasksFixture,
+	inboxFixture,
+	sectionPages,
+} from "../task-detail/task-detail-fixtures.ts";
 import {
 	FIXTURE_DATE,
 	fixtureTask,
@@ -398,19 +404,170 @@ test("REQ-004 AC-20 an unreachable refresh shows 'not reachable'", async () => {
 	expect(screen.queryByText(STATUS)).toBeNull();
 });
 
-test.each(["#/inbox", `#/project/${PROJECT_IDS.home}`])(
-	"REQ-004 #/inbox and #/project/<id> show Today until their views exist (D2): %s",
-	async (hash) => {
-		stubViewport(1440);
-		window.location.hash = hash;
-		await show(props(scriptedList(ok(galleryProjectList))));
+/** A shell whose projects bridge also answers the Inbox, a project's tasks and the sections. */
+function projectRoutes(
+	tasksFor: ProjectsBridge["tasks"] = async (id) =>
+		ok(id === PROJECT_IDS.old ? archivedTasksFixture : homeTasksFixture),
+) {
+	const projects: ProjectsBridge = {
+		...fakeProjects(scriptedList(ok(galleryProjectList))),
+		inbox: async () => ok(inboxFixture),
+		tasks: tasksFor,
+		sections: async () => ok(sectionPages[0] as never),
+		move: never,
+	};
+	return props(projects.list, { projects });
+}
 
+test("REQ-004 #/inbox shows Inbox with '3 to sort' and marks Inbox current in the sidebar", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/inbox";
+	await show(projectRoutes());
+
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Inbox" }),
+	).toBeTruthy();
+	expect(await screen.findByText("3 to sort")).toBeTruthy();
+	expect(screen.queryByRole("heading", { level: 2, name: "Today" })).toBeNull();
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(
+		sidebar
+			.getByRole("link", { name: "Inbox, 3 tasks" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	expect(
+		sidebar
+			.getByRole("link", { name: "Today, 5 tasks" })
+			.getAttribute("aria-current"),
+	).toBeNull();
+	expect(window.location.hash).toBe("#/inbox");
+});
+
+test("REQ-004 #/project/<id> shows the project and marks it current in the sidebar", async () => {
+	stubViewport(1440);
+	window.location.hash = `#/project/${PROJECT_IDS.home}`;
+	await show(projectRoutes());
+
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Home" }),
+	).toBeTruthy();
+	expect(await screen.findByText("5 tasks")).toBeTruthy();
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(
+		sidebar
+			.getByRole("link", { name: "Home, 5 tasks" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	expect(window.location.hash).toBe(`#/project/${PROJECT_IDS.home}`);
+});
+
+test("REQ-004 a project that is gone shows 'This project no longer exists.' with a link to Today", async () => {
+	stubViewport(1440);
+	window.location.hash = `#/project/${PROJECT_IDS.home}`;
+	await show(projectRoutes(async () => ({ ok: false, error: "not-found" })));
+
+	expect(
+		await screen.findByText("This project no longer exists."),
+	).toBeTruthy();
+	expect(screen.getByRole("link", { name: "Today" }).getAttribute("href")).toBe(
+		"#/today",
+	);
+});
+
+test("REQ-004 under 700 px Inbox and a project mark the Browse tab current", async () => {
+	stubViewport(390);
+	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
+		window.location.hash = hash;
+		await show(projectRoutes());
+		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
+
+		const main = within(screen.getByRole("navigation", { name: "Main" }));
 		expect(
-			screen.getByRole("heading", { level: 2, name: "Today" }),
+			main.getByRole("button", { name: "Browse" }).getAttribute("aria-current"),
+		).toBe("page");
+		expect(
+			main.getByRole("button", { name: "Today" }).getAttribute("aria-current"),
+		).toBeNull();
+		cleanup();
+	}
+});
+
+test("REQ-004 the sidebar Add task on Inbox and Project opens quick add on Today; below 700 px Inbox and Project have no add button", async () => {
+	stubViewport(1440);
+	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
+		window.location.hash = hash;
+		// Like the ConnectFlow emitter: a request with no listener is kept for the next one.
+		const listeners = new Set<() => void>();
+		let pending = false;
+		const open = () => {
+			if (listeners.size > 0) for (const l of [...listeners]) l();
+			else pending = true;
+		};
+		const requests = {
+			subscribe: (listener: () => void) => {
+				listeners.add(listener);
+				if (pending) {
+					pending = false;
+					listener();
+				}
+				return () => {
+					listeners.delete(listener);
+				};
+			},
+		};
+		await show({ ...projectRoutes(), quickAdd: { requests, open } });
+		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
+		expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+		});
+
+		expect(window.location.hash).toBe("#/today");
+		expect(
+			await screen.findByRole("dialog", { name: "New task" }),
 		).toBeTruthy();
-		expect(window.location.hash).toBe(hash);
-	},
-);
+		cleanup();
+	}
+
+	stubViewport(390);
+	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
+		window.location.hash = hash;
+		await show(projectRoutes());
+		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
+		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+		cleanup();
+	}
+	stubViewport(1440);
+	window.location.hash = "#/today";
+	await show(projectRoutes());
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+	cleanup();
+
+	stubViewport(390);
+	window.location.hash = "#/inbox";
+	await show(projectRoutes());
+	await screen.findByRole("heading", { level: 2, name: "Inbox" });
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	cleanup();
+
+	window.location.hash = "#/today";
+	await show(projectRoutes());
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+	cleanup();
+
+	// Narrow Browse has no add button today (P10) and keeps none.
+	window.location.hash = "#/browse";
+	await show(projectRoutes());
+	await screen.findByRole("heading", { level: 2, name: "Browse" });
+	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	cleanup();
+
+	// Wide Browse shows Today with its add button.
+	stubViewport(1440);
+	await show(projectRoutes());
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+});
 
 test("REQ-004 AC-20 a completed Today task refreshes the counts", async () => {
 	stubViewport(1440);

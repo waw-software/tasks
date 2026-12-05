@@ -3,6 +3,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -709,6 +710,96 @@ test("REQ-004 AC-20 #/gallery/status-menu at 1440: the status popover is open wi
 	expect(screen.getByRole("button", { name: "Pair a phone" })).toBeDefined();
 	expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
 	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-06 #/gallery/inbox at 390: Inbox, 3 to sort, the note, No date and Move", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/inbox", 390);
+
+	expect(heading(2, "Inbox")).toBeDefined();
+	expect(await screen.findByText("3 to sort")).toBeDefined();
+	expect(
+		screen.getByText(
+			"Everything you capture without a project lands here. Sort it when you have a minute.",
+		),
+	).toBeDefined();
+	expect(screen.getByText("Idea: a weekly review routine")).toBeDefined();
+	expect(screen.getAllByText("No date").length).toBeGreaterThan(0);
+	expect(screen.getAllByRole("button", { name: "Move" })).toHaveLength(3);
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-07 #/gallery/project at 390: Home, 5 tasks, Bills 2, Repairs 2, No section 1, Add section", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/project", 390);
+
+	expect(await screen.findByRole("heading", { name: "Home" })).toBeDefined();
+	expect(screen.getByText("5 tasks")).toBeDefined();
+	for (const [name, count] of [
+		["Bills", "2"],
+		["Repairs", "2"],
+		["No section", "1"],
+	]) {
+		const header = screen.getByText(name as string).parentElement;
+		expect(header?.textContent).toContain(count as string);
+	}
+	expect(screen.getByRole("button", { name: "Add section" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 AC-07 #/gallery/archived at 1440: the banner and Unarchive, no checkboxes", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/archived", 1440);
+
+	expect(await screen.findByText("This project is archived.")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Unarchive" })).toBeDefined();
+	expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+	expect(screen.queryByRole("button", { name: "Add section" })).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test.each([1440, 390])(
+	"REQ-002 AC-12 #/gallery/move-picker at %i: Move to with Inbox, Home and Bills",
+	async (width) => {
+		const fetchStub = openGalleryRoute("#/gallery/move-picker", width);
+
+		const picker = within(
+			await screen.findByRole("dialog", { name: "Move to" }),
+		);
+		expect(picker.getByRole("heading", { name: "Move to" })).toBeDefined();
+		expect(picker.getByText("Inbox")).toBeDefined();
+		expect(picker.getByText("Home")).toBeDefined();
+		expect(await picker.findByText("Bills")).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
+test("REQ-002 AC-12 gallery task-detail at 1440 shows the breadcrumb Home / Bills", () => {
+	openGalleryRoute("#/gallery/task-detail", 1440);
+
+	expect(screen.getByRole("button", { name: "Home / Bills" })).toBeDefined();
+});
+
+test("the P11 gallery routes open only in a gallery build", async () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/inbox", 390, "3 to sort"],
+		["#/gallery/project", 390, "Add section"],
+		["#/gallery/archived", 1440, "This project is archived."],
+		["#/gallery/move-picker", 1440, "Move to"],
+	];
+	for (const [hash, width, text] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByText(text)).toBeNull();
+		expect(screen.queryByRole("button", { name: text })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		await waitFor(() =>
+			expect(
+				screen.queryByText(text) ??
+					screen.queryByRole("button", { name: text }),
+			).not.toBeNull(),
+		);
+		cleanup();
+	}
 });
 
 test("the M7 picker routes open only in a gallery build", () => {

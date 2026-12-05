@@ -1,7 +1,17 @@
-import type { TaskDetailBridge, TasksBridge } from "@waw/api-contract/connect";
-import { localToday, type TodaySnapshot } from "@waw/api-contract/today";
+import type {
+	ConnectResult,
+	TaskDetailBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
+import {
+	localToday,
+	type ProjectListView,
+	type SectionsPort,
+	type TodaySnapshot,
+} from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { MoveChoice } from "../projects/MovePicker.tsx";
 import { QuickAddDialog } from "../quick-add/QuickAddDialog.tsx";
 import {
 	type QuickAddRequests,
@@ -10,6 +20,12 @@ import {
 import { TaskDetailHost } from "../task-detail/TaskDetailHost.tsx";
 import { TodayView } from "./TodayView.tsx";
 import { useToday } from "./useToday.ts";
+
+export type TodayMove = {
+	list(): ProjectListView | null;
+	sections: SectionsPort;
+	onMove(taskId: string, to: MoveChoice): Promise<ConnectResult<unknown>>;
+};
 
 export type TodayScreenProps = {
 	tasks: TasksBridge;
@@ -23,6 +39,8 @@ export type TodayScreenProps = {
 	};
 	/** With it, a row opens the task detail. */
 	detail?: { bridge: TaskDetailBridge; today(): string };
+	/** With it, the detail shows the breadcrumb and the Move item. */
+	move?: TodayMove;
 };
 
 type QuickAddHostProps = {
@@ -84,6 +102,7 @@ export function TodayScreen({
 	onUnauthorized,
 	quickAdd,
 	detail,
+	move,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -156,6 +175,15 @@ export function TodayScreen({
 					onClose={() => setOpenId(null)}
 					onChanged={refresh}
 					onUnauthorized={onUnauthorized}
+					{...(move && openId !== null
+						? {
+								move: {
+									list: move.list,
+									sections: move.sections,
+									onMove: (to: MoveChoice) => move.onMove(openId, to),
+								},
+							}
+						: {})}
 				/>
 			) : (
 				todayView
