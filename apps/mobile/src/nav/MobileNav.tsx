@@ -116,7 +116,10 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 						today={p.completionDate}
 						onBack={pop}
 						onChanged={p.onChanged}
-						onLoadFailed={refresh}
+						onLoadFailed={(error) => {
+							p.nav.reportFailure(error);
+							refresh();
+						}}
 						onUnauthorized={p.onUnauthorized}
 						{...(p.onOpenTask ? { onOpenTask: p.onOpenTask } : {})}
 					/>

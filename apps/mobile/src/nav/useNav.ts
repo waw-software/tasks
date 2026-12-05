@@ -3,6 +3,7 @@ import type {
 	ConnectError,
 	ConnectResult,
 	ProjectsBridge,
+	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
@@ -59,15 +60,47 @@ export function useNav(o: {
 const reportable = (error: ConnectError): boolean =>
 	error === "unreachable" || error === "invalid-response";
 
-/** Reports the answers of the task calls to the nav: a failed read or write, and every write. */
-export function withNavReports(
-	tasks: TasksBridge,
-	o: { onWrite(): void; onFailure(error: ConnectError): void },
-): TasksBridge {
-	function report<T>(result: ConnectResult<T>): ConnectResult<T> {
+type Reports = { onWrite(): void; onFailure(error: ConnectError): void };
+
+function reporter(o: Reports) {
+	return function report<T>(result: ConnectResult<T>): ConnectResult<T> {
 		if (!result.ok && reportable(result.error)) o.onFailure(result.error);
 		return result;
+	};
+}
+
+/** Reports every answer of the detail calls to the nav, and every write after it settles. */
+export function withDetailReports(
+	detail: TaskDetailBridge,
+	o: Reports,
+): TaskDetailBridge {
+	const report = reporter(o);
+	async function write<T>(
+		call: () => Promise<ConnectResult<T>>,
+	): Promise<ConnectResult<T>> {
+		try {
+			return report(await call());
+		} finally {
+			o.onWrite();
+		}
 	}
+	return {
+		...detail,
+		get: async (id, date) => report(await detail.get(id, date)),
+		labels: async () => report(await detail.labels()),
+		update: (id, patch, date) => write(() => detail.update(id, patch, date)),
+		remove: (id) => write(() => detail.remove(id)),
+		complete: (id, completed, date) =>
+			write(() => detail.complete(id, completed, date)),
+		addSubtask: (parentId, title) =>
+			write(() => detail.addSubtask(parentId, title)),
+		createLabel: (name) => write(() => detail.createLabel(name)),
+	};
+}
+
+/** Reports the answers of the task calls to the nav: a failed read or write, and every write. */
+export function withNavReports(tasks: TasksBridge, o: Reports): TasksBridge {
+	const report = reporter(o);
 	return {
 		...tasks,
 		today: async (query) => report(await tasks.today(query)),

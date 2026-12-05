@@ -22,6 +22,8 @@ export type TaskRowProps = {
 	project?: { name: string; color: ProjectColor };
 	selected?: boolean;
 	pendingSync?: boolean;
+	/** The checkbox ignores presses and announces disabled. */
+	disabled?: boolean;
 	/** When given, the title is a button that calls it. */
 	onOpen?: () => void;
 };
@@ -37,6 +39,7 @@ export function TaskRow({
 	project,
 	selected = false,
 	pendingSync = false,
+	disabled = false,
 	onOpen,
 }: TaskRowProps) {
 	const inline = inlineParts(priority, scheduleText, subtasks);
@@ -51,6 +54,7 @@ export function TaskRow({
 			<Checkbox
 				checked={checked}
 				label={title}
+				disabled={disabled}
 				onCheckedChange={onCheckedChange}
 			/>
 			<View style={styles.content}>

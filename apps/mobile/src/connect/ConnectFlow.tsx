@@ -26,7 +26,7 @@ import {
 import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { MobileNav } from "../nav/MobileNav";
-import { useNav, withNavReports } from "../nav/useNav";
+import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
 import {
@@ -217,7 +217,7 @@ function ShellWithNav({
 	onOpenTask(id: string | null): void;
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
 }): React.JSX.Element {
-	// One write bumps once: the wrapped bridge bumps, the detail bumps for itself.
+	// One write bumps once: the wrapped bridges bump, the Inbox bumps through onChanged.
 	const [changes, setChanges] = useState(0);
 	const bump = useCallback(() => setChanges((c) => c + 1), []);
 	const nav = useNav({
@@ -232,13 +232,26 @@ function ShellWithNav({
 		() => withNavReports(tasks, { onWrite: bump, onFailure: reportFailure }),
 		[tasks, bump, reportFailure],
 	);
+	// Inbox bumps through its own onChanged: its bridge only reports failures.
+	const inboxTasks = useMemo(
+		() =>
+			withNavReports(tasks, { onWrite: () => {}, onFailure: reportFailure }),
+		[tasks, reportFailure],
+	);
+	const navDetail = useMemo(
+		() =>
+			detail
+				? withDetailReports(detail, { onWrite: bump, onFailure: reportFailure })
+				: null,
+		[detail, bump, reportFailure],
+	);
 	const qa = useQuickAdd({
 		tasks: navTasks,
 		hasCapability,
 		today: localTodayNow,
 		onUnauthorized,
 		onAdded: () => todayActions.current?.refresh(),
-		...(detail ? { detail } : {}),
+		...(navDetail ? { detail: navDetail } : {}),
 	});
 	useEffect(() => {
 		quickAddActions.current = qa.actions;
@@ -253,7 +266,7 @@ function ShellWithNav({
 				<MobileNav
 					nav={nav}
 					projects={projects}
-					tasks={tasks}
+					tasks={inboxTasks}
 					today={
 						<TodayScreen
 							tasks={navTasks}
@@ -285,15 +298,12 @@ function ShellWithNav({
 				/>
 				<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
 			</View>
-			{detail && openTaskId !== null ? (
+			{navDetail && openTaskId !== null ? (
 				<TaskDetailHost
-					bridge={detail}
+					bridge={navDetail}
 					id={openTaskId}
 					today={localTodayNow}
-					onChanged={() => {
-						todayActions.current?.refresh();
-						bump();
-					}}
+					onChanged={() => todayActions.current?.refresh()}
 					onUnauthorized={onUnauthorized}
 					onClose={() => onOpenTask(null)}
 					actions={detailActions}

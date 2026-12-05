@@ -96,6 +96,7 @@ export function InboxList(p: InboxListProps): React.JSX.Element {
 							title={task.title}
 							priority={task.priority}
 							checked={false}
+							disabled={p.pending.has(task.id)}
 							scheduleText={scheduleTextOf(task, p.today)}
 							labels={(task.labels ?? []).map((label) => ({
 								name: `@${label.name}`,
@@ -120,7 +121,7 @@ export type InboxScreenProps = {
 	today(): string;
 	onBack(): void;
 	onChanged(): void;
-	onLoadFailed(): void;
+	onLoadFailed(error: ConnectError): void;
 	onUnauthorized(): Promise<void>;
 	onOpenTask?: (id: string) => void;
 };
@@ -150,7 +151,7 @@ export function InboxScreen(p: InboxScreenProps): React.JSX.Element {
 		if (result.error === "unauthorized") {
 			await latest.current.onUnauthorized();
 		} else {
-			latest.current.onLoadFailed();
+			latest.current.onLoadFailed(result.error);
 		}
 	}, []);
 
