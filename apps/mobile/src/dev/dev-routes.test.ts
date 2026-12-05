@@ -109,11 +109,17 @@ const NAV_METHODS = [
 	"deleteLabel",
 ] as const;
 
-/** A shell control whose `nav` is a set of jest.fn that all find their target. */
+/** NavActions methods that return void: they cannot miss a target. */
+const VOID_NAV_METHODS: readonly string[] = ["openBrowse", "openInbox"];
+
+/** A shell control whose `nav` is a set of jest.fn; the boolean ones find their target. */
 function navControl() {
 	const base = fakeControl("shell");
 	const nav = Object.fromEntries(
-		NAV_METHODS.map((name) => [name, jest.fn(() => true)]),
+		NAV_METHODS.map((name) => [
+			name,
+			VOID_NAV_METHODS.includes(name) ? jest.fn() : jest.fn(() => true),
+		]),
 	) as Record<(typeof NAV_METHODS)[number], jest.Mock>;
 	const control = { ...base.control, nav } as unknown as FlowControl;
 	return { control, nav, calls: base.calls };
@@ -311,9 +317,31 @@ describe("devRoute", () => {
 		}
 	});
 
+	it.each<[string, string]>([
+		["browse-open", "openBrowse"],
+		["inbox-open", "openInbox"],
+	])(
+		"REQ-004 %s calls the void nav.%s and always reports done",
+		(action, method) => {
+			const info = jest.spyOn(console, "info").mockImplementation(() => {});
+			try {
+				const { control, nav } = navControl();
+
+				expect(runDevAction(action as DevAction, control)).toBe("done");
+
+				for (const name of NAV_METHODS) {
+					expect(nav[name]).toHaveBeenCalledTimes(name === method ? 1 : 0);
+				}
+				expect(
+					nav[method as (typeof NAV_METHODS)[number]],
+				).toHaveBeenCalledWith();
+			} finally {
+				info.mockRestore();
+			}
+		},
+	);
+
 	it.each<[string, string, unknown[]]>([
-		["browse-open", "openBrowse", []],
-		["inbox-open", "openInbox", []],
 		["inbox-move-first-home", "moveFirstInbox", ["Home", "Bills"]],
 		["project-open-home", "openProject", ["Home"]],
 		["project-open-work", "openProject", ["Work"]],
