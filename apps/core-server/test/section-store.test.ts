@@ -346,6 +346,19 @@ describe("section store", () => {
 		});
 		expect(await deleteSection(racing.db, S0)).toBe(false);
 		expect(racing.statements.filter(isWrite)).toHaveLength(0);
+
+		const archived = sqlDb((s) =>
+			isOneLock(s) ? [projectRow({ archivedAt: ARCHIVED })] : respond(s),
+		);
+		expect(await deleteSection(archived.db, S0)).toBe(true);
+		const writes = archived.statements.filter(isWrite);
+		expect(writes.map((w) => w.text)).toEqual([
+			SECTION_DELETE_TEXT,
+			TASKS_DELETE_TEXT,
+		]);
+		expect(writes.map((w) => w.params)).toEqual([[S0], [S0, S0]]);
+		expect(archived.statements.at(-1)?.text).toBe("commit");
+		expect(archived.statements.at(-2)?.text).toBe(TASKS_DELETE_TEXT);
 	});
 
 	it("REQ-002 AC-12 listSectionPage selects live sections of live non-archived projects with id > after, ordered by id, limit + 1 rows, next = last id only when a further row exists", async () => {
