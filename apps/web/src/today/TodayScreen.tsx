@@ -7,7 +7,10 @@ import {
 	type QuickAddRequests,
 	useQuickAdd,
 } from "../quick-add/useQuickAdd.ts";
-import { TaskDetailHost } from "../task-detail/TaskDetailHost.tsx";
+import {
+	TaskDetailHost,
+	type TaskDetailHostProps,
+} from "../task-detail/TaskDetailHost.tsx";
 import { TodayView } from "./TodayView.tsx";
 import { useToday } from "./useToday.ts";
 
@@ -23,6 +26,8 @@ export type TodayScreenProps = {
 	};
 	/** With it, a row opens the task detail. */
 	detail?: { bridge: TaskDetailBridge; today(): string };
+	/** With it, the detail shows the breadcrumb and the Move item. */
+	move?: TaskDetailHostProps["move"];
 };
 
 type QuickAddHostProps = {
@@ -84,6 +89,7 @@ export function TodayScreen({
 	onUnauthorized,
 	quickAdd,
 	detail,
+	move,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -156,6 +162,7 @@ export function TodayScreen({
 					onClose={() => setOpenId(null)}
 					onChanged={refresh}
 					onUnauthorized={onUnauthorized}
+					{...(move ? { move } : {})}
 				/>
 			) : (
 				todayView

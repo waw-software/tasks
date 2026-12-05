@@ -10,11 +10,13 @@ import type { TaskDetailBridge } from "@waw/api-contract/connect";
 import type { TaskDetailView } from "@waw/api-contract/today";
 import { useEffect } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { galleryProjectList } from "../today/today-fixtures.ts";
 import { DetailOverlay, TaskDetailHost } from "./TaskDetailHost.tsx";
 import {
 	DETAIL_TODAY,
 	galleryLabels,
 	payRentDetail,
+	payRentInHome,
 } from "./task-detail-fixtures.ts";
 
 // jsdom has no modal dialog methods.
@@ -219,6 +221,50 @@ test("REQ-002 AC-11 at 390 Repeat on an undated task saves the picked date with 
 	fireEvent.click(sheet().getByRole("button", { name: "Set for Mon 23 Nov" }));
 	expect(bridge.update).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+	["1440 (panel)", 1440],
+	["900 (overlay)", 900],
+])(
+	"REQ-002 AC-12 Escape in the open Move picker closes the picker and keeps the detail open at %s",
+	async (_name, width) => {
+		stubViewport(width);
+		const onClose = vi.fn();
+		render(
+			<TaskDetailHost
+				bridge={fakeBridge(async () => ({ ok: true, value: payRentInHome }))}
+				id={payRentInHome.id}
+				today={() => DETAIL_TODAY}
+				list={<p>List</p>}
+				onClose={onClose}
+				onChanged={vi.fn()}
+				onUnauthorized={async () => {}}
+				move={{
+					list: () => galleryProjectList,
+					sections: {
+						sections: async () => ({
+							ok: true,
+							value: { sections: [], next: null },
+						}),
+					},
+					onMove: async () => ({ ok: true, value: null }),
+				}}
+			/>,
+		);
+		await panel();
+
+		fireEvent.click(button("Home / Bills"));
+		expect(screen.getByRole("heading", { name: "Move to" })).toBeDefined();
+
+		fireEvent.keyDown(screen.getByRole("heading", { name: "Move to" }), {
+			key: "Escape",
+		});
+
+		expect(screen.queryByRole("heading", { name: "Move to" })).toBeNull();
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("heading", { name: "Pay rent" })).toBeDefined();
+	},
+);
 
 test("REQ-002 a gone task closes the detail", async () => {
 	const bridge = fakeBridge(async () => ({ ok: false, error: "not-found" }));

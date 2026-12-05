@@ -1,15 +1,22 @@
-import type { TaskDetailBridge } from "@waw/api-contract/connect";
+import type {
+	ConnectResult,
+	TaskDetailBridge,
+} from "@waw/api-contract/connect";
 import {
+	breadcrumbText,
 	type LabelCountView,
 	labelKey,
 	type ManualFields,
+	type ProjectListView,
 	recurrenceText,
 	repeatOptions,
+	type SectionsPort,
 	type TaskDetailView as TaskDetailData,
 	type TaskPatch,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MoveChoice, MovePicker } from "../projects/MovePicker.tsx";
 import { DuePicker } from "../quick-add/DuePicker.tsx";
 import { PriorityPicker } from "../quick-add/PriorityPicker.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -112,6 +119,16 @@ export type TaskDetailHostProps = {
 	onClose(): void;
 	onChanged(): void;
 	onUnauthorized(): Promise<void>;
+	move?: {
+		list(): ProjectListView | null;
+		sections: SectionsPort;
+		onMove(to: MoveChoice): Promise<ConnectResult<unknown>>;
+	};
+};
+
+type Place = {
+	project: TaskDetailData["project"];
+	section: TaskDetailData["section"];
 };
 
 type Screen = null | "due" | "repeat" | "priority-labels";
@@ -194,6 +211,9 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		null,
 	);
 	const [labelPending, setLabelPending] = useState(false);
+	const [pickerOpen, setPickerOpen] = useState(false);
+	// Where a Move put the task, until the reload brings the same.
+	const [place, setPlace] = useState<Place | null>(null);
 
 	const state = useTaskDetail({
 		bridge: p.bridge,
@@ -212,6 +232,8 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		setDueDraft(null);
 		setDueBase(null);
 		setPriorityDraft(null);
+		setPickerOpen(false);
+		setPlace(null);
 	}, [p.id]);
 
 	const onClose = useRef(p.onClose);
@@ -440,32 +462,72 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	}
 
 	function detailPanel(d: TaskDetailData, layout: "panel" | "full") {
+		const move = p.move;
+		const shown: Place = place ?? { project: d.project, section: d.section };
 		return (
-			<TaskDetailView
-				detail={d}
-				today={today}
-				layout={layout}
-				next={state.next}
-				{...(state.error === undefined ? {} : { error: state.error })}
-				pending={state.pending}
-				unsaved={state.unsaved}
-				onClose={p.onClose}
-				onTitleSave={state.saveTitle}
-				onDescriptionSave={state.saveDescription}
-				onToggleCompleted={state.toggleCompleted}
-				onOpenDue={openDue}
-				onOpenPriority={openPriorityLabels}
-				onOpenLabels={openPriorityLabels}
-				onAddSubtask={state.addSubtask}
-				onSubtaskToggle={state.toggleSubtask}
-				onSubtaskRename={state.renameSubtask}
-				onSubtaskDelete={state.deleteSubtask}
-				onDelete={() => {
-					void state.deleteTask().then((ok) => {
-						if (ok) p.onClose();
-					});
-				}}
-			/>
+			<>
+				{move ? (
+					// A zero-height anchor: the wide popover opens below it, at the top right.
+					<div style={{ position: "relative", height: 0 }}>
+						<MovePicker
+							open={pickerOpen}
+							list={move.list()}
+							sections={move.sections}
+							current={{
+								projectId: shown.project?.id ?? null,
+								sectionId: shown.section?.id ?? null,
+							}}
+							align="end"
+							onClose={() => setPickerOpen(false)}
+							onMove={async (choice) => {
+								const result = await move.onMove(choice);
+								if (result.ok) {
+									setPlace({
+										project: choice.project,
+										section: choice.section,
+									});
+									p.onChanged();
+								}
+								return result;
+							}}
+						/>
+					</div>
+				) : null}
+				<TaskDetailView
+					detail={d}
+					{...(move
+						? {
+								breadcrumb: {
+									text: breadcrumbText(shown.project, shown.section),
+									color: shown.project?.color ?? null,
+									onPress: () => setPickerOpen(true),
+								},
+							}
+						: {})}
+					today={today}
+					layout={layout}
+					next={state.next}
+					{...(state.error === undefined ? {} : { error: state.error })}
+					pending={state.pending}
+					unsaved={state.unsaved}
+					onClose={p.onClose}
+					onTitleSave={state.saveTitle}
+					onDescriptionSave={state.saveDescription}
+					onToggleCompleted={state.toggleCompleted}
+					onOpenDue={openDue}
+					onOpenPriority={openPriorityLabels}
+					onOpenLabels={openPriorityLabels}
+					onAddSubtask={state.addSubtask}
+					onSubtaskToggle={state.toggleSubtask}
+					onSubtaskRename={state.renameSubtask}
+					onSubtaskDelete={state.deleteSubtask}
+					onDelete={() => {
+						void state.deleteTask().then((ok) => {
+							if (ok) p.onClose();
+						});
+					}}
+				/>
+			</>
 		);
 	}
 
@@ -526,6 +588,13 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 		<div
 			role="none"
 			style={{ display: "contents" }}
+			onKeyDownCapture={(event) => {
+				// Escape in the open Move picker closes the picker only.
+				if (event.key === "Escape" && pickerOpen) {
+					event.preventDefault();
+					setPickerOpen(false);
+				}
+			}}
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && !event.defaultPrevented) {
 					event.preventDefault();

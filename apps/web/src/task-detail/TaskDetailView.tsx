@@ -2,6 +2,7 @@ import {
 	checkTaskDescription,
 	checkTaskTitle,
 	dueText,
+	type ProjectColorName,
 	priorityText,
 	repeatFooter,
 	type TaskDetailView as TaskDetailData,
@@ -12,6 +13,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { TITLE_ERROR_TEXT } from "../quick-add/useQuickAdd.ts";
 import { Checkbox } from "../ui/Checkbox.tsx";
 import { LabelChip } from "../ui/LabelChip.tsx";
+import { ProjectMarker } from "../ui/ProjectMarker.tsx";
 import { DeleteTaskDialog } from "./DeleteTaskDialog.tsx";
 import { SubtaskList } from "./SubtaskList.tsx";
 import "./task-detail.css";
@@ -37,6 +39,11 @@ export type TaskDetailViewProps = {
 	error?: string;
 	pending?: boolean;
 	unsaved?: TaskDetailUnsaved;
+	breadcrumb?: {
+		text: string;
+		color: ProjectColorName | null;
+		onPress(): void;
+	};
 };
 
 const DESCRIPTION_ERROR_TEXT = {
@@ -119,7 +126,23 @@ function Icon({ d, size }: { d: string; size?: number }) {
 	);
 }
 
-function MoreMenu({ onDelete }: { onDelete: () => void }) {
+const menuItemStyle: React.CSSProperties = {
+	display: "block",
+	width: "100%",
+	minHeight: theme.size.touchTarget,
+	padding: `0 ${theme.space.buttonInline}px`,
+	borderRadius: theme.radius.nav,
+	textAlign: "start",
+	fontSize: theme.type.bodyMax,
+};
+
+function MoreMenu({
+	onDelete,
+	onMove,
+}: {
+	onDelete: () => void;
+	onMove?: () => void;
+}) {
 	const [open, setOpen] = useState(false);
 	const wrap = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -169,6 +192,19 @@ function MoreMenu({ onDelete }: { onDelete: () => void }) {
 					onKeyDown={closeOnEscape}
 					className="waw-task-detail-menu"
 				>
+					{onMove ? (
+						<button
+							type="button"
+							role="menuitem"
+							onClick={() => {
+								setOpen(false);
+								onMove();
+							}}
+							style={menuItemStyle}
+						>
+							Move
+						</button>
+					) : null}
 					<button
 						type="button"
 						role="menuitem"
@@ -176,15 +212,7 @@ function MoreMenu({ onDelete }: { onDelete: () => void }) {
 							setOpen(false);
 							onDelete();
 						}}
-						style={{
-							display: "block",
-							width: "100%",
-							minHeight: theme.size.touchTarget,
-							padding: `0 ${theme.space.buttonInline}px`,
-							borderRadius: theme.radius.nav,
-							textAlign: "start",
-							fontSize: theme.type.bodyMax,
-						}}
+						style={menuItemStyle}
 					>
 						Delete task
 					</button>
@@ -517,7 +545,10 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 						</button>
 					) : null}
 					<div style={{ flex: 1 }} />
-					<MoreMenu onDelete={() => setConfirmOpen(true)} />
+					<MoreMenu
+						onDelete={() => setConfirmOpen(true)}
+						{...(p.breadcrumb ? { onMove: p.breadcrumb.onPress } : {})}
+					/>
 					{full ? null : (
 						<button
 							type="button"
@@ -530,6 +561,31 @@ export function TaskDetailView(p: TaskDetailViewProps): React.JSX.Element {
 						</button>
 					)}
 				</div>
+				{p.breadcrumb ? (
+					<button
+						type="button"
+						className="waw-task-detail-text-button"
+						onClick={p.breadcrumb.onPress}
+						style={{
+							...bareButton,
+							alignSelf: "flex-start",
+							display: "flex",
+							alignItems: "center",
+							gap: theme.space.sidebarChipGap,
+							minHeight: theme.size.touchTarget,
+							paddingInlineStart: theme.size.touchTarget,
+							flexShrink: 0,
+							fontFamily: bodyFont,
+							fontSize: theme.type.meta,
+							color: theme.color["ink-2"],
+						}}
+					>
+						{p.breadcrumb.color === null ? null : (
+							<ProjectMarker color={p.breadcrumb.color} />
+						)}
+						{p.breadcrumb.text}
+					</button>
+				) : null}
 				<TitleLine
 					title={detail.title}
 					completed={detail.completedAt !== null}
