@@ -1529,10 +1529,15 @@ describe("ConnectFlow task detail", () => {
 					screen.getByRole("checkbox", { name: "Pay rent" }),
 				);
 				await flush();
-				expect(server.sent("GET /labels")).toBe(0);
+				// With projects the nav reads /labels at start and after a write.
+				if (!withDetail) expect(server.sent("GET /labels")).toBe(0);
+				await flush();
+				const labelsBefore = server.sent("GET /labels");
 				await press("Add task");
 
-				expect(server.sent("GET /labels")).toBe(withDetail ? 1 : 0);
+				expect(server.sent("GET /labels") - labelsBefore).toBe(
+					withDetail ? 1 : 0,
+				);
 				expect(server.sent(complete)).toBe(1);
 				expect(server.lastBody(complete)).toBe(
 					withDetail ? '{"date":"2026-12-02"}' : undefined,
@@ -1893,7 +1898,7 @@ describe("ConnectFlow navigation", () => {
 		await press("Browse");
 
 		expect(server.sent(PROJECTS)).toBe(2);
-		expect(button("Inbox")).toHaveTextContent("3");
+		expect(button("Inbox")).toHaveTextContent(/^Inbox\s*3$/);
 	});
 
 	it("REQ-004 AC-20 completing a task on Today re-reads /projects", async () => {
