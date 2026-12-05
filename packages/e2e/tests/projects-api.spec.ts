@@ -591,6 +591,20 @@ test("REQ-002 AC-12 Move moves subtasks", async () => {
 			parentId: parent.id,
 		});
 		const ids = [parent.id, first.id, second.id];
+		await createTask(api, { title: "Inbox 2" });
+		await createTask(api, { title: "Inbox 3" });
+		for (let i = 1; i <= 5; i += 1) {
+			await createTask(api, { title: `Home ${i}`, projectId: home.id });
+		}
+		const homeCounts = async (): Promise<[number, number | undefined]> => {
+			const list = await projectList(api, "2026-11-22");
+			return [
+				list.counts.inbox,
+				list.projects.find((project) => project.id === home.id)?.openTasks,
+			];
+		};
+		// Subtasks are not counted: Inbox 3 and Home 5 before the Move.
+		expect(await homeCounts()).toEqual([3, 5]);
 
 		const moved = await expectDetail(
 			await patch(origin, `/tasks/${parent.id}?date=2026-11-22`, auth, {
@@ -607,6 +621,7 @@ test("REQ-002 AC-12 Move moves subtasks", async () => {
 				[ids, home.id, bills.id],
 			),
 		).toEqual([{ n: 3 }]);
+		expect(await homeCounts()).toEqual([2, 6]);
 
 		const refused = await patch(
 			origin,
@@ -633,6 +648,7 @@ test("REQ-002 AC-12 Move moves subtasks", async () => {
 				[ids],
 			),
 		).toEqual([{ n: 3 }]);
+		expect(await homeCounts()).toEqual([3, 5]);
 	});
 });
 
@@ -837,8 +853,9 @@ test("12 concurrent creates of Work/work give one project", async () => {
 			),
 		);
 
-		const statuses = responses.map((response) => response.status).sort();
-		expect(statuses).toEqual([...Array(11).fill(409), 201]);
+		const statuses = responses.map((response) => response.status);
+		expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+		expect(statuses.filter((status) => status === 409)).toHaveLength(11);
 		for (const response of responses) {
 			if (response.status === 201) {
 				await expectProject(response, 201);
@@ -870,8 +887,9 @@ test("12 concurrent creates at 499 projects give 500", async () => {
 			),
 		);
 
-		const statuses = responses.map((response) => response.status).sort();
-		expect(statuses).toEqual([...Array(11).fill(409), 201]);
+		const statuses = responses.map((response) => response.status);
+		expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+		expect(statuses.filter((status) => status === 409)).toHaveLength(11);
 		for (const response of responses) {
 			if (response.status === 201) {
 				await expectProject(response, 201);
@@ -908,8 +926,9 @@ test("12 concurrent section creates at 199 give 200", async () => {
 			),
 		);
 
-		const statuses = responses.map((response) => response.status).sort();
-		expect(statuses).toEqual([...Array(11).fill(409), 201]);
+		const statuses = responses.map((response) => response.status);
+		expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+		expect(statuses.filter((status) => status === 409)).toHaveLength(11);
 		for (const response of responses) {
 			if (response.status === 201) {
 				await expectSection(response, 201);
@@ -1174,16 +1193,16 @@ const labelsAdvisoryLock: Lock = {
 };
 
 /**
- * Holds `lock`, sends both requests, polls until both wait on a lock, releases it and awaits
- * both replies. A request that finishes without waiting (by design) ends the poll at its
- * deadline; the round then still checks the allowed outcomes, and `synced` tells the test.
+ * Holds `lock`, sends both requests, polls until exactly the two request backends are
+ * blocked by the barrier, releases the lock and awaits both replies. A round in which the two
+ * requests did not both reach the lock within 3 s fails, after the lock is released.
  */
 async function raceRound(
 	barrier: Barrier,
 	lock: Lock,
 	startFirst: () => Promise<Response>,
 	startSecond: () => Promise<Response>,
-): Promise<{ first: Response; second: Response; synced: boolean }> {
+): Promise<{ first: Response; second: Response }> {
 	await lock.acquire(barrier.client);
 	const pending = [startFirst(), startSecond()] as const;
 	let synced = false;
@@ -1191,7 +1210,7 @@ async function raceRound(
 		const deadline = Date.now() + 3_000;
 		for (;;) {
 			const { rows } = await barrier.watcher.query(
-				"select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database() and pid <> $1",
+				"select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
 				[barrier.pid],
 			);
 			if ((rows[0] as { n: number }).n >= 2) {
@@ -1207,7 +1226,8 @@ async function raceRound(
 		await lock.release(barrier.client);
 	}
 	const [first, second] = await Promise.all(pending);
-	return { first, second, synced };
+	expect(synced, "both requests reached the lock").toBe(true);
+	return { first, second };
 }
 
 function recordRounds(counts: Record<string, number>): void {
@@ -1250,7 +1270,6 @@ test("delete project vs complete of its recurring task over 20 rounds leaves no 
 		const counts = {
 			"complete first (200)": 0,
 			"delete first (404)": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1279,7 +1298,6 @@ test("delete project vs complete of its recurring task over 20 rounds leaves no 
 					counts["delete first (404)"] += 1;
 					await expectNotFound(raced.first);
 				}
-				if (!raced.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
@@ -1293,7 +1311,6 @@ test("REQ-002 mixed PATCH {title, projectId:Q} vs delete of Q, 20 rounds: the ou
 		const counts = {
 			"PATCH first (200)": 0,
 			"delete first (400)": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1344,7 +1361,6 @@ test("REQ-002 mixed PATCH {title, projectId:Q} vs delete of Q, 20 rounds: the ou
 						},
 					]);
 				}
-				if (!raced.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
@@ -1358,7 +1374,6 @@ test("REQ-002 mixed PATCH {title, projectId:Q} vs delete of the source P, 20 rou
 		const counts = {
 			"PATCH first (200)": 0,
 			"delete first (404)": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1405,7 +1420,6 @@ test("REQ-002 mixed PATCH {title, projectId:Q} vs delete of the source P, 20 rou
 						},
 					]);
 				}
-				if (!raced.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
@@ -1424,7 +1438,6 @@ test("REQ-002 section delete vs POST /tasks and vs a Move into it, 20 rounds: th
 			"delete first on create (400)": 0,
 			"Move first (200, deleted with section)": 0,
 			"delete first on Move (400)": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1467,8 +1480,6 @@ test("REQ-002 section delete vs POST /tasks and vs a Move into it, 20 rounds: th
 						),
 					).toEqual([{ n: 0 }]);
 				}
-				if (!created.synced) counts.unsynced += 1;
-
 				const home = await createProject(api, { name: `M${round}` });
 				const target = await createSection(api, home.id, "Bills");
 				const task = await createTask(api, {
@@ -1513,7 +1524,6 @@ test("REQ-002 section delete vs POST /tasks and vs a Move into it, 20 rounds: th
 						},
 					]);
 				}
-				if (!moved.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
@@ -1527,7 +1537,6 @@ test("REQ-002 label delete vs complete of a recurring task with the label, 20 ro
 		const counts = {
 			"label kept on next": 0,
 			"label gone from next": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1561,7 +1570,6 @@ test("REQ-002 label delete vs complete of a recurring task with the label, 20 ro
 						{ id: label.id, name, color: expect.any(String) },
 					]);
 				}
-				if (!raced.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
@@ -1575,7 +1583,6 @@ test("REQ-003 AC-13 uncomplete of a completed recurring task vs delete of its pr
 		const counts = {
 			"uncomplete first (200)": 0,
 			"delete first (404)": 0,
-			unsynced: 0,
 		};
 		await withBarrier(databaseUrl, async (barrier) => {
 			for (let round = 1; round <= ROUNDS; round += 1) {
@@ -1608,7 +1615,6 @@ test("REQ-003 AC-13 uncomplete of a completed recurring task vs delete of its pr
 					counts["delete first (404)"] += 1;
 					await expectNotFound(raced.first);
 				}
-				if (!raced.synced) counts.unsynced += 1;
 			}
 		});
 		recordRounds(counts);
