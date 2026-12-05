@@ -122,6 +122,43 @@ test("REQ-005 AC-22 segments paint in their styles", () => {
 	}
 });
 
+test("REQ-005 AC-22 #Home is highlighted with the red marker; #Nowhere and a colourless project segment are plain", () => {
+	const { container } = renderView({
+		text: "Buy #Home #Nowhere #Work",
+		segments: [
+			{ text: "Buy ", kind: null },
+			{ text: "#Home", kind: "project", color: "red" },
+			{ text: " #Nowhere ", kind: null },
+			{ text: "#Work", kind: "project" },
+		],
+	});
+	const mirror = mirrorOf(container);
+	const projects = Array.from(
+		mirror.querySelectorAll<HTMLElement>('span[data-kind="project"]'),
+	);
+	expect(projects).toHaveLength(1);
+	expect(projects[0]?.dataset.color).toBe("red");
+	expect(projects[0]?.textContent).toBe("#Home");
+	const marker = projects[0]?.querySelector<HTMLElement>(
+		'span[aria-hidden="true"][data-color="red"]',
+	);
+	expect(marker).not.toBeNull();
+	expect(mirror.textContent).toBe("Buy #Home #Nowhere #Work");
+});
+
+test("REQ-005 AC-23 the chip Home has the marker", () => {
+	renderView({
+		chips: [{ kind: "project", text: "Home", color: "red" }],
+	});
+	const list = screen.getByRole("list", { name: "Understood as" });
+	const chip = list.querySelector<HTMLElement>('li[data-kind="project"]');
+	expect(chip?.dataset.color).toBe("red");
+	expect(chip?.textContent).toBe("Home");
+	expect(
+		chip?.querySelector('span[aria-hidden="true"][data-color="red"]'),
+	).not.toBeNull();
+});
+
 test("REQ-005 AC-23 chips in order", () => {
 	renderView(fromFixture(m6Fixture));
 	const list = screen.getByRole("list", { name: "Understood as" });
