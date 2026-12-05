@@ -115,6 +115,22 @@ function mirrorContent(
 		const { kind } = segment;
 		if (kind === "project" && segment.color !== undefined) {
 			const colours = highlightStyle(kind);
+			const { color } = segment;
+			// Out of the flow: the mirror text keeps the width of the textarea's.
+			const marker = (anchor: React.CSSProperties) => (
+				<span
+					aria-hidden="true"
+					style={{
+						position: "absolute",
+						top: "50%",
+						display: "flex",
+						...anchor,
+					}}
+				>
+					<ProjectMarker color={color} />
+				</span>
+			);
+			const hashed = segment.text.startsWith("#");
 			return (
 				<span
 					// biome-ignore lint/suspicious/noArrayIndexKey: segments have no id
@@ -130,21 +146,24 @@ function mirrorContent(
 						WebkitBoxDecorationBreak: "clone",
 					}}
 				>
-					{/* Out of the flow: the mirror text keeps the width of the textarea's. */}
-					<span
-						aria-hidden="true"
-						style={{
-							position: "absolute",
-							right: "100%",
-							top: "50%",
-							marginRight: theme.space.chipBlock,
-							transform: "translateY(-50%)",
-							display: "flex",
-						}}
-					>
-						<ProjectMarker color={segment.color} />
-					</span>
-					{segment.text}
+					{hashed ? (
+						<>
+							{/* The # keeps its width but is not drawn; the marker takes its place. */}
+							<span style={{ color: "transparent", position: "relative" }}>
+								{marker({
+									left: "50%",
+									transform: "translate(-50%, -50%)",
+								})}
+								#
+							</span>
+							{segment.text.slice(1)}
+						</>
+					) : (
+						<>
+							{marker({ left: 0, transform: "translateY(-50%)" })}
+							{segment.text}
+						</>
+					)}
 				</span>
 			);
 		}
