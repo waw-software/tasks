@@ -199,9 +199,11 @@ test("REQ-002 AC-07 sections with counts, No section last, Add section adds one"
 	const homeHeading = screen.getByRole("heading", { name: "Home", level: 2 });
 	const marker =
 		homeHeading.parentElement?.querySelector<HTMLElement>("[data-color='red']");
-	expect(marker?.style.background).toBe("rgb(212, 33, 61)");
+	expect(marker).not.toBeNull();
+	if (marker === null || marker === undefined) return;
+	expect(marker.style.background).toBe("rgb(212, 33, 61)");
 	expect(
-		marker?.compareDocumentPosition(homeHeading) &
+		marker.compareDocumentPosition(homeHeading) &
 			Node.DOCUMENT_POSITION_FOLLOWING,
 	).toBeTruthy();
 	expect(sectionRows()).toEqual(["Bills2", "Repairs2", "Nosection1"]);
