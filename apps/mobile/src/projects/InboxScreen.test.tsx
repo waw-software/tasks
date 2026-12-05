@@ -75,10 +75,10 @@ function fakes(
 		Promise<ConnectResult<TaskView>>,
 		[string, boolean, string?]
 	>(async () => completed);
-	const move: Fakes["move"] = jest.fn(async () => ({
-		ok: true,
-		value: payRentInHome,
-	}));
+	const move = jest.fn<
+		ReturnType<ProjectsBridge["move"]>,
+		Parameters<ProjectsBridge["move"]>
+	>(async () => ({ ok: true, value: payRentInHome }));
 	const sections = async (after: string | null) => {
 		const page = after === null ? sectionPages[0] : sectionPages[1];
 		if (!page) throw new Error("fixture changed");

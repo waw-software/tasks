@@ -58,16 +58,29 @@ function fakes(
 	view: Reply<ProjectTasksView> = { ok: true, value: homeTasksFixture },
 	extra: Partial<ProjectScreenProps> = {},
 ): Fakes {
-	const load: Fakes["load"] = jest.fn(async () => view);
-	const createSection: Fakes["createSection"] = jest.fn(async () => sectionOk);
-	const renameSection: Fakes["renameSection"] = jest.fn(async () => sectionOk);
-	const removeSection: Fakes["removeSection"] = jest.fn(async () => goneOk);
-	const update: Fakes["update"] = jest.fn(async () => ({
-		ok: true,
-		value: homeTasksFixture.project as unknown as ProjectView,
-	}));
-	const setCompleted: Fakes["setCompleted"] = jest.fn(async () => ({
-		ok: true,
+	const load = jest.fn<Promise<Reply<ProjectTasksView>>, [string]>(
+		async () => view,
+	);
+	const createSection = jest.fn<Promise<Reply<SectionView>>, [string, string]>(
+		async () => sectionOk,
+	);
+	const renameSection = jest.fn<Promise<Reply<SectionView>>, [string, string]>(
+		async () => sectionOk,
+	);
+	const removeSection = jest.fn<Promise<Reply<null>>, [string]>(
+		async () => goneOk,
+	);
+	const update = jest.fn<Promise<Reply<ProjectView>>, [string, unknown]>(
+		async () => ({
+			ok: true as const,
+			value: homeTasksFixture.project as unknown as ProjectView,
+		}),
+	);
+	const setCompleted = jest.fn<
+		Promise<Reply<TaskView>>,
+		[string, boolean, string?]
+	>(async () => ({
+		ok: true as const,
 		value: homeTasksFixture.tasks[0] as TaskView,
 	}));
 	const id = view.ok === true ? view.value.project.id : (homeRef.id as string);
