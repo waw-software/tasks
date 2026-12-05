@@ -187,15 +187,12 @@ export function EditProjectScreen(
 					onValueChange={setName}
 					{...(nameError !== undefined && { errorText: nameError })}
 				/>
-				<View style={styles.colorField}>
-					<Text style={styles.fieldLabel}>Color</Text>
-					<ColorSwatchPicker
-						label="Project color"
-						palette="project"
-						value={color}
-						onValueChange={setColor}
-					/>
-				</View>
+				<ColorSwatchPicker
+					label="Color"
+					palette="project"
+					value={color}
+					onValueChange={setColor}
+				/>
 				<OptionList
 					label="Inside another project"
 					mode="single"
@@ -203,30 +200,42 @@ export function EditProjectScreen(
 					value={parentId}
 					onValueChange={setParentId}
 				/>
-				<Checkbox
-					label="Pin to the top of Browse"
-					checked={pinned}
-					onCheckedChange={setPinned}
-				/>
+				<View style={styles.pinRow}>
+					<Checkbox
+						label="Pin to the top of Browse"
+						checked={pinned}
+						onCheckedChange={setPinned}
+					/>
+					<Pressable
+						accessible={false}
+						importantForAccessibility="no-hide-descendants"
+						onPress={() => setPinned(!pinned)}
+						style={styles.pinText}
+					>
+						<Text style={styles.pinLabel}>Pin to the top of Browse</Text>
+					</Pressable>
+				</View>
 				{failed !== null && <Text style={styles.error}>{failed}</Text>}
 				{project !== null && (
 					<View style={styles.bottom}>
-						<Button
-							variant="secondary"
-							label="Archive"
-							fullWidth
-							disabled={pending}
-							onPress={() =>
-								void send(() =>
-									p.projects.update(project.id, { archived: true }),
-								)
-							}
-						/>
+						<View style={styles.half}>
+							<Button
+								variant="secondary"
+								label="Archive"
+								fullWidth
+								disabled={pending}
+								onPress={() =>
+									void send(() =>
+										p.projects.update(project.id, { archived: true }),
+									)
+								}
+							/>
+						</View>
 						<Pressable
 							accessibilityRole="button"
 							accessibilityLabel="Delete project"
 							onPress={() => p.onDeletingChange(true)}
-							style={styles.delete}
+							style={[styles.half, styles.delete]}
 						>
 							<Text style={styles.deleteText}>Delete project</Text>
 						</Pressable>
@@ -301,15 +310,31 @@ const styles = StyleSheet.create({
 		fontSize: theme.type.meta,
 		color: theme.color["accent-text"],
 	},
-	bottom: { gap: 8, marginTop: 8 },
-	delete: {
+	pinRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+	pinText: {
+		flex: 1,
 		minHeight: theme.size.touchTarget,
-		alignItems: "center",
 		justifyContent: "center",
 	},
+	pinLabel: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMax,
+		color: theme.color.ink,
+	},
+	bottom: { flexDirection: "row", gap: 12, marginTop: 8 },
+	half: { flex: 1 },
+	delete: {
+		minHeight: theme.size.mobilePrimary,
+		alignItems: "center",
+		justifyContent: "center",
+		borderWidth: theme.size.controlBorder,
+		borderColor: theme.color["border-strong"],
+		borderRadius: theme.radius.primary,
+		backgroundColor: theme.color.bg,
+	},
 	deleteText: {
-		fontFamily: fontFamilies.bodyMedium,
-		fontSize: theme.type.bodyMin,
-		color: theme.project.red,
+		fontFamily: fontFamilies.bodySemibold,
+		fontSize: theme.type.bodyMax,
+		color: theme.color["accent-text"],
 	},
 });

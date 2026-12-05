@@ -328,7 +328,7 @@ test("REQ-002 the screen shows the summary card Home · 5 tasks, Name, Color, In
 	expect(screen.getByText("Home")).toBeOnTheScreen();
 	expect(screen.getByText("5 tasks")).toBeOnTheScreen();
 	expect(screen.getByLabelText("Name")).toBeOnTheScreen();
-	expect(screen.getByText("Color")).toBeOnTheScreen();
+	expect(screen.getByText("Color · Red")).toBeOnTheScreen();
 	expect(screen.getByText("Inside another project")).toBeOnTheScreen();
 	expect(
 		screen.getByRole("checkbox", { name: "Pin to the top of Browse" }),
