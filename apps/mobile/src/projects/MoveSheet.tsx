@@ -69,6 +69,7 @@ export function MoveSheet(p: MoveSheetProps): React.JSX.Element {
 	const [failed, setFailed] = useState(false);
 	const pendingRef = useRef(false);
 	const mounted = useRef(true);
+	const opening = useRef(0);
 
 	useEffect(() => {
 		mounted.current = true;
@@ -78,9 +79,17 @@ export function MoveSheet(p: MoveSheetProps): React.JSX.Element {
 	}, []);
 
 	useEffect(() => {
+		// A new opening, or a close, ends whatever move the last opening started.
+		opening.current += 1;
+		pendingRef.current = false;
+		setPending(false);
+		setFailed(false);
 		if (!p.open) return;
 		loader.start();
-		return () => loader.cancel();
+		return () => {
+			opening.current += 1;
+			loader.cancel();
+		};
 	}, [p.open, loader]);
 
 	const list = p.list ?? EMPTY_LIST;
@@ -126,6 +135,7 @@ export function MoveSheet(p: MoveSheetProps): React.JSX.Element {
 			p.onClose();
 			return;
 		}
+		const startedIn = opening.current;
 		pendingRef.current = true;
 		setPending(true);
 		setFailed(false);
@@ -135,8 +145,8 @@ export function MoveSheet(p: MoveSheetProps): React.JSX.Element {
 		} catch {
 			result = { ok: false, error: "unreachable" };
 		}
+		if (!mounted.current || opening.current !== startedIn) return;
 		pendingRef.current = false;
-		if (!mounted.current) return;
 		setPending(false);
 		if (result.ok) {
 			p.onClose();
