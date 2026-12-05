@@ -43,6 +43,8 @@ export type TodayScreenProps = {
 	detail?: { bridge: TaskDetailBridge; today(): string };
 	/** With it, the detail shows the breadcrumb and the Move item. */
 	move?: TodayMove;
+	/** Rows show their project; only the app shell, which lists projects, sets it. */
+	projectMarkers?: boolean;
 };
 
 export type QuickAddHostProps = {
@@ -108,6 +110,7 @@ export function TodayScreen({
 	quickAdd,
 	detail,
 	move,
+	projectMarkers,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -152,6 +155,7 @@ export function TodayScreen({
 			onShowCompleted={setShowCompleted}
 			onToggle={toggle}
 			onRetry={refresh}
+			{...(projectMarkers ? { projectMarkers } : {})}
 			{...(detail ? { onOpen: setOpenId, openId } : {})}
 		/>
 	);

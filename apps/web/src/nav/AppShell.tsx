@@ -188,6 +188,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		<TodayScreen
 			tasks={nav.tasks}
 			onUnauthorized={p.onUnauthorized}
+			projectMarkers
 			{...(p.quickAdd
 				? {
 						quickAdd: {

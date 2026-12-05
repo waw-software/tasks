@@ -148,6 +148,7 @@ function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				projectMarkers
 				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
 			/>
 		</Shell>
