@@ -457,7 +457,7 @@ describe("Gallery", () => {
 
 		expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
 		expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(
-			"3",
+			/^Inbox\s*3$/,
 		);
 		const rows = screen.getAllByTestId(/^project-(row|subrow)$/);
 		expect(
