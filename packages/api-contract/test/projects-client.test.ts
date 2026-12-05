@@ -152,6 +152,40 @@ describe("projects decoders", () => {
 		expect("x" in (hostile ?? {})).toBe(false);
 	});
 
+	it("decodeProjectTasks keeps each section's tasks count", () => {
+		const sections = [
+			{ ...SECTION, tasks: 0 },
+			{ ...SECTION, id: ID, name: "Repairs", tasks: 3 },
+		];
+
+		expect(
+			decodeProjectTasks({ ...PROJECT_TASKS, sections })?.sections,
+		).toStrictEqual(sections);
+	});
+
+	it("refuses a section without tasks or with a negative count", () => {
+		for (const bad of [{}, { tasks: -1 }, { tasks: 1.5 }, { tasks: "3" }]) {
+			expect(
+				decodeProjectTasks({
+					...PROJECT_TASKS,
+					sections: [{ ...SECTION, ...bad }],
+				}),
+			).toBeNull();
+			expect(
+				decodeProjectTasks({
+					...PROJECT_TASKS,
+					sections: [
+						{ ...SECTION, tasks: 2 },
+						{ ...SECTION, ...bad },
+					],
+				}),
+			).toBeNull();
+		}
+		expect(
+			decodeSectionPage({ sections: [SECTION], next: null }),
+		).toStrictEqual({ sections: [SECTION], next: null });
+	});
+
 	it.each<[string, Record<string, unknown>]>([
 		["colour pink", { color: "pink" }],
 		["colour Blue", { color: "Blue" }],

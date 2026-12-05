@@ -249,6 +249,60 @@ describe("task lists", () => {
 			expect("description" in task).toBe(false);
 	});
 
+	it("REQ-002 AC-07 listProjectTasks counts each section's live top-level tasks, open and completed, not subtasks or deleted tasks", async () => {
+		const { db, statements } = sqlDb((s) => {
+			const kind = kindOf(s.text);
+			if (kind === "project") return [HOME];
+			if (kind === "sections")
+				return [
+					{
+						id: SA,
+						projectId: PA,
+						name: "Bills",
+						createdAt: "2026-12-01T11:00:00.000Z",
+						tasks: "3",
+					},
+					{
+						id: SB,
+						projectId: PA,
+						name: "Repairs",
+						createdAt: "2026-12-01T12:00:00.000Z",
+						tasks: 0,
+					},
+				];
+			if (kind === "counts") return [{ open: 0, completed: 0 }];
+			return [];
+		});
+
+		const result = await listProjectTasks(db, PA);
+
+		if (result === null) throw new Error("expected a project");
+		expect(result.sections).toEqual([
+			{
+				id: SA,
+				projectId: PA,
+				name: "Bills",
+				createdAt: "2026-12-01T11:00:00.000Z",
+				tasks: 3,
+			},
+			{
+				id: SB,
+				projectId: PA,
+				name: "Repairs",
+				createdAt: "2026-12-01T12:00:00.000Z",
+				tasks: 0,
+			},
+		]);
+
+		const sections = statements.find((s) => kindOf(s.text) === "sections");
+		if (!sections) throw new Error("the sections statement is missing");
+		expect(sections.text).toMatch(/"parent_id" is null/);
+		expect(sections.text).toMatch(/"deleted_at" is null/);
+		expect(sections.text).toMatch(/"section_id"/);
+		expect(sections.text).not.toMatch(/"completed_at"/);
+		expect(sections.text).toMatch(/count\(/);
+	});
+
 	it("REQ-002 AC-07 listProjectTasks: null for a deleted project; an archived one is listed", async () => {
 		const gone = sqlDb(() => []);
 		expect(await listProjectTasks(gone.db, PA)).toBeNull();

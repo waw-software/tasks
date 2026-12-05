@@ -90,7 +90,7 @@ interface SectionPage {
 
 interface ProjectTasks {
 	project: Project;
-	sections: Section[];
+	sections: (Section & { tasks: number })[];
 	tasks: Task[];
 	count: number;
 	completed: { tasks: Task[]; count: number };
@@ -746,6 +746,58 @@ test("REQ-002 cascade counts", async () => {
 			oldDone,
 		]) {
 			await expectNotFound(await get(origin, `/tasks/${task.id}`, auth));
+		}
+	});
+});
+
+test("REQ-002 AC-07 section 'Bills' with 2 open tasks (one with a subtask), 1 completed and 1 deleted task reports tasks 3, and DELETE /sections/:id then removes exactly those 3 (GET /tasks/:id 404)", async () => {
+	await withApi(async (api) => {
+		const { origin, auth } = api;
+		const home = await createProject(api, { name: "Home" });
+		const bills = await createSection(api, home.id, "Bills");
+		const repairs = await createSection(api, home.id, "Repairs");
+		const inBills = { projectId: home.id, sectionId: bills.id };
+
+		const open = [
+			await createTask(api, { ...inBills, title: "Open 1" }),
+			await createTask(api, { ...inBills, title: "Open 2" }),
+		];
+		const subtask = await createTask(api, {
+			title: "Sub 1",
+			parentId: open[0]?.id,
+		});
+		const finished = await createTask(api, { ...inBills, title: "Finished" });
+		await expectCompleted(await completeOn(api, finished.id, "2026-11-22"));
+		const removed = await createTask(api, { ...inBills, title: "Removed" });
+		expect((await del(origin, `/tasks/${removed.id}`, auth)).status).toBe(204);
+		const elsewhere = await createTask(api, {
+			projectId: home.id,
+			sectionId: repairs.id,
+			title: "In Repairs",
+		});
+		const loose = await createTask(api, {
+			projectId: home.id,
+			title: "No section",
+		});
+
+		const view = await expectBody<ProjectTasks>(
+			"ProjectTasksSchema",
+			await get(origin, `/projects/${home.id}/tasks`, auth),
+			200,
+		);
+		expect(view.sections.map((s) => [s.name, s.tasks])).toEqual([
+			["Bills", 3],
+			["Repairs", 1],
+		]);
+
+		expect((await del(origin, `/sections/${bills.id}`, auth)).status).toBe(204);
+
+		for (const task of [...open, finished, subtask]) {
+			await expectNotFound(await get(origin, `/tasks/${task.id}`, auth));
+		}
+		await expectNotFound(await get(origin, `/tasks/${removed.id}`, auth));
+		for (const task of [elsewhere, loose]) {
+			expect((await get(origin, `/tasks/${task.id}`, auth)).status).toBe(200);
 		}
 	});
 });
