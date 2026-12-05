@@ -52,10 +52,12 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function dialog(
+// Renders open and, unless `flush` is false, lets the first cascade reply land.
+async function dialog(
 	bridge: {
 		cascade?: () => Promise<ConnectResult<CascadeCountsView>>;
 		remove?: () => Promise<ConnectResult<null>>;
+		flush?: boolean;
 	} = {},
 ) {
 	const cascade = vi.fn(bridge.cascade ?? (async () => ok(COUNTS)));
@@ -72,6 +74,7 @@ function dialog(
 	const view = render(<DeleteProjectDialog {...props} />);
 	const setOpen = (open: boolean) =>
 		view.rerender(<DeleteProjectDialog {...props} open={open} />);
+	if (bridge.flush !== false) await act(async () => {});
 	return { props, cascade, remove, setOpen };
 }
 
@@ -88,7 +91,10 @@ function deleteButton(): HTMLButtonElement {
 describe("DeleteProjectDialog", () => {
 	test("REQ-002 the confirm fetches cascade counts on open: Delete is disabled while loading; {7,3,1} shows the Q1 copy; a failed load shows Retry and keeps Delete disabled", async () => {
 		const pending = deferred<ConnectResult<CascadeCountsView>>();
-		const { cascade } = dialog({ cascade: () => pending.promise });
+		const { cascade } = await dialog({
+			cascade: () => pending.promise,
+			flush: false,
+		});
 		expect(cascade).toHaveBeenCalledTimes(1);
 		expect(cascade).toHaveBeenCalledWith(HOME.id);
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
@@ -111,7 +117,7 @@ describe("DeleteProjectDialog", () => {
 
 	test("a failed cascade load shows the alert and Retry, Delete stays disabled, and Retry loads again", async () => {
 		let attempt = 0;
-		const { cascade } = dialog({
+		const { cascade } = await dialog({
 			cascade: async () => {
 				attempt += 1;
 				return attempt === 1 ? fail("unreachable") : ok(COUNTS);
@@ -133,12 +139,14 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("an unauthorized cascade load calls onUnauthorized", async () => {
-		const { props } = dialog({ cascade: async () => fail("unauthorized") });
+		const { props } = await dialog({
+			cascade: async () => fail("unauthorized"),
+		});
 		expect(props.onUnauthorized).toHaveBeenCalledTimes(1);
 	});
 
 	test("confirming deletes and navigates to Today", async () => {
-		const { props, remove } = dialog();
+		const { props, remove } = await dialog();
 		await click(deleteButton());
 		expect(remove).toHaveBeenCalledTimes(1);
 		expect(remove).toHaveBeenCalledWith(HOME.id);
@@ -148,7 +156,7 @@ describe("DeleteProjectDialog", () => {
 
 	test("Delete is disabled while the remove is pending", async () => {
 		const pending = deferred<ConnectResult<null>>();
-		const { props, remove } = dialog({ remove: () => pending.promise });
+		const { props, remove } = await dialog({ remove: () => pending.promise });
 		await click(deleteButton());
 		expect(deleteButton().disabled).toBe(true);
 		expect(remove).toHaveBeenCalledTimes(1);
@@ -159,7 +167,7 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("an unreachable remove keeps the dialog open with the alert and Delete enabled again", async () => {
-		const { props } = dialog({ remove: async () => fail("unreachable") });
+		const { props } = await dialog({ remove: async () => fail("unreachable") });
 		await click(deleteButton());
 		expect(screen.getByRole("alert").textContent).toBe(SAVE_ERROR);
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
@@ -170,7 +178,7 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("a not-found remove keeps the dialog open with the alert and Delete enabled again", async () => {
-		const { props } = dialog({ remove: async () => fail("not-found") });
+		const { props } = await dialog({ remove: async () => fail("not-found") });
 		await click(deleteButton());
 		expect(screen.getByRole("alert").textContent).toBe(SAVE_ERROR);
 		expect(props.onDeleted).not.toHaveBeenCalled();
@@ -178,14 +186,18 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("an unauthorized remove calls onUnauthorized and not onDeleted", async () => {
-		const { props } = dialog({ remove: async () => fail("unauthorized") });
+		const { props } = await dialog({
+			remove: async () => fail("unauthorized"),
+		});
 		await click(deleteButton());
 		expect(props.onUnauthorized).toHaveBeenCalledTimes(1);
 		expect(props.onDeleted).not.toHaveBeenCalled();
 	});
 
 	test("after an unreachable remove, Delete again removes the same id", async () => {
-		const { remove } = dialog({ remove: async () => fail("unreachable") });
+		const { remove } = await dialog({
+			remove: async () => fail("unreachable"),
+		});
 		await click(deleteButton());
 		await click(deleteButton());
 		expect(remove).toHaveBeenCalledTimes(2);
@@ -194,7 +206,7 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("after a failed remove, Cancel calls onCancel", async () => {
-		const { props } = dialog({ remove: async () => fail("unreachable") });
+		const { props } = await dialog({ remove: async () => fail("unreachable") });
 		await click(deleteButton());
 		await click(screen.getByRole("button", { name: "Cancel" }));
 		expect(props.onCancel).toHaveBeenCalledTimes(1);
@@ -204,9 +216,10 @@ describe("DeleteProjectDialog", () => {
 	test("a cascade reply that lands after the dialog closed is dropped, and reopening loads again", async () => {
 		const first = deferred<ConnectResult<CascadeCountsView>>();
 		const replies = [first.promise, Promise.resolve(ok(COUNTS))];
-		const { props, cascade, setOpen } = dialog({
+		const { props, cascade, setOpen } = await dialog({
 			cascade: () =>
 				replies.shift() as Promise<ConnectResult<CascadeCountsView>>,
+			flush: false,
 		});
 		await act(async () => {
 			setOpen(false);
@@ -236,7 +249,7 @@ describe("DeleteProjectDialog", () => {
 
 	test("a remove reply that lands after the dialog closed does not call onDeleted", async () => {
 		const pending = deferred<ConnectResult<null>>();
-		const { props, setOpen } = dialog({ remove: () => pending.promise });
+		const { props, setOpen } = await dialog({ remove: () => pending.promise });
 		await click(deleteButton());
 		await act(async () => {
 			setOpen(false);
@@ -248,7 +261,7 @@ describe("DeleteProjectDialog", () => {
 	});
 
 	test("Cancel calls onCancel and deletes nothing", async () => {
-		const { props, remove } = dialog();
+		const { props, remove } = await dialog();
 		await click(screen.getByRole("button", { name: "Cancel" }));
 		expect(props.onCancel).toHaveBeenCalledTimes(1);
 		expect(remove).not.toHaveBeenCalled();
