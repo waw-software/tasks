@@ -6,6 +6,7 @@ import {
 	type HealthResponse,
 	needsServerUpdate,
 	type PairingBridge,
+	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
 	type WebConnectAdapter,
@@ -13,11 +14,13 @@ import {
 import { localToday } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppShell } from "../nav/AppShell.tsx";
 import { createBrowserPairing } from "../pair/browser-pairing.ts";
 import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
 import { pairingClock, usePairing } from "../pair/usePairing.ts";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import {
+	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
 } from "../today/browser-port.ts";
@@ -27,7 +30,9 @@ import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
 import { DesktopConnectView } from "./DesktopConnectView.tsx";
 import {
+	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
+	findDesktopProjects,
 	findDesktopTaskDetail,
 	type ProbeReply,
 } from "./desktop.ts";
@@ -43,6 +48,7 @@ type Screen =
 			name: "shell";
 			limited: boolean;
 			health: HealthResponse;
+			serverUrl: string;
 			signOutError?: string;
 	  };
 
@@ -60,7 +66,12 @@ function screenFor(view: ConnectionView): Screen {
 	const limited = needsServerUpdate(view.health);
 	return limited && !view.limitedAccepted
 		? { name: "update", view }
-		: { name: "shell", limited, health: view.health };
+		: {
+				name: "shell",
+				limited,
+				health: view.health,
+				serverUrl: view.serverUrl,
+			};
 }
 
 function clientToday(): string {
@@ -98,6 +109,7 @@ export type ConnectFlowProps =
 			taskDetail?: TaskDetailBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
+			projects?: ProjectsBridge | null;
 	  }
 	| {
 			adapter: WebConnectAdapter;
@@ -106,6 +118,7 @@ export type ConnectFlowProps =
 			taskDetail?: TaskDetailBridge | null;
 			quickAddRequests?: QuickAddRequests;
 			pairing?: PairingBridge | null;
+			projects?: ProjectsBridge | null;
 	  };
 
 function PairPhoneAction({
@@ -186,6 +199,17 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	});
 	const taskDetail: TaskDetailBridge | null =
 		props.taskDetail === undefined ? defaultTaskDetail : props.taskDetail;
+	const [defaultProjects] = useState<ProjectsBridge | null>(() => {
+		if ("origin" in props) {
+			return createBrowserProjectsPort(props.origin, (url, init) =>
+				window.fetch(url, init),
+			);
+		}
+		const found = findDesktopProjects(window as { wawDesktop?: unknown });
+		return found ? createDesktopProjectsAdapter(found) : null;
+	});
+	const projects: ProjectsBridge | null =
+		props.projects === undefined ? defaultProjects : props.projects;
 	const detail = useMemo(
 		() =>
 			taskDetail === null ? null : { bridge: taskDetail, today: clientToday },
@@ -286,7 +310,8 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 		return run("recheck", () => adapter.recheck(), checked);
 	}
 
-	function continueLimited(health: HealthResponse) {
+	function continueLimited(view: ConnectionView) {
+		const { health } = view;
 		// On the desktop a pending check is never superseded: the screen follows it.
 		if (desktop ? running() !== null : running() === "continue") return;
 		void run(
@@ -295,16 +320,25 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 			(result) => {
 				if (!desktop) {
 					// The saved choice is only a convenience: its failure does not keep the user out.
-					setScreen({ name: "shell", limited: true, health });
+					setScreen({
+						name: "shell",
+						limited: true,
+						health,
+						serverUrl: view.serverUrl,
+					});
 				} else if (result.ok) setScreen(screenFor(result.value));
 				else setScreen({ name: "retry", error: result.error });
 			},
 		);
 	}
 
-	function signOut(limited: boolean, health: HealthResponse) {
+	function signOut(
+		limited: boolean,
+		health: HealthResponse,
+		serverUrl: string,
+	) {
 		if (running() === "signOut") return;
-		setScreen({ name: "shell", limited, health });
+		setScreen({ name: "shell", limited, health, serverUrl });
 		if (tasks !== null) void tasks.cancelParse();
 		void run(
 			"signOut",
@@ -317,6 +351,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 								name: "shell",
 								limited,
 								health,
+								serverUrl,
 								signOutError: "Sign-out failed. Try again.",
 							},
 				);
@@ -372,7 +407,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 					health={screen.view.health}
 					pending={pending !== null}
 					onRetry={() => void checkAgain()}
-					onContinue={() => continueLimited(screen.view.health)}
+					onContinue={() => continueLimited(screen.view)}
 				/>
 			);
 		case "shell": {
@@ -382,6 +417,43 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 				today && taskDetail !== null && hasCapability("task-detail");
 			const quickAdd = today;
 			const pair = pairingPort !== null && hasCapability("quick-add");
+			if (
+				tasks !== null &&
+				today &&
+				projects !== null &&
+				hasCapability("projects")
+			) {
+				return (
+					<AppShell
+						tasks={tasks}
+						detail={detailOn ? detail : null}
+						projects={projects}
+						host={new URL(desktop ? screen.serverUrl : props.origin).host}
+						today={clientToday}
+						hasCapability={hasCapability}
+						quickAdd={
+							quickAdd
+								? {
+										requests: emitter,
+										open: emitter.emit,
+										...(desktop ? { shortcutHint: true } : {}),
+									}
+								: null
+						}
+						pairing={pair ? pairingPort : null}
+						onUnauthorized={checkAgain}
+						onSignOut={() =>
+							signOut(screen.limited, screen.health, screen.serverUrl)
+						}
+						signOutPending={pending === "signOut"}
+						{...(screen.signOutError
+							? { signOutError: screen.signOutError }
+							: {})}
+						limited={screen.limited}
+						onCheckAgain={() => void checkAgain()}
+					/>
+				);
+			}
 			return (
 				<Shell
 					limited={screen.limited}
@@ -401,7 +473,9 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 								),
 							}
 						: {})}
-					onSignOut={() => signOut(screen.limited, screen.health)}
+					onSignOut={() =>
+						signOut(screen.limited, screen.health, screen.serverUrl)
+					}
 					signOutPending={pending === "signOut"}
 					{...(screen.signOutError
 						? { signOutError: screen.signOutError }
