@@ -284,7 +284,8 @@ test("REQ-004 AC-20 desktop sidebar lists Inbox, Today, Home with its count and 
 				nav.getByRole("link", { name: "Home, 2 tasks", exact: true }),
 			).toBeVisible();
 			await expect(
-				nav.getByRole("button", {
+				// The status button follows the nav element, so it is found from the window.
+				win.getByRole("button", {
 					name: `${hostOf(origin)} · connected`,
 					exact: true,
 				}),
@@ -479,7 +480,9 @@ test("REQ-010 AC-34 desktop against connect, today, quick-add and task-detail th
 				await panel
 					.getByRole("button", { name: "Dentist", exact: true })
 					.click();
-				const titleField = panel.getByRole("textbox", {
+				// The panel is named by its title heading, which holds the field while it is
+				// edited: the panel locator stops matching, so the field is found from the window.
+				const titleField = win.getByRole("textbox", {
 					name: "Title",
 					exact: true,
 				});
