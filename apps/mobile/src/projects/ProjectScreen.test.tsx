@@ -283,6 +283,62 @@ test("REQ-002 AC-07 a failed section delete keeps the confirm open with the erro
 	expect(removeSection).toHaveBeenLastCalledWith(SECTION_IDS.bills);
 });
 
+test("REQ-002 AC-07 a failed rename followed by a failed re-read keeps the field with its text, and Save re-sends", async () => {
+	const { load, renameSection, props } = fakes();
+	renameSection.mockResolvedValue({ ok: false, error: "unreachable" });
+	const view = await render(<ProjectScreen {...props} />);
+	await screen.findByText("5 tasks");
+
+	await fireEvent.press(button("Section actions for Bills"));
+	await fireEvent.press(button("Rename"));
+	await fireEvent.changeText(field(), "Paperwork");
+	await fireEvent.press(button("Save"));
+
+	await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+	load.mockResolvedValue({ ok: false, error: "unreachable" });
+	await view.rerender(<ProjectScreen {...props} changes={1} />);
+	await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+
+	expect(await screen.findByText(SAVE_ERROR_TEXT)).toBeOnTheScreen();
+	expect(field().props.value).toBe("Paperwork");
+	expect(screen.getByRole("header", { name: "Repairs 2" })).toBeOnTheScreen();
+
+	await fireEvent.press(button("Save"));
+
+	await waitFor(() => expect(renameSection).toHaveBeenCalledTimes(2));
+	expect(renameSection).toHaveBeenLastCalledWith(
+		SECTION_IDS.bills,
+		"Paperwork",
+	);
+});
+
+test("REQ-002 AC-07 a failed section delete followed by a failed re-read keeps the confirm open and Delete re-sends", async () => {
+	const { load, removeSection, props } = fakes();
+	removeSection.mockResolvedValue({ ok: false, error: "unreachable" });
+	const view = await render(<ProjectScreen {...props} />);
+	await screen.findByText("5 tasks");
+
+	await fireEvent.press(button("Section actions for Bills"));
+	await fireEvent.press(button("Delete"));
+	await fireEvent.press(button("Delete"));
+
+	await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+	load.mockResolvedValue({ ok: false, error: "unreachable" });
+	await view.rerender(<ProjectScreen {...props} changes={1} />);
+	await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+
+	expect(await screen.findByText(SAVE_ERROR_TEXT)).toBeOnTheScreen();
+	expect(
+		screen.getByText("Delete section “Bills”? Its 4 tasks will be deleted."),
+	).toBeOnTheScreen();
+	expect(screen.getByRole("header", { name: "Repairs 2" })).toBeOnTheScreen();
+
+	await fireEvent.press(button("Delete"));
+
+	await waitFor(() => expect(removeSection).toHaveBeenCalledTimes(2));
+	expect(removeSection).toHaveBeenLastCalledWith(SECTION_IDS.bills);
+});
+
 test("REQ-002 archived project: no checkboxes, banner, Unarchive calls update {archived:false}", async () => {
 	const onOpenTask = jest.fn();
 	const onEdit = jest.fn();

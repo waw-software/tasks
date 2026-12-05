@@ -279,3 +279,60 @@ test("REQ-002 AC-12 a failed move keeps the sheet open with 'Couldn't move the t
 	await fireEvent.press(screen.getByRole("button", { name: "Garden" }));
 	expect(onMove).toHaveBeenCalledTimes(2);
 });
+
+test("REQ-002 AC-12 a move still pending when the sheet is dismissed does not affect the next opening", async () => {
+	const held: ((result: ConnectResult<unknown>) => void)[] = [];
+	const onMove = jest.fn<
+		ReturnType<MoveSheetProps["onMove"]>,
+		Parameters<MoveSheetProps["onMove"]>
+	>(
+		() =>
+			new Promise<ConnectResult<unknown>>((resolve) => {
+				held.push(resolve);
+			}),
+	);
+	const onClose = jest.fn();
+	const closing = { current: true };
+	await render(
+		<Harness
+			list={moveList}
+			sections={immediateSections()}
+			current={INBOX_PLACE}
+			onMove={onMove}
+			onClose={onClose}
+			closing={closing}
+		/>,
+	);
+	await screen.findByRole("button", { name: "Bills" });
+
+	// Part 1: a move that succeeds after the sheet was dismissed and reopened.
+	await fireEvent.press(screen.getByRole("button", { name: "Home" }));
+	expect(onMove).toHaveBeenCalledTimes(1);
+	await fireEvent.press(screen.getByRole("button", { name: "Close sheet" }));
+	expect(onClose).toHaveBeenCalledTimes(1);
+
+	await fireEvent.press(screen.getByRole("button", { name: "Reopen" }));
+	await screen.findByRole("button", { name: "Bills" });
+	expect(screen.getByRole("button", { name: "Work" })).toBeEnabled();
+
+	await act(async () => {
+		held[0]?.({ ok: true, value: null });
+	});
+	expect(onClose).toHaveBeenCalledTimes(1);
+	expect(screen.getByText("Move to")).toBeTruthy();
+
+	// Part 2: a move that fails after the sheet was dismissed and reopened.
+	await fireEvent.press(screen.getByRole("button", { name: "Garden" }));
+	expect(onMove).toHaveBeenCalledTimes(2);
+	await fireEvent.press(screen.getByRole("button", { name: "Close sheet" }));
+	expect(onClose).toHaveBeenCalledTimes(2);
+
+	await fireEvent.press(screen.getByRole("button", { name: "Reopen" }));
+	await screen.findByRole("button", { name: "Bills" });
+	await act(async () => {
+		held[1]?.({ ok: false, error: "unreachable" });
+	});
+	expect(screen.queryByText(MOVE_ERROR_TEXT)).toBeNull();
+	expect(screen.getByRole("button", { name: "Work" })).toBeEnabled();
+	expect(onClose).toHaveBeenCalledTimes(2);
+});
