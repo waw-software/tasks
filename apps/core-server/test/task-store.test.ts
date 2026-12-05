@@ -707,6 +707,7 @@ describe("task store", () => {
 			name: string;
 			stored: Record<string, unknown>;
 			projects: Rows;
+			sections?: Rows;
 			changes: TaskChanges;
 			refused: string;
 		}[] = [
@@ -747,6 +748,21 @@ describe("task store", () => {
 				changes: { sectionId: SX },
 				refused: "section-needs-project",
 			},
+			{
+				name: "section move inside an archived project",
+				stored: taskRow({ projectId: PA }),
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+				sections: [{ id: SA }],
+				changes: { sectionId: SA },
+				refused: "project-missing",
+			},
+			{
+				name: "section cleared inside an archived project",
+				stored: taskRow({ projectId: PA, sectionId: SA }),
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+				changes: { sectionId: null },
+				refused: "project-missing",
+			},
 		];
 
 		for (const c of cases) {
@@ -754,7 +770,7 @@ describe("task store", () => {
 				world({
 					rows: { [taskId]: c.stored },
 					projects: c.projects,
-					sections: [],
+					sections: c.sections ?? [],
 				}),
 			);
 
@@ -777,6 +793,30 @@ describe("task store", () => {
 				expect(check?.params).toStrictEqual([SX, PA]);
 			}
 		}
+	});
+
+	it("REQ-002 AC-12 updateTask moves a task out of an archived project to the Inbox", async () => {
+		const { db, statements } = sqlDb(
+			world({
+				rows: { [taskId]: taskRow({ projectId: PA, sectionId: SA }) },
+				projects: [projectRow({ archivedAt: "2026-12-01T11:00:00.000Z" })],
+			}),
+		);
+
+		const result = await updateTask(
+			db,
+			taskId,
+			{ projectId: null },
+			"2026-12-01",
+		);
+
+		expect(result).not.toHaveProperty("refused");
+		const main = mainUpdate(statements);
+		expect(main && setOf(main)).toMatchObject({
+			project_id: null,
+			section_id: null,
+		});
+		expect(marks(statements)).toStrictEqual(["begin", "commit"]);
 	});
 
 	it("REQ-002 AC-12 updateTask refuses projectId on a subtask", async () => {
