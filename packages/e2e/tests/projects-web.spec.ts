@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { Client } from "pg";
 import { withSetupServer } from "./support/setup.ts";
 
 const SENTENCE = "Pay rent every 1st at 9:00 p1 #Home @money";
@@ -247,6 +248,21 @@ function projectHeading(page: Page, name: string) {
 /** A sidebar link by the name its counted label starts with, whatever the count is. */
 function navLink(page: Page, name: string): Locator {
 	return sidebar(page).locator(`a[aria-label^="${name},"]`);
+}
+
+/** Runs one statement on its own connection; seeds only, never the behaviour under test. */
+async function sql(
+	databaseUrl: string,
+	text: string,
+	params: unknown[] = [],
+): Promise<void> {
+	const client = new Client({ connectionString: databaseUrl });
+	await client.connect();
+	try {
+		await client.query(text, params);
+	} finally {
+		await client.end();
+	}
 }
 
 /** The HTTP status of a GET as the owner. */
@@ -1138,7 +1154,7 @@ test("REQ-002 AC-15 Today rows show Home with the red marker for project tasks a
 test("REQ-002 Edit label renames money to Money, refuses calls to money, turns it blue, and deletes it from 6 tasks", async ({
 	page,
 }) => {
-	await withSetupServer(async ({ origin, setupCode }) => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
 		const token = await claim(origin, setupCode);
 		// The server gives the hues in order: money is green, calls is blue.
 		await seedLabel(origin, token, "money");
@@ -1158,13 +1174,17 @@ test("REQ-002 Edit label renames money to Money, refuses calls to money, turns i
 		});
 		await api(origin, token, "POST", `/tasks/${done}/complete`);
 		ids.push(done);
-		ids.push(
-			await seedTask(origin, token, {
-				title: "Sub",
-				parentId: open,
-				labels: ["money"],
-			}),
+		// POST /tasks refuses labels on a subtask: attach the label in the database.
+		const subtask = await seedTask(origin, token, {
+			title: "Sub",
+			parentId: open,
+		});
+		await sql(
+			databaseUrl,
+			"insert into task_labels (task_id, label_id) select $1, id from labels where name = 'money'",
+			[subtask],
 		);
+		ids.push(subtask);
 		const archivedProject = await seedProject(origin, token, { name: "Old" });
 		ids.push(
 			await seedTask(origin, token, {
