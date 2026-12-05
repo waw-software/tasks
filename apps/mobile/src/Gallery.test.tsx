@@ -560,7 +560,7 @@ describe("Gallery", () => {
 		await render(<Gallery section="task-detail" onBack={jest.fn()} />);
 
 		expect(screen.getByRole("header", { name: "Pay rent" })).toBeOnTheScreen();
-		for (const name of ["Back", "More actions"]) {
+		for (const name of ["Back", "More actions", "Home / Bills"]) {
 			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
 		}
 		expect(
@@ -593,6 +593,44 @@ describe("Gallery", () => {
 		).toBeOnTheScreen();
 		expect(screen.queryByText(/Reminder/)).toBeNull();
 		expect(screen.queryByTestId("sheet-surface")).toBeNull();
+	});
+
+	it("REQ-002 AC-07 the project section shows Home, 5 tasks, Bills 2, Repairs 2, No section 1 and Add section", async () => {
+		await render(<Gallery section="project" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+		expect(screen.getByText("5 tasks")).toBeOnTheScreen();
+		expect(
+			screen
+				.getAllByRole("header", { name: /^(Bills|Repairs|No section) \d+$/ })
+				.map((header) => header.props.accessibilityLabel),
+		).toEqual(["Bills 2", "Repairs 2", "No section 1"]);
+		expect(
+			screen.getByRole("button", { name: "Add section" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-002 the archived section shows This project is archived. and Unarchive without checkboxes", async () => {
+		await render(<Gallery section="archived" onBack={jest.fn()} />);
+
+		expect(screen.getByText("This project is archived.")).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Unarchive" })).toBeOnTheScreen();
+		expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+	});
+
+	it("REQ-002 AC-12 the move-picker section shows Move to with Inbox, Home, Bills, Repairs and Current", async () => {
+		await render(<Gallery section="move-picker" onBack={jest.fn()} />);
+
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		for (const name of ["Inbox", "Home", "Bills", "Repairs"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			within(screen.getByRole("button", { name: "Inbox" })).getByText(
+				"Current",
+			),
+		).toBeOnTheScreen();
+		expect(screen.getAllByText("Current")).toHaveLength(1);
 	});
 
 	it("REQ-002 the delete-task section shows the confirm sheet over the detail", async () => {

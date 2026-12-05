@@ -321,6 +321,68 @@ describe("TaskDetailScreen", () => {
 		).toBeNull();
 	});
 
+	it("REQ-002 AC-12 the breadcrumb shows 'Home / Bills' with the red marker, 'Inbox' without one, and opens Move", async () => {
+		const onPress = jest.fn();
+		const { rerender } = await renderScreen({
+			breadcrumb: { text: "Home / Bills", color: "red", onPress },
+		});
+
+		expect(button("Home / Bills")).toBeOnTheScreen();
+		expect(
+			within(button("Home / Bills")).getByTestId("marker-red", {
+				includeHiddenElements: true,
+			}),
+		).toBeTruthy();
+		expect(order(button("Back"), button("Home / Bills"))).toBe(true);
+		expect(order(button("Home / Bills"), button("More actions"))).toBe(true);
+
+		await fireEvent.press(button("Home / Bills"));
+		expect(onPress).toHaveBeenCalledTimes(1);
+
+		await rerender({ breadcrumb: { text: "Inbox", color: null, onPress } });
+
+		expect(button("Inbox")).toBeOnTheScreen();
+		expect(
+			within(button("Inbox")).queryByTestId(/^marker-/, {
+				includeHiddenElements: true,
+			}),
+		).toBeNull();
+		expect(screen.queryByRole("button", { name: "Home / Bills" })).toBeNull();
+	});
+
+	it("REQ-002 AC-12 the Move item comes before Delete task in the … menu and calls the breadcrumb's onPress", async () => {
+		const onPress = jest.fn();
+		await renderScreen({
+			breadcrumb: { text: "Home / Bills", color: "red", onPress },
+		});
+
+		await fireEvent.press(button("More actions"));
+
+		expect(
+			screen
+				.getAllByRole("menuitem")
+				.map((item) => item.props.accessibilityLabel),
+		).toEqual(["Move", "Delete task"]);
+
+		await fireEvent.press(screen.getByRole("menuitem", { name: "Move" }));
+
+		expect(onPress).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole("menuitem")).toBeNull();
+	});
+
+	it("REQ-010 AC-34 without a breadcrumb the … menu has only Delete task", async () => {
+		await renderScreen();
+
+		await fireEvent.press(button("More actions"));
+
+		expect(
+			screen
+				.getAllByRole("menuitem")
+				.map((item) => item.props.accessibilityLabel),
+		).toEqual(["Delete task"]);
+		expect(screen.queryByRole("button", { name: /\/|Inbox/ })).toBeNull();
+	});
+
 	it("REQ-002 the delete confirm names 1 subtask, and none when there are none", async () => {
 		const element = (subtasks: number) => (
 			<DeleteTaskConfirm

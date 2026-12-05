@@ -12,7 +12,18 @@ import type {
 	ProjectsBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import type { InboxView, TaskView } from "@waw/api-contract/today";
+import type {
+	InboxView,
+	TaskDetailView,
+	TaskView,
+} from "@waw/api-contract/today";
+import {
+	homeRef,
+	moveList,
+	payRentInHome,
+	SECTION_IDS,
+	sectionPages,
+} from "../task-detail/task-detail-fixtures";
 import { FIXTURE_DATE, inboxData } from "../today/today-fixtures";
 import {
 	INBOX_EMPTY,
@@ -36,6 +47,10 @@ function listProps(props: Partial<InboxListProps> = {}): InboxListProps {
 	};
 }
 
+// The literal of MOVE_ERROR_TEXT in ./MoveSheet, which this file must not import before it exists.
+const MOVE_ERROR_TEXT =
+	"Couldn't move the task. Check the connection and try again.";
+
 const returnParcel = inboxData.tasks[1] as TaskView;
 
 type Fakes = {
@@ -43,6 +58,10 @@ type Fakes = {
 	setCompleted: jest.Mock<
 		Promise<ConnectResult<TaskView>>,
 		[string, boolean, string?]
+	>;
+	move: jest.Mock<
+		Promise<ConnectResult<TaskDetailView>>,
+		[string, { projectId: string | null; sectionId: string | null }, string]
 	>;
 	props: InboxScreenProps;
 };
@@ -56,11 +75,26 @@ function fakes(
 		Promise<ConnectResult<TaskView>>,
 		[string, boolean, string?]
 	>(async () => completed);
+	const move: Fakes["move"] = jest.fn(async () => ({
+		ok: true,
+		value: payRentInHome,
+	}));
+	const sections = async (after: string | null) => {
+		const page = after === null ? sectionPages[0] : sectionPages[1];
+		if (!page) throw new Error("fixture changed");
+		return { ok: true as const, value: page };
+	};
 	return {
 		inbox: inboxFn,
 		setCompleted,
+		move,
 		props: {
-			projects: { inbox: inboxFn } as unknown as ProjectsBridge,
+			list: moveList,
+			projects: {
+				inbox: inboxFn,
+				move,
+				sections,
+			} as unknown as ProjectsBridge,
 			tasks: { setCompleted } as unknown as TasksBridge,
 			changes: 0,
 			today: () => FIXTURE_DATE,
@@ -168,6 +202,58 @@ test("REQ-002 a failed complete shows Something went wrong and still calls onCha
 		await screen.findByText("Something went wrong. Try again."),
 	).toBeOnTheScreen();
 	expect(props.onChanged).toHaveBeenCalledTimes(1);
+});
+
+// The Inbox rows are in the order of inboxData: "Return the parcel" is the second one.
+async function pressMoveOfParcel() {
+	const moves = screen.getAllByRole("button", { name: "Move" });
+	expect(moves).toHaveLength(3);
+	await fireEvent.press(moves[1] as (typeof moves)[number]);
+}
+
+test("REQ-002 AC-12 Move on a row opens the picker; choosing Home / Bills calls move and refreshes nav", async () => {
+	const { move, props } = fakes();
+	await render(<InboxScreen {...props} />);
+	await screen.findByText("3 to sort");
+	expect(screen.queryByText("Move to")).toBeNull();
+
+	await pressMoveOfParcel();
+
+	expect(screen.getByText("Move to")).toBeOnTheScreen();
+	await fireEvent.press(await screen.findByRole("button", { name: "Bills" }));
+
+	await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+	expect(move).toHaveBeenCalledTimes(1);
+	expect(move).toHaveBeenCalledWith(
+		returnParcel.id,
+		{ projectId: homeRef.id, sectionId: SECTION_IDS.bills },
+		FIXTURE_DATE,
+	);
+	expect(screen.queryByText("Move to")).toBeNull();
+});
+
+test("REQ-002 AC-12 a failed move keeps the picker open with the error and re-sends on a second choice", async () => {
+	const { move, props } = fakes();
+	move.mockResolvedValueOnce({ ok: false, error: "unreachable" });
+	await render(<InboxScreen {...props} />);
+	await screen.findByText("3 to sort");
+	await pressMoveOfParcel();
+
+	await fireEvent.press(await screen.findByRole("button", { name: "Garden" }));
+
+	expect(await screen.findByText(MOVE_ERROR_TEXT)).toBeOnTheScreen();
+	expect(screen.getByText("Move to")).toBeOnTheScreen();
+	expect(props.onChanged).toHaveBeenCalledTimes(1);
+
+	await fireEvent.press(screen.getByRole("button", { name: "Garden" }));
+
+	await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
+	expect(move).toHaveBeenLastCalledWith(
+		returnParcel.id,
+		{ projectId: "00000000-0000-4000-8000-0000000000c1", sectionId: null },
+		FIXTURE_DATE,
+	);
+	await waitFor(() => expect(screen.queryByText("Move to")).toBeNull());
 });
 
 test("REQ-002 a load error shows Retry and calls onLoadFailed; a 401 calls onUnauthorized", async () => {
