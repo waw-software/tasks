@@ -36,11 +36,14 @@ import {
 	localDate,
 	parseCommand,
 	parseCountLine,
+	projectsFixture,
 	REQUESTS_OFF,
 	requestLine,
 	requestsDoneLine,
 	seededLine,
+	seededProjectsLine,
 	storedLine,
+	type TaskFixtureName,
 	type TaskRecord,
 	taskLine,
 	tasksLine,
@@ -365,7 +368,7 @@ interface Harness {
 	token: string;
 	database: Client;
 	server: RunningServer | undefined;
-	/** Only in "up-no-task-detail": it holds `port` and forwards to the server. */
+	/** Only in "up-no-task-detail" and "up-no-projects": it holds `port` and forwards to the server. */
 	recorder?: RequestRecorder | undefined;
 }
 
@@ -386,7 +389,8 @@ type State =
 	| "up-old"
 	| "up-no-today"
 	| "up-no-quick-add"
-	| "up-no-task-detail";
+	| "up-no-task-detail"
+	| "up-no-projects";
 
 async function restart(harness: Harness, state: State): Promise<void> {
 	try {
@@ -403,9 +407,12 @@ async function restart(harness: Harness, state: State): Promise<void> {
 		"up-no-task-detail": {
 			capabilities: ["connect", "today", "quick-add"],
 		},
+		"up-no-projects": {
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		},
 	}[state];
 	try {
-		if (state === "up-no-task-detail") {
+		if (state === "up-no-task-detail" || state === "up-no-projects") {
 			// The app's port belongs to the recorder; the server takes any free one.
 			harness.server = await startServer(harness.databaseUrl, 0, capabilities);
 			harness.origin = await harness.server.process.listening();
@@ -466,10 +473,104 @@ function post(
 	);
 }
 
+function patch(
+	harness: Harness,
+	path: string,
+	body: unknown,
+): Promise<Response> {
+	return fetch(`${harness.origin}${path}`, {
+		method: "PATCH",
+		headers: {
+			authorization: `Bearer ${harness.token}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(body),
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+	});
+}
+
+/** Creates the projects fixture through the routes; says whether it finished, after printing why not. */
+async function postProjects(harness: Harness, today: string): Promise<boolean> {
+	const fixture = projectsFixture(today);
+	const refused = (method: string, route: string, status: number) => {
+		println(`error seed projects: ${method} ${route} -> ${status}`);
+		return false;
+	};
+	const projectIds = new Map<string, string>();
+	const sectionIds = new Map<string, string>();
+	const completed: string[] = [];
+	try {
+		for (const project of fixture.projects) {
+			const response = await post(harness, "/projects", {
+				name: project.name,
+				color: project.color,
+				...(project.parent === undefined
+					? {}
+					: { parentId: projectIds.get(project.parent) }),
+			});
+			if (!response.ok) return refused("POST", "/projects", response.status);
+			const { id } = (await response.json()) as { id: string };
+			projectIds.set(project.key, id);
+		}
+		for (const section of fixture.sections) {
+			const response = await post(harness, "/sections", {
+				projectId: projectIds.get(section.project),
+				name: section.name,
+			});
+			if (!response.ok) return refused("POST", "/sections", response.status);
+			const { id } = (await response.json()) as { id: string };
+			sectionIds.set(`${section.project}/${section.name}`, id);
+		}
+		for (const task of fixture.tasks) {
+			const projectId =
+				task.project === null ? undefined : projectIds.get(task.project);
+			const sectionId =
+				task.project === null || task.section === null
+					? undefined
+					: sectionIds.get(`${task.project}/${task.section}`);
+			const response = await post(harness, "/tasks", {
+				title: task.title,
+				priority: task.priority,
+				...(task.dueDate === null ? {} : { dueDate: task.dueDate }),
+				...(projectId === undefined ? {} : { projectId }),
+				...(sectionId === undefined ? {} : { sectionId }),
+				...(task.labels === undefined ? {} : { labels: task.labels }),
+			});
+			if (!response.ok) return refused("POST", "/tasks", response.status);
+			const { id } = (await response.json()) as { id: string };
+			if (task.completed) completed.push(id);
+		}
+		for (const id of completed) {
+			const response = await post(harness, `/tasks/${id}/complete`);
+			if (!response.ok) {
+				return refused("POST", "/tasks/:id/complete", response.status);
+			}
+			await response.arrayBuffer();
+		}
+		for (const project of fixture.projects) {
+			if (project.archived !== true) continue;
+			const response = await patch(
+				harness,
+				`/projects/${projectIds.get(project.key)}`,
+				{ archived: true },
+			);
+			if (!response.ok) {
+				return refused("PATCH", "/projects/:id", response.status);
+			}
+			await response.arrayBuffer();
+		}
+	} catch {
+		// No answer at all: the process behind the port is gone or hangs.
+		println("error the server is down");
+		return false;
+	}
+	return true;
+}
+
 /** Creates and completes the fixture's tasks through the routes; returns their ids, or null after printing why it stopped. */
 async function postTasks(
 	harness: Harness,
-	fixture: FixtureName,
+	fixture: TaskFixtureName,
 	today: string,
 ): Promise<string[] | null> {
 	const refused = (route: string, status: number) => {
@@ -537,6 +638,19 @@ async function seed(harness: Harness, fixture: FixtureName): Promise<void> {
 	// The simulator shares the host's time zone.
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const today = localDate(new Date(), zone);
+	if (fixture === "projects") {
+		const projects = await harness.database.query<{ count: number }>(
+			"select count(*)::int as count from projects",
+		);
+		if (projects.rows[0]?.count !== 0) {
+			println("error projects is not empty; run reset first");
+			return;
+		}
+		if (await postProjects(harness, today)) {
+			println(seededProjectsLine(projectsFixture(today)));
+		}
+		return;
+	}
 	const ids = await postTasks(harness, fixture, today);
 	if (ids === null) return;
 	if (fixture === "done-before-due") {
@@ -563,12 +677,12 @@ async function findTask(
 	title: string,
 ): Promise<TaskRecord | null> {
 	const { rows } = await database.query<
-		Omit<TaskRecord, "labels" | "subtasks" | "rows"> & {
+		Omit<TaskRecord, "labels" | "subtasks" | "rows" | "project" | "section"> & {
 			id: string;
 			rows: number;
 		}
 	>(
-		`select id, title, to_char(due_date, 'YYYY-MM-DD') as "dueDate", to_char(due_time, 'HH24:MI') as "dueTime", recurrence, priority, completed_at is not null as completed, description, (select count(*)::int from tasks where deleted_at is null and parent_id is null and title = $1) as rows from tasks where deleted_at is null and parent_id is null and title = $1 order by created_at desc, id desc limit 1`,
+		`select t.id, t.title, to_char(t.due_date, 'YYYY-MM-DD') as "dueDate", to_char(t.due_time, 'HH24:MI') as "dueTime", t.recurrence, t.priority, t.completed_at is not null as completed, t.description, (select count(*)::int from tasks where deleted_at is null and parent_id is null and title = $1) as rows, p.name as project, s.name as section from tasks t left join projects p on p.id = t.project_id left join sections s on s.id = t.section_id where t.deleted_at is null and t.parent_id is null and t.title = $1 order by t.created_at desc, t.id desc limit 1`,
 		[title],
 	);
 	const [row] = rows;
@@ -610,6 +724,7 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		case "up-no-today":
 		case "up-no-quick-add":
 		case "up-no-task-detail":
+		case "up-no-projects":
 			await restart(harness, command.kind);
 			return;
 		case "parse-count":
@@ -640,7 +755,9 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		if (command.kind === "seed") {
 			await seed(harness, command.fixture);
 		} else if (command.kind === "reset") {
-			await harness.database.query("TRUNCATE task_labels, labels, tasks");
+			await harness.database.query(
+				"TRUNCATE task_labels, labels, tasks, sections, projects",
+			);
 			println("reset tasks=0");
 		} else if (command.kind === "task") {
 			println(taskLine(await findTask(harness.database, command.title)));

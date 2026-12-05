@@ -4,6 +4,7 @@ import type { FlowControl, ScreenName } from "../connect/ConnectFlow";
 import type { QuickAddActions } from "../quick-add/useQuickAdd";
 import {
 	DEV_NEW_LABEL,
+	DEV_PROJECT_TASK,
 	DEV_QUICK_ADD_LABEL,
 	DEV_SUBTASK_TITLE,
 	localServer,
@@ -52,7 +53,19 @@ export type DevAction =
 	| "detail-label-new"
 	| "detail-repeat-monthly"
 	| "detail-complete"
-	| "detail-delete-confirm";
+	| "detail-delete-confirm"
+	| "browse-open"
+	| "inbox-open"
+	| "inbox-move-first-home"
+	| "project-open-home"
+	| "project-open-work"
+	| "section-add-bills"
+	| "project-archive"
+	| "project-unarchive"
+	| "project-delete-confirm"
+	| "label-edit-money-rename"
+	| "label-delete-money"
+	| "quick-add-project";
 
 export const QUICK_ADD_SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
 export const TYPE_STEP_MS = 120;
@@ -243,6 +256,54 @@ const ACTIONS: Record<
 	"detail-delete-confirm": {
 		on: ["shell"],
 		act: (control) => on(control.detail, (d) => d.deleteConfirmed()),
+	},
+	"browse-open": {
+		on: ["shell"],
+		act: (control) => on(control.nav, (n) => n.openBrowse()),
+	},
+	"inbox-open": {
+		on: ["shell"],
+		act: (control) => on(control.nav, (n) => n.openInbox()),
+	},
+	"inbox-move-first-home": {
+		on: ["shell"],
+		act: (control) => control.nav?.moveFirstInbox("Home", "Bills") ?? false,
+	},
+	"project-open-home": {
+		on: ["shell"],
+		act: (control) => control.nav?.openProject("Home") ?? false,
+	},
+	"project-open-work": {
+		on: ["shell"],
+		act: (control) => control.nav?.openProject("Work") ?? false,
+	},
+	"section-add-bills": {
+		on: ["shell"],
+		act: (control) => control.nav?.addSection("Bills") ?? false,
+	},
+	"project-archive": {
+		on: ["shell"],
+		act: (control) => control.nav?.archiveOpenProject() ?? false,
+	},
+	"project-unarchive": {
+		on: ["shell"],
+		act: (control) => control.nav?.unarchiveOpenProject() ?? false,
+	},
+	"project-delete-confirm": {
+		on: ["shell"],
+		act: (control) => control.nav?.deleteOpenProject() ?? false,
+	},
+	"label-edit-money-rename": {
+		on: ["shell"],
+		act: (control) => control.nav?.renameLabel("money", "Money") ?? false,
+	},
+	"label-delete-money": {
+		on: ["shell"],
+		act: (control) => control.nav?.deleteLabel("money") ?? false,
+	},
+	"quick-add-project": {
+		on: ["shell"],
+		act: (control) => on(control.quickAdd, (q) => q.setText(DEV_PROJECT_TASK)),
 	},
 };
 

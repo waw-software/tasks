@@ -73,6 +73,18 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/move-picker")) {
 		return "move-picker";
 	}
+	if (path.endsWith("/--/gallery/edit-project")) {
+		return "edit-project";
+	}
+	if (path.endsWith("/--/gallery/delete-project")) {
+		return "delete-project";
+	}
+	if (path.endsWith("/--/gallery/edit-label")) {
+		return "edit-label";
+	}
+	if (path.endsWith("/--/gallery/quick-add-project")) {
+		return "quick-add-project";
+	}
 	if (path.endsWith("/--/gallery/today-done")) {
 		return "today-done";
 	}

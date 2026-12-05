@@ -14,6 +14,7 @@ import { fontFamilies } from "../fonts";
 import { PriorityLabelsScreen } from "../task-detail/PriorityLabelsScreen";
 import { RepeatScreen } from "../task-detail/RepeatScreen";
 import { Button } from "../ui/Button";
+import { ProjectMarker } from "../ui/ProjectMarker";
 import { Sheet } from "../ui/Sheet";
 import { TabBarIcon } from "../ui/TabBarIcons";
 import { DuePicker } from "./DuePicker";
@@ -217,7 +218,7 @@ export function QuickAddSheet({
 							accessibilityLabel="Understood as"
 							style={styles.chips}
 						>
-							{chips.map(({ kind, priority, text: chipText }, index) => {
+							{chips.map(({ kind, priority, color, text: chipText }, index) => {
 								const colours =
 									kind === "label" && knownLabels !== undefined
 										? labelColors(chipText.replace(/^@/, ""), knownLabels)
@@ -232,6 +233,9 @@ export function QuickAddSheet({
 											{ backgroundColor: colours.backgroundColor },
 										]}
 									>
+										{kind === "project" && color !== undefined ? (
+											<ProjectMarker color={color} />
+										) : null}
 										<Text style={[styles.chipText, { color: colours.color }]}>
 											{chipText}
 										</Text>
@@ -398,6 +402,9 @@ const styles = StyleSheet.create({
 		gap: theme.space.chipInline,
 	},
 	chip: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: theme.space.chipBlock,
 		paddingVertical: theme.space.chipBlock,
 		paddingHorizontal: theme.space.chipInline,
 		borderRadius: theme.radius.chip,
