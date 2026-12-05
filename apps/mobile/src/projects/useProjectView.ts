@@ -45,27 +45,34 @@ export function useProjectView(o: UseProjectViewOptions): ProjectViewState {
 	const [completeFailed, setCompleteFailed] = useState(false);
 	const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 	const request = useRef(0);
+	const readyId = useRef<string | null>(null);
 	const latest = useRef(o);
 	latest.current = o;
 
 	const reload = useCallback(async () => {
 		const mine = ++request.current;
+		const id = latest.current.id;
 		let result: ConnectResult<ProjectTasksView>;
 		try {
-			result = await latest.current.projects.tasks(latest.current.id);
+			result = await latest.current.projects.tasks(id);
 		} catch {
 			result = { ok: false, error: "invalid-response" };
 		}
 		if (mine !== request.current) return;
 		if (result.ok) {
+			readyId.current = id;
 			setLoad({ status: "ready", view: result.value });
 			return;
 		}
 		if (result.error === "not-found") {
+			readyId.current = null;
 			setLoad({ status: "gone" });
 			return;
 		}
-		setLoad({ status: "error", error: result.error });
+		// A loaded project stays on screen: a failed re-read must not close an open field.
+		if (readyId.current !== id) {
+			setLoad({ status: "error", error: result.error });
+		}
 		if (result.error === "unauthorized") {
 			await latest.current.onUnauthorized();
 		} else {
