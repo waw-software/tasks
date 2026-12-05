@@ -623,6 +623,22 @@ test("a second Unarchive press while the first is pending sends nothing", async 
 	expect(update).toHaveBeenCalledTimes(1);
 });
 
+test("REQ-004 below 700 px a project has a Back button that calls onBack", async () => {
+	stubViewport(390);
+	const user = setup();
+	const onBack = vi.fn();
+	await show(props(fakeProjects({}), { onBack }));
+
+	await user.click(await screen.findByRole("button", { name: "Back" }));
+
+	expect(onBack).toHaveBeenCalledTimes(1);
+
+	cleanup();
+	await show(props(fakeProjects({})));
+	await screen.findByRole("heading", { name: "Home", level: 2 });
+	expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
 test("a failed Unarchive shows the error and re-sends", async () => {
 	stubViewport(1440);
 	const user = setup();

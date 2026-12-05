@@ -256,16 +256,21 @@ export function SectionHeader(p: SectionHeaderProps): React.JSX.Element | null {
 		<div style={{ display: "flex", alignItems: "center" }}>
 			<h2
 				style={{
+					display: "flex",
+					alignItems: "center",
+					gap: theme.space.overlayGap,
 					flex: 1,
 					minWidth: 0,
 					margin: 0,
 					fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
-					fontSize: theme.type.group,
+					fontSize: theme.type.bodyMax,
 					fontWeight: theme.font.semibold,
 					color: theme.color.ink,
 				}}
 			>
-				{p.title}{" "}
+				<span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+					{p.title}
+				</span>{" "}
 				<span
 					style={{ color: theme.color.muted, fontWeight: theme.font.regular }}
 				>

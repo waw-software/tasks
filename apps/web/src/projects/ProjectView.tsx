@@ -170,6 +170,38 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 						gap: theme.space.overlayGap,
 					}}
 				>
+					{p.onBack ? (
+						<button
+							type="button"
+							aria-label="Back"
+							onClick={p.onBack}
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "center",
+								width: theme.size.touchTarget,
+								height: theme.size.touchTarget,
+								padding: 0,
+								border: "none",
+								background: "transparent",
+								color: theme.color.ink,
+							}}
+						>
+							<svg
+								aria-hidden="true"
+								width={theme.size.navIcon}
+								height={theme.size.navIcon}
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							>
+								<path d="M15 18l-6-6 6-6" />
+							</svg>
+						</button>
+					) : null}
 					<div
 						style={{
 							display: "flex",
