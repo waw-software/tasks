@@ -823,6 +823,66 @@ describe("task completion", () => {
 		expect(plain.statements.some((s) => SHARE_LOCK.test(s.text))).toBe(false);
 	});
 
+	it("uncomplete locks the projects of the task and its next occurrence for share before the tasks and re-checks them", async () => {
+		const rows = (projectOfC: string | null, projectOfN: string | null) => [
+			monthly({
+				completedAt: FIRST_DONE,
+				nextOccurrenceId: N,
+				projectId: projectOfC,
+			}),
+			nextRow({ projectId: projectOfN }),
+		];
+
+		// (a) one share statement, ascending, before the first row lock
+		const a = completionWorld({ rows: rows(PB, PA) });
+		const first = sqlDb(withProjects(a, () => PB));
+		const reopened = await uncompleteTask(first.db, C);
+		const shareIndex = first.statements.findIndex((s) =>
+			/ for share$/.test(s.text),
+		);
+		const lockIndex = first.statements.findIndex((s) =>
+			s.text.endsWith(" for update"),
+		);
+		expect(shareIndex).toBeGreaterThanOrEqual(0);
+		expect(first.statements[shareIndex]?.params).toEqual([PA, PB]);
+		expect(shareIndex).toBeLessThan(lockIndex);
+		expect(a.rows[N]?.deletedAt).toBe(NOW);
+		expect(reopened?.completedAt).toBeNull();
+		expect(reopened?.nextOccurrence).toBeNull();
+
+		// (b) the project of C moved between the read and the lock: one retry reopens it
+		const b = completionWorld({ rows: rows(PB, PA) });
+		const retried = sqlDb(withProjects(b, (call) => (call === 1 ? PA : PB)));
+		const again = await uncompleteTask(retried.db, C);
+		const texts = retried.statements.map((s) => s.text);
+		expect(texts.filter((t) => t === "begin")).toHaveLength(2);
+		const firstEnd = texts.indexOf("rollback");
+		expect(firstEnd).toBeGreaterThan(0);
+		expect(writes(retried.statements.slice(0, firstEnd))).toEqual([]);
+		expect(again?.id).toBe(C);
+		expect(again?.completedAt).toBeNull();
+
+		// (c) the lock always disagrees: a conflict and nothing written
+		const c = completionWorld({ rows: rows(PB, PA) });
+		const conflicted = sqlDb(withProjects(c, () => PA));
+		await expect(uncompleteTask(conflicted.db, C)).rejects.toMatchObject({
+			message: "conflict",
+			statusCode: 409,
+		});
+		const conflictTexts = conflicted.statements.map((s) => s.text);
+		expect(conflictTexts.filter((t) => t === "begin")).toHaveLength(2);
+		expect(conflictTexts.filter((t) => t === "rollback")).toHaveLength(2);
+		expect(writes(conflicted.statements)).toEqual([]);
+
+		// (d) no project, no share lock
+		const d = completionWorld({ rows: rows(null, null) });
+		const plain = sqlDb(withProjects(d));
+		await uncompleteTask(plain.db, C);
+		expect(plain.statements.some((s) => / for share$/.test(s.text))).toBe(
+			false,
+		);
+	});
+
 	it("createNext takes the labels advisory lock before it reads the labels", async () => {
 		const world = completionWorld({
 			rows: [monthly()],
