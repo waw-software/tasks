@@ -267,11 +267,8 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 	const projectLive = liveIn(list, openProject);
 	const full =
 		typeof top === "object" && ("edit" in top || "newProject" in top);
-	const showsAdd =
-		state.tab === "today" ||
-		top === "inbox" ||
-		// Quick add needs the place to default into the open project.
-		(p.place !== undefined && projectLive && !full);
+	// On a live project's screen quick add defaults into it (Q4); not on an archived one.
+	const showsAdd = state.tab === "today" || top === "inbox" || projectLive;
 
 	const { place, actions } = p;
 	const placeId = projectLive ? openProject : null;
