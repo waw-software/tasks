@@ -1019,4 +1019,194 @@ describe("useQuickAdd", () => {
 			expect(m.current().sheet.manual).toStrictEqual({});
 		});
 	});
+
+	describe("with projects", () => {
+		const HOME = "00000000-0000-4000-8000-000000000201";
+		const WORK = "00000000-0000-4000-8000-000000000202";
+		const CHOICES = [
+			{ id: HOME, name: "Home", color: "red" },
+			{ id: WORK, name: "Work", color: "blue" },
+		] as const;
+		const WITH_PROJECTS = new Set([...M7, "projects"]);
+		const GATE = "Fix the gate";
+
+		async function mountWithProjects(
+			defaultProjectId: string | null,
+			isLive?: (projectId: string) => Promise<boolean | null>,
+			capabilities: ReadonlySet<string> = WITH_PROJECTS,
+		) {
+			const fake = fakeTasks();
+			const onUnauthorized = jest.fn(async () => undefined);
+			const onAdded = jest.fn();
+			const live = isLive === undefined ? undefined : jest.fn(isLive);
+			const detail = capabilities.has("task-detail")
+				? fakeDetail().detail
+				: undefined;
+			const hook = await renderHook(() =>
+				useQuickAdd({
+					tasks: fake.tasks,
+					hasCapability: (name) => capabilities.has(name),
+					today: () => TODAY,
+					onUnauthorized,
+					onAdded,
+					...(detail === undefined ? {} : { detail }),
+					projects: {
+						choices: () => [...CHOICES],
+						defaultProjectId: () => defaultProjectId,
+						...(live === undefined ? {} : { isLive: live }),
+					},
+				}),
+			);
+			const current = (): QuickAdd => hook.result.current;
+			return { ...fake, ...hook, current, onUnauthorized, onAdded, live };
+		}
+
+		function parsedProject(text: string, project: string): ParseView {
+			const start = text.indexOf(`#${project}`);
+			return view({
+				text,
+				title: text,
+				project,
+				tokens: [{ kind: "project", start, end: start + project.length + 1 }],
+			});
+		}
+
+		it("REQ-005 AC-21 a matched #Home sends projectId and title 'Pay rent'", async () => {
+			const m = await mountWithProjects(null);
+			await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+				title: "Pay rent",
+				dueDate: "2026-12-01",
+				dueTime: "09:00",
+				recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+				priority: 1,
+				labels: ["money"],
+				projectId: HOME,
+			});
+		});
+
+		it("REQ-005 AC-21 from a project screen the default projectId is that project", async () => {
+			const m = await mountWithProjects(HOME);
+			await openAndApply(m, GATE, view({ text: GATE, title: GATE }));
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+				title: GATE,
+				projectId: HOME,
+			});
+		});
+
+		it("REQ-005 AC-21 from Today none", async () => {
+			const m = await mountWithProjects(null);
+			await openAndApply(m, GATE, view({ text: GATE, title: GATE }));
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({ title: GATE });
+			expect(Object.keys(m.create.mock.calls[0]?.[0] as object)).not.toContain(
+				"projectId",
+			);
+		});
+
+		it.each([
+			["#Nowhere", "Nowhere"],
+			["#Old", "Old"],
+		])(
+			"REQ-005 AC-21 #Nowhere and an archived #Old stay in the title with no chip and go to the default (%s)",
+			async (_name, project) => {
+				const text = `${GATE} #${project}`;
+				const m = await mountWithProjects(WORK);
+				await openAndApply(m, text, parsedProject(text, project));
+
+				expect(
+					m.current().sheet.chips.filter((chip) => chip.kind === "project"),
+				).toStrictEqual([]);
+				expect(
+					m.current().sheet.segments.filter((seg) => seg.kind === "project"),
+				).toStrictEqual([]);
+
+				await submit(m);
+
+				expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+					title: text,
+					projectId: WORK,
+				});
+			},
+		);
+
+		it("REQ-005 AC-22 AC-23 a matched #Home gives a project segment and a chip with color red", async () => {
+			const m = await mountWithProjects(null);
+			await openAndApply(m, SAMPLE, SAMPLE_VIEW);
+
+			expect(
+				m.current().sheet.segments.filter((seg) => seg.kind === "project"),
+			).toStrictEqual([{ text: "#Home", kind: "project", color: "red" }]);
+			expect(
+				m.current().sheet.chips.filter((chip) => chip.kind === "project"),
+			).toStrictEqual([{ kind: "project", text: "Home", color: "red" }]);
+		});
+
+		it("REQ-005 AC-22 the hint names #project", async () => {
+			const m = await mountWithProjects(null);
+
+			expect(m.current().sheet.hintText).toBe(
+				"Type it the way you say it: dates, p1 to p4, #project, @label.",
+			);
+		});
+
+		describe("a create the server refused", () => {
+			const GONE_TEXT =
+				"Couldn't add the task. The project is no longer available.";
+			const TEXT = `${GATE} #Home`;
+
+			async function refused(
+				isLive: (projectId: string) => Promise<boolean | null>,
+				error: "invalid-response" | "unreachable",
+			) {
+				const m = await mountWithProjects(null, isLive);
+				await openAndApply(m, TEXT, parsedProject(TEXT, "Home"));
+				await submit(m);
+				await answerCreate(m, 0, { ok: false, error });
+				await flush(() => undefined);
+				return m;
+			}
+
+			it("REQ-005 a create refused for a gone project shows the project text when the re-read confirms it", async () => {
+				const m = await refused(async () => false, "invalid-response");
+
+				expect(m.live).toHaveBeenCalledWith(HOME);
+				expect(m.current().sheet.error).toBe(GONE_TEXT);
+				expect(m.current().sheet.text).toBe(TEXT);
+				expect(m.current().sheet.open).toBe(true);
+				expect(m.current().sheet.pending).toBe(false);
+			});
+
+			it("REQ-005 a create refused while the project is still live shows the generic error", async () => {
+				const m = await refused(async () => true, "invalid-response");
+
+				expect(m.live).toHaveBeenCalledWith(HOME);
+				expect(m.current().sheet.error).toBe(FAILED_TEXT);
+				expect(m.current().sheet.text).toBe(TEXT);
+				expect(m.current().sheet.pending).toBe(false);
+			});
+
+			it("REQ-005 a create refused when the re-read fails shows the generic error", async () => {
+				const m = await refused(async () => null, "invalid-response");
+
+				expect(m.live).toHaveBeenCalledWith(HOME);
+				expect(m.current().sheet.error).toBe(FAILED_TEXT);
+				expect(m.current().sheet.text).toBe(TEXT);
+				expect(m.current().sheet.pending).toBe(false);
+			});
+
+			it("REQ-005 an unreachable create does not re-read the projects", async () => {
+				const m = await refused(async () => false, "unreachable");
+
+				expect(m.live).not.toHaveBeenCalled();
+				expect(m.current().sheet.error).toBe(UNREACHABLE_TEXT);
+				expect(m.current().sheet.text).toBe(TEXT);
+			});
+		});
+	});
 });

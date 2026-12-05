@@ -288,18 +288,51 @@ describe("QuickAddSheet", () => {
 		expect(input()).toHaveTextContent("Pay rent every 2nd", { exact: true });
 	});
 
-	it("REQ-005 AC-22 project and label segments are not painted", async () => {
+	it("REQ-005 AC-22 label segments are not painted without task-detail", async () => {
 		await renderSheet({
-			text: "x #Home @money",
+			text: "x @money",
 			segments: [
 				{ text: "x ", kind: null },
-				{ text: "#Home", kind: "project" },
-				{ text: " ", kind: null },
 				{ text: "@money", kind: "label" },
 			],
 		});
 
 		expect(segments()).toHaveLength(0);
+	});
+
+	it("REQ-005 AC-22 #Home is highlighted with the red marker; #Nowhere is plain", async () => {
+		await renderSheet({
+			text: "x #Home #Nowhere",
+			segments: [
+				{ text: "x ", kind: null },
+				{ text: "#Home", kind: "project", color: "red" },
+				{ text: " ", kind: null },
+				{ text: "#Nowhere", kind: "project" },
+			],
+		});
+
+		const painted = screen.queryAllByTestId("segment-project");
+		expect(painted).toHaveLength(1);
+		expect(painted[0]).toHaveTextContent("#Home");
+		expect(painted[0]).toHaveStyle({ color: "#D4213D" });
+		expect(input()).toHaveTextContent("x #Home #Nowhere", { exact: true });
+	});
+
+	it("REQ-005 AC-23 the chip 'Home' has the marker", async () => {
+		await renderSheet({
+			text: "x #Home",
+			segments: [
+				{ text: "x ", kind: null },
+				{ text: "#Home", kind: "project", color: "red" },
+			],
+			chips: [{ kind: "project", text: "Home", color: "red" }],
+		});
+
+		const chip = screen.getByTestId("chip-project");
+		expect(chip).toHaveTextContent("Home");
+		expect(
+			within(chip).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
 	});
 
 	it("REQ-005 AC-23 chips in order", async () => {
