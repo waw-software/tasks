@@ -45,6 +45,7 @@ export function SectionNameField(p: SectionNameFieldProps): React.JSX.Element {
 				accessibilityLabel="Section name"
 				autoFocus
 				returnKeyType="done"
+				editable={!pending}
 				value={text}
 				onChangeText={setText}
 				onSubmitEditing={() => void submit()}
@@ -56,7 +57,12 @@ export function SectionNameField(p: SectionNameFieldProps): React.JSX.Element {
 				</Text>
 			)}
 			<View style={styles.actions}>
-				<Button variant="secondary" label="Cancel" onPress={p.onCancel} />
+				<Button
+					variant="secondary"
+					label="Cancel"
+					disabled={pending}
+					onPress={p.onCancel}
+				/>
 				<Button
 					variant="primary"
 					label={p.submitLabel}
