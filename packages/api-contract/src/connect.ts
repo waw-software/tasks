@@ -68,6 +68,8 @@ export type ConnectError =
 	| "storage"
 	| "not-found"
 	| "conflict"
+	| "name-taken" // 409 name_taken
+	| "limit-reached" // 409 too_many_projects or too_many_sections
 	| "invalid-input";
 
 export type ConnectResult<T> =

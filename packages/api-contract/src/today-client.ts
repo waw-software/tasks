@@ -17,9 +17,16 @@ import {
 	MAX_REPLY_BYTES,
 	readReplyJson,
 } from "./reply.js";
+import { PROJECT_COLORS, type ProjectColorName } from "./project-fields.js";
 import { LABEL_HUES } from "./task-fields.js";
 
 export type { QuickAddToken, QuickAddTokenKind } from "./quick-add.js";
+
+export type ProjectRefView = {
+	id: string;
+	name: string;
+	color: ProjectColorName;
+};
 
 export type LabelView = {
 	id: string;
@@ -41,6 +48,9 @@ export type TaskView = {
 	parentId?: string | null;
 	labels?: LabelView[];
 	subtasks?: { done: number; total: number };
+	// M8: the decoder always fills them.
+	project?: ProjectRefView | null;
+	sectionId?: string | null;
 };
 export type GroupName = "overdue" | "today" | "completed" | "tomorrow";
 export type GroupView = { tasks: TaskView[]; count: number };
@@ -151,6 +161,23 @@ function decodeSubtaskCount(
 	return done === null || total === null ? null : { done, total };
 }
 
+export function isProjectColor(value: unknown): value is ProjectColorName {
+	return (
+		typeof value === "string" &&
+		(PROJECT_COLORS as readonly string[]).includes(value)
+	);
+}
+
+/** A project reference with its own keys only; an unknown colour refuses it. */
+export function decodeProjectRef(value: unknown): ProjectRefView | null {
+	if (!isObject(value)) return null;
+	const { id, name, color } = value;
+	if (!isTaskId(id) || typeof name !== "string" || !isProjectColor(color)) {
+		return null;
+	}
+	return { id, name, color };
+}
+
 export function decodeTask(value: unknown): TaskView | null {
 	if (!isObject(value)) return null;
 	const { id, title, priority, dueDate, completedAt, createdAt } = value;
@@ -169,10 +196,18 @@ export function decodeTask(value: unknown): TaskView | null {
 		value.subtasks === undefined
 			? { done: 0, total: 0 }
 			: decodeSubtaskCount(value.subtasks);
+	// A task of a server before M8 has neither key.
+	const project =
+		value.project === undefined || value.project === null
+			? null
+			: decodeProjectRef(value.project);
+	const sectionId = value.sectionId === undefined ? null : value.sectionId;
 	if (
 		!isTaskId(id) ||
 		typeof title !== "string" ||
 		!isPriority(priority) ||
+		(value.project != null && project === null) ||
+		!(sectionId === null || isTaskId(sectionId)) ||
 		!(dueDate === null || isCalendarDate(dueDate)) ||
 		!(dueTime === null || isTime(dueTime)) ||
 		!(recurrence === null || typeof recurrence === "string") ||
@@ -198,6 +233,8 @@ export function decodeTask(value: unknown): TaskView | null {
 		parentId,
 		labels,
 		subtasks,
+		project,
+		sectionId,
 	};
 }
 
@@ -303,7 +340,7 @@ export function decodeParseResult(
 	};
 }
 
-function decodeCount(value: unknown): number | null {
+export function decodeCount(value: unknown): number | null {
 	if (typeof value !== "number") return null;
 	if (!Number.isSafeInteger(value) || value < 0) return null;
 	// -0 passes both checks.
@@ -314,7 +351,10 @@ function decodeCount(value: unknown): number | null {
  * Lists at most `limit` tasks and reads none after them. A count below the listed
  * length is accepted: the server reads its counts and its lists separately.
  */
-function decodeGroup(value: unknown, limit: number): GroupView | null {
+export function decodeTaskGroup(
+	value: unknown,
+	limit: number,
+): GroupView | null {
 	if (!isObject(value)) return null;
 	const { tasks } = value;
 	const count = decodeCount(value.count);
@@ -341,7 +381,7 @@ export function decodeToday(value: unknown): TodayData | null {
 	if (!isObject(value)) return null;
 	const { date } = value;
 	const group = (name: GroupName) =>
-		decodeGroup(value[name], TODAY_LISTED_LIMITS[name]);
+		decodeTaskGroup(value[name], TODAY_LISTED_LIMITS[name]);
 	const overdue = group("overdue");
 	const today = group("today");
 	const completed = group("completed");
@@ -441,7 +481,14 @@ export function detailFailureOf(reply: TaskReply | null): Failure {
 	if (reply === null || reply.refused) return failureOf(reply);
 	if (reply.status === 400) return { ok: false, error: "invalid-input" };
 	if (reply.status === 404) return { ok: false, error: "not-found" };
-	if (reply.status === 409) return { ok: false, error: "conflict" };
+	if (reply.status === 409) {
+		const code = isObject(reply.body) ? reply.body.error : undefined;
+		if (code === "name_taken") return { ok: false, error: "name-taken" };
+		if (code === "too_many_projects" || code === "too_many_sections") {
+			return { ok: false, error: "limit-reached" };
+		}
+		return { ok: false, error: "conflict" };
+	}
 	return failureOf(reply);
 }
 
@@ -553,6 +600,7 @@ export type NewTaskInput = {
 	labels?: string[];
 	description?: string;
 	parentId?: string;
+	projectId?: string;
 };
 
 /** The create body: a key is written only when it is set, so a plain title stays {"title":...}. */
@@ -569,6 +617,7 @@ export function createTaskBody(input: NewTaskInput): string {
 	}
 	if (input.description != null) body.description = input.description;
 	if (input.parentId != null) body.parentId = input.parentId;
+	if (input.projectId != null) body.projectId = input.projectId;
 	return JSON.stringify(body);
 }
 
