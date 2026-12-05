@@ -73,8 +73,7 @@ function toProject(
 	return {
 		id: row.id,
 		name: row.name,
-		// Cast until ProjectColorSchema is a tuple (P7): Project["color"] is inferred as never.
-		color: row.color as ProjectColorName as Project["color"],
+		color: row.color as ProjectColorName,
 		parentId: row.parentId ?? null,
 		pinned: row.pinned,
 		archivedAt: row.archivedAt === null ? null : row.archivedAt.toISOString(),
