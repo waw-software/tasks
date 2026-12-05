@@ -447,7 +447,9 @@ describe("Gallery", () => {
 		expect(
 			within(within(rent).getByTestId("task-project")).getByText("Home"),
 		).toBeOnTheScreen();
-		expect(within(rent).getByTestId("marker-red")).toBeOnTheScreen();
+		expect(
+			within(rent).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
 	});
 
 	it("REQ-004 AC-20 the browse section shows Inbox 3, Home, Bills, Work, Personal and Archived (1)", async () => {

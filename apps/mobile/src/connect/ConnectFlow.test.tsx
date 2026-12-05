@@ -433,12 +433,8 @@ function expectShell() {
 	expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
 }
 
-/** Signs out where the shell has it: the status menu of Browse, or the M7 header. */
+/** Signs out through the status menu of Browse; there is no other way in the projects shell. */
 async function signOutViaMenu() {
-	if (!screen.queryByRole("button", { name: "Browse" })) {
-		await press("Sign out");
-		return;
-	}
 	// The menu stays open after a press of Sign out: a second try needs no pill.
 	if (!screen.queryByRole("menuitem", { name: "Sign out" })) {
 		await press("Browse");
@@ -1927,7 +1923,7 @@ describe("ConnectFlow navigation", () => {
 		await answer(down);
 	});
 
-	it("REQ-004 AC-06 a quick add from Inbox re-reads /inbox and /projects", async () => {
+	it("REQ-002 AC-06 REQ-004 AC-20 a quick add from Inbox re-reads /inbox and /projects", async () => {
 		const { server } = await open({ item: SAVED_ITEM });
 		await press("Browse");
 		await press("Inbox");

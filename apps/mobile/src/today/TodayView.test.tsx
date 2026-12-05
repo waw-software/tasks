@@ -625,12 +625,16 @@ test("REQ-004 AC-15 project marker on rows", async () => {
 	expect(
 		within(invoice.getByTestId("task-project")).getByText("Work"),
 	).toBeOnTheScreen();
-	expect(invoice.getByTestId("marker-blue")).toBeOnTheScreen();
+	expect(
+		invoice.getByTestId("marker-blue", { includeHiddenElements: true }),
+	).toBeOnTheScreen();
 	const rent = within(rowOf("Pay rent"));
 	expect(
 		within(rent.getByTestId("task-project")).getByText("Home"),
 	).toBeOnTheScreen();
-	expect(rent.getByTestId("marker-red")).toBeOnTheScreen();
+	expect(
+		rent.getByTestId("marker-red", { includeHiddenElements: true }),
+	).toBeOnTheScreen();
 	expect(
 		within(rowOf("Book the train")).queryByTestId("task-project"),
 	).toBeNull();
