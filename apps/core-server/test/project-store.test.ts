@@ -412,6 +412,12 @@ describe("project store", () => {
 			'"sections"."project_id" in ($1, $2) and "sections"."deleted_at" is null',
 		);
 		expect(writes[1]?.params).toEqual([S0, A]);
+		expect(writes[1]?.text).toMatch(
+			/^update "sections" set "deleted_at" = now\(\)/,
+		);
+		expect(writes[2]?.text).toMatch(
+			/^update "tasks" set "deleted_at" = now\(\)/,
+		);
 		expect(writes[2]?.text).toContain(
 			'"tasks"."deleted_at" is null and ("tasks"."project_id" in ($1, $2) or "tasks"."parent_id" in (select "tasks"."id" from "tasks" where "tasks"."project_id" in ($3, $4)))',
 		);
@@ -490,6 +496,9 @@ describe("project store", () => {
 			'count(*) filter (where "project_id" is null)',
 		);
 		expect(counts.text).toContain(VISIBLE);
+		expect(counts.text).toContain(
+			`where ("tasks"."parent_id" is null and "tasks"."completed_at" is null and ${VISIBLE})`,
+		);
 		expect(counts.params).toEqual(["2026-12-01"]);
 		for (const statement of fresh.statements)
 			expect(statement.text).not.toContain('"sections"');
@@ -517,25 +526,96 @@ describe("project store", () => {
 		expect(statement.text).not.toContain("begin");
 		expect(statement.text).not.toContain("for update");
 		expect(statement.text).not.toContain("for share");
-		expect(statement.text).toContain(
-			'"tasks"."parent_id" is null and "tasks"."deleted_at" is null and "tasks"."project_id" in (select "projects"."id" from "projects" where "projects"."deleted_at" is null and ("projects"."id" = $',
+		const projectSet =
+			/\(select "projects"\."id" from "projects" where "projects"\."deleted_at" is null and \("projects"\."id" = \$\d+ or "projects"\."parent_id" = \$\d+\)\)/;
+		expect(statement.text).toMatch(
+			new RegExp(
+				`"tasks"\\."parent_id" is null and "tasks"\\."deleted_at" is null and "tasks"\\."project_id" in ${projectSet.source}`,
+			),
 		);
-		expect(statement.text).toContain(
-			'"sections"."deleted_at" is null and "sections"."project_id" in (select "projects"."id"',
+		expect(statement.text).toMatch(
+			new RegExp(
+				`"sections"\\."deleted_at" is null and "sections"\\."project_id" in ${projectSet.source}`,
+			),
 		);
-		expect(statement.text).toContain(
-			'and "projects"."deleted_at" is null) as sub_projects',
+		expect(statement.text).toMatch(
+			/"projects"\."parent_id" = \$\d+ and "projects"\."deleted_at" is null\) as sub_projects/,
+		);
+		expect(statement.text).toMatch(
+			/"projects"\."id" = \$\d+ and "projects"\."deleted_at" is null\) as found/,
 		);
 		expect(statement.text).not.toContain("completed_at");
 		expect(statement.text).not.toContain("archived_at");
 		expect(statement.text).not.toContain("visible_project");
-		expect(statement.params.length).toBeGreaterThan(0);
+		expect(statement.params).toHaveLength(6);
 		for (const param of statement.params) expect(param).toBe(A);
 
 		const unknown = sqlDb(() => [
 			{ found: "0", tasks: "0", sections: "0", sub_projects: "0" },
 		]);
 		expect(await cascadeCounts(unknown.db, A)).toBeNull();
+	});
+
+	it("REQ-002 updateProject unarchive of a top-level project clears it and its sub-projects", async () => {
+		const fresh = sqlDb((s) => {
+			if (isTreeLock(s))
+				return [
+					projectRow({ id: S0, parentId: A, archivedAt: ARCHIVED }),
+					projectRow({ id: A, archivedAt: ARCHIVED }),
+				];
+			if (isReply(s)) return [replyRow()];
+			return [];
+		});
+		const result = await updateProject(fresh.db, A, { archived: false });
+		expect(result).toMatchObject({ id: A, archivedAt: null });
+		const writes = fresh.statements.filter(isWrite);
+		expect(writes).toHaveLength(1);
+		expect(writes[0]?.text).toMatch(
+			/^update "projects" set "archived_at" = \$1, "updated_at" = now\(\) where \("projects"\."id" in \(\$2, \$3\) and "projects"\."archived_at" is not null\)$/,
+		);
+		expect(writes[0]?.params).toEqual([null, S0, A]);
+		expect(fresh.statements.filter(isRead)).toHaveLength(0);
+	});
+
+	it("REQ-002 deleteProject of a sub-project marks only its own tree", async () => {
+		const fresh = sqlDb((s) =>
+			isTreeLock(s) ? [projectRow({ id: C, parentId: A })] : [],
+		);
+		expect(await deleteProject(fresh.db, C)).toBe(true);
+		const lock = fresh.statements.find(isTreeLock);
+		expect(lock?.params).toEqual([C, C]);
+		const writes = fresh.statements.filter(isWrite);
+		expect(writes.map((w) => w.params)).toEqual([[C], [C], [C, C]]);
+		for (const statement of fresh.statements)
+			expect(statement.params).not.toContain(A);
+	});
+
+	it("REQ-002 createProject with a live top-level parent creates a sub-project", async () => {
+		const fresh = sqlDb((s) => {
+			if (isCount(s)) return [{ count: 3, nextPosition: 3 }];
+			if (isRead(s)) return [projectRow({ id: B })];
+			if (isInsert(s))
+				return [
+					projectRow({
+						id: s.params[0],
+						name: s.params[1],
+						color: s.params[2],
+						parentId: s.params[3],
+						position: s.params[4],
+						pinned: s.params[5],
+					}),
+				];
+			return [];
+		});
+		const result = await createProject(fresh.db, {
+			name: "Sub",
+			color: null,
+			parentId: B.toUpperCase(),
+			pinned: false,
+		});
+		expect(fresh.statements.find(isRead)?.params).toEqual([B]);
+		expect(fresh.statements.find(isInsert)?.params[3]).toBe(B);
+		expect(result).toMatchObject({ name: "Sub", parentId: B, color: "amber" });
 	});
 
 	it("lockProjectsShare locks in ascending id order", async () => {
