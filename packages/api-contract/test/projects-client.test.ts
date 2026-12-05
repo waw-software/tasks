@@ -3,6 +3,7 @@ import type { RequestFn } from "../src/connection-types.js";
 import {
 	PROJECT_COLORS,
 	PROJECTS_MAX,
+	SECTIONS_MAX,
 	SECTIONS_PAGE_MAX,
 } from "../src/project-fields.js";
 import {
@@ -69,6 +70,18 @@ const SECTION = {
 	createdAt: CREATED_AT,
 };
 const LABEL = { id: L_ID, name: "money", color: "amber" };
+const LIST = { projects: [PROJECT], counts: { inbox: 2, today: 5 } };
+const PAGE = { sections: [SECTION], next: null };
+const CASCADE = { tasks: 5, sections: 2, subProjects: 1 };
+const INBOX = { tasks: [], count: 0 };
+const PROJECT_TASKS = {
+	project: PROJECT,
+	sections: [SECTION],
+	tasks: [],
+	count: 0,
+	completed: { tasks: [], count: 0 },
+};
+const INVALID_RESPONSE = { ok: false, error: "invalid-response" };
 
 function reply(status: number, body?: unknown): ConnectReply {
 	return {
@@ -187,6 +200,13 @@ describe("projects decoders", () => {
 		expect(
 			decodeCascadeCounts({ tasks: 5, sections: 2, subProjects: 1, added: 1 }),
 		).toStrictEqual({ tasks: 5, sections: 2, subProjects: 1 });
+		const tooManySections = Array.from(
+			{ length: SECTIONS_MAX + 1 },
+			() => SECTION,
+		);
+		expect(
+			decodeProjectTasks({ ...PROJECT_TASKS, sections: tooManySections }),
+		).toBeNull();
 		expect(PROJECT_COLORS).toHaveLength(6);
 		for (const color of PROJECT_COLORS) {
 			expect(decodeProject({ ...PROJECT, color })?.color).toBe(color);
@@ -385,6 +405,7 @@ describe("projects requests", () => {
 		string | undefined,
 		ConnectReply,
 		boolean,
+		unknown,
 	];
 	const ROWS: Row[] = [
 		[
@@ -393,8 +414,9 @@ describe("projects requests", () => {
 			"GET",
 			`/projects?date=${DATE}`,
 			undefined,
-			reply(200, {}),
+			reply(200, LIST),
 			false,
+			{ ok: true, value: LIST },
 		],
 		[
 			"listSections",
@@ -402,8 +424,9 @@ describe("projects requests", () => {
 			"GET",
 			"/sections",
 			undefined,
-			reply(200, {}),
+			reply(200, PAGE),
 			false,
+			{ ok: true, value: PAGE },
 		],
 		[
 			"getProjectTasks",
@@ -411,8 +434,9 @@ describe("projects requests", () => {
 			"GET",
 			`/projects/${P_ID}/tasks`,
 			undefined,
-			reply(200, {}),
+			reply(200, PROJECT_TASKS),
 			true,
+			{ ok: true, value: PROJECT_TASKS },
 		],
 		[
 			"getCascadeCounts",
@@ -420,8 +444,9 @@ describe("projects requests", () => {
 			"GET",
 			`/projects/${P_ID}/cascade`,
 			undefined,
-			reply(200, {}),
+			reply(200, CASCADE),
 			true,
+			{ ok: true, value: CASCADE },
 		],
 		[
 			"getInbox",
@@ -429,8 +454,9 @@ describe("projects requests", () => {
 			"GET",
 			"/inbox",
 			undefined,
-			reply(200, {}),
+			reply(200, INBOX),
 			false,
+			{ ok: true, value: INBOX },
 		],
 		[
 			"createProject",
@@ -440,6 +466,7 @@ describe("projects requests", () => {
 			'{"name":"Home"}',
 			reply(201, PROJECT),
 			false,
+			{ ok: true, value: PROJECT },
 		],
 		[
 			"updateProject",
@@ -450,6 +477,7 @@ describe("projects requests", () => {
 			'{"pinned":true}',
 			reply(200, PROJECT),
 			true,
+			{ ok: true, value: PROJECT },
 		],
 		[
 			"deleteProject",
@@ -459,6 +487,7 @@ describe("projects requests", () => {
 			undefined,
 			reply(204),
 			true,
+			{ ok: true, value: null },
 		],
 		[
 			"createSection",
@@ -468,6 +497,7 @@ describe("projects requests", () => {
 			`{"projectId":"${P_ID}","name":"Bills"}`,
 			reply(201, SECTION),
 			true,
+			{ ok: true, value: SECTION },
 		],
 		[
 			"renameSection",
@@ -477,6 +507,7 @@ describe("projects requests", () => {
 			'{"name":"Rent"}',
 			reply(200, SECTION),
 			true,
+			{ ok: true, value: SECTION },
 		],
 		[
 			"deleteSection",
@@ -486,6 +517,7 @@ describe("projects requests", () => {
 			undefined,
 			reply(204),
 			true,
+			{ ok: true, value: null },
 		],
 		[
 			"updateLabel",
@@ -496,6 +528,7 @@ describe("projects requests", () => {
 			'{"color":"amber"}',
 			reply(200, LABEL),
 			true,
+			{ ok: true, value: { id: L_ID, name: "money", color: "amber" } },
 		],
 		[
 			"deleteLabel",
@@ -505,14 +538,15 @@ describe("projects requests", () => {
 			undefined,
 			reply(204),
 			true,
+			{ ok: true, value: null },
 		],
 	];
 
 	it.each(ROWS)(
 		"every call sends the Authorization header from the core and never a token in the URL: %s",
-		async (_, call, method, path, body, response, takesId) => {
+		async (_, call, method, path, body, response, takesId, expected) => {
 			const bearer = answering(response);
-			await call(bearer, BEARER);
+			await expect(call(bearer, BEARER)).resolves.toStrictEqual(expected);
 			expect(bearer).toHaveBeenCalledTimes(1);
 			const one = sent(bearer);
 			expect(one.url).toBe(`${ORIGIN}${path}`);
@@ -533,6 +567,174 @@ describe("projects requests", () => {
 			}
 		},
 	);
+
+	const WRONG: [string, (r: Request) => Promise<unknown>, ConnectReply][] = [
+		[
+			"createSection reply for another project",
+			(r) => createSection(r, null, ORIGIN, BEARER, P_ID, "Bills"),
+			reply(201, { ...SECTION, projectId: P2_ID }),
+		],
+		[
+			"renameSection reply for another section",
+			(r) => renameSection(r, null, ORIGIN, BEARER, S_ID, "Bills"),
+			reply(200, { ...SECTION, id: ID }),
+		],
+		[
+			"updateProject reply for another project",
+			(r) => updateProject(r, null, ORIGIN, BEARER, P_ID, { pinned: true }),
+			reply(200, { ...PROJECT, id: P2_ID }),
+		],
+		[
+			"updateLabel reply for another label",
+			(r) => updateLabel(r, null, ORIGIN, BEARER, L_ID, { color: "amber" }),
+			reply(200, { ...LABEL, id: ID }),
+		],
+		[
+			"getProjectTasks reply for another project",
+			(r) => getProjectTasks(r, null, ORIGIN, BEARER, P_ID),
+			reply(200, { ...PROJECT_TASKS, project: { ...PROJECT, id: P2_ID } }),
+		],
+		[
+			"createProject reply with another name",
+			(r) => createProject(r, null, ORIGIN, BEARER, { name: "Home" }),
+			reply(201, { ...PROJECT, name: "Work" }),
+		],
+		[
+			"deleteProject answered 200",
+			(r) => deleteProject(r, null, ORIGIN, BEARER, P_ID),
+			reply(200, {}),
+		],
+		[
+			"deleteSection answered 200",
+			(r) => deleteSection(r, null, ORIGIN, BEARER, S_ID),
+			reply(200, {}),
+		],
+		[
+			"deleteLabel answered 200",
+			(r) => deleteLabel(r, null, ORIGIN, BEARER, L_ID),
+			reply(200, {}),
+		],
+	];
+
+	it.each(WRONG)(
+		"a reply for another object or with a wrong status is invalid-response: %s",
+		async (_, call, response) => {
+			await expect(call(answering(response))).resolves.toStrictEqual(
+				INVALID_RESPONSE,
+			);
+		},
+	);
+
+	const CAPPED: [
+		string,
+		(r: Request) => Promise<unknown>,
+		number,
+		number,
+		unknown,
+	][] = [
+		[
+			"listProjects",
+			(r) => listProjects(r, null, ORIGIN, BEARER, DATE),
+			200,
+			LIST_MAX_REPLY_BYTES,
+			LIST,
+		],
+		[
+			"listSections",
+			(r) => listSections(r, null, ORIGIN, BEARER, null),
+			200,
+			LIST_MAX_REPLY_BYTES,
+			PAGE,
+		],
+		[
+			"getInbox",
+			(r) => getInbox(r, null, ORIGIN, BEARER),
+			200,
+			TODAY_MAX_REPLY_BYTES,
+			INBOX,
+		],
+		[
+			"getProjectTasks",
+			(r) => getProjectTasks(r, null, ORIGIN, BEARER, P_ID),
+			200,
+			TODAY_MAX_REPLY_BYTES,
+			PROJECT_TASKS,
+		],
+		[
+			"getCascadeCounts",
+			(r) => getCascadeCounts(r, null, ORIGIN, BEARER, P_ID),
+			200,
+			TASK_MAX_REPLY_BYTES,
+			CASCADE,
+		],
+		[
+			"createProject",
+			(r) => createProject(r, null, ORIGIN, BEARER, { name: "Home" }),
+			201,
+			TASK_MAX_REPLY_BYTES,
+			PROJECT,
+		],
+		[
+			"updateProject",
+			(r) => updateProject(r, null, ORIGIN, BEARER, P_ID, { pinned: true }),
+			200,
+			TASK_MAX_REPLY_BYTES,
+			PROJECT,
+		],
+		[
+			"createSection",
+			(r) => createSection(r, null, ORIGIN, BEARER, P_ID, "Bills"),
+			201,
+			TASK_MAX_REPLY_BYTES,
+			SECTION,
+		],
+		[
+			"renameSection",
+			(r) => renameSection(r, null, ORIGIN, BEARER, S_ID, "Rent"),
+			200,
+			TASK_MAX_REPLY_BYTES,
+			SECTION,
+		],
+		[
+			"updateLabel",
+			(r) => updateLabel(r, null, ORIGIN, BEARER, L_ID, { color: "amber" }),
+			200,
+			TASK_MAX_REPLY_BYTES,
+			LABEL,
+		],
+	];
+
+	it.each(CAPPED)(
+		"a reply over its cap is invalid-response: %s",
+		async (_, call, status, cap, body) => {
+			const padded = { ...(body as object), pad: "x".repeat(cap) };
+			expect(size(padded)).toBeGreaterThan(cap);
+			await expect(
+				call(answering(reply(status, padded))),
+			).resolves.toStrictEqual(INVALID_RESPONSE);
+		},
+		30_000,
+	);
+
+	it("a reply above the single-object cap is accepted where the cap is larger", async () => {
+		for (const [call, body] of [
+			[(r: Request) => listProjects(r, null, ORIGIN, BEARER, DATE), LIST],
+			[(r: Request) => listSections(r, null, ORIGIN, BEARER, null), PAGE],
+		] as const) {
+			const padded = { ...body, pad: "x".repeat(TASK_MAX_REPLY_BYTES) };
+			expect(size(padded)).toBeGreaterThan(TASK_MAX_REPLY_BYTES);
+			expect(size(padded)).toBeLessThan(LIST_MAX_REPLY_BYTES);
+			await expect(call(answering(reply(200, padded)))).resolves.toStrictEqual({
+				ok: true,
+				value: body,
+			});
+		}
+		const inbox = { ...INBOX, pad: "x".repeat(LIST_MAX_REPLY_BYTES) };
+		expect(size(inbox)).toBeLessThan(TODAY_MAX_REPLY_BYTES);
+		await expect(
+			getInbox(answering(reply(200, inbox)), null, ORIGIN, BEARER),
+		).resolves.toStrictEqual({ ok: true, value: INBOX });
+	}, 30_000);
 });
 
 const A = "\u{1D49C}";

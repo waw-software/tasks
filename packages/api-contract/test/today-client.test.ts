@@ -589,27 +589,134 @@ describe("today decoders", () => {
 			expect(decodeTask({ ...m8Task, ...bad })).toBeNull();
 		}
 
-		// A literal copy of the M7 decodeTask: an M7 client ignores the M8 keys and keeps working.
+		// A literal copy of decodeTask as it was in M7 (458c795): an M7 client keeps working on an M8 task.
 		const taskId = new RegExp(DEVICE_TOKEN_ID_PATTERN);
+		const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/;
+		const timeOfDay = /^([01]\d|2[0-3]):[0-5]\d$/;
+		const dateTime =
+			/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+		const labelHues = ["green", "blue", "amber", "violet"];
 		const isObject = (value: unknown): value is Record<string, unknown> =>
 			typeof value === "object" && value !== null && !Array.isArray(value);
-		function decodeTaskM7(value: unknown) {
+		const isTaskId = (value: unknown): value is string =>
+			typeof value === "string" && taskId.test(value);
+		const isPriority = (value: unknown): value is 1 | 2 | 3 | 4 =>
+			value === 1 || value === 2 || value === 3 || value === 4;
+		const isCalendarDate = (value: unknown): value is string => {
+			const parts = typeof value === "string" ? calendarDate.exec(value) : null;
+			if (parts === null) return false;
+			const year = Number(parts[1]);
+			const month = Number(parts[2]) - 1;
+			const day = Number(parts[3]);
+			const date = new Date(0);
+			date.setUTCFullYear(year, month, day);
+			return (
+				year > 0 &&
+				date.getUTCFullYear() === year &&
+				date.getUTCMonth() === month &&
+				date.getUTCDate() === day
+			);
+		};
+		const isDateTime = (value: unknown): value is string =>
+			typeof value === "string" &&
+			dateTime.test(value) &&
+			isCalendarDate(value.slice(0, 10)) &&
+			Number.isFinite(Date.parse(value));
+		const isTime = (value: unknown): value is string =>
+			typeof value === "string" && timeOfDay.test(value);
+		const decodeCountM7 = (value: unknown): number | null => {
+			if (typeof value !== "number") return null;
+			if (!Number.isSafeInteger(value) || value < 0) return null;
+			return value === 0 ? 0 : value;
+		};
+		const decodeLabelM7 = (value: unknown) => {
 			if (!isObject(value)) return null;
-			const { id, title, priority, createdAt, labels, subtasks } = value;
+			const { id, name, color } = value;
 			if (
-				typeof id !== "string" ||
-				!taskId.test(id) ||
-				typeof title !== "string" ||
-				typeof priority !== "number" ||
-				typeof createdAt !== "string" ||
-				!Array.isArray(labels) ||
-				!isObject(subtasks)
+				!isTaskId(id) ||
+				typeof name !== "string" ||
+				typeof color !== "string"
 			) {
 				return null;
 			}
-			return { id, title, priority, createdAt, labels, subtasks };
+			return { id, name, color: labelHues.includes(color) ? color : "green" };
+		};
+		const decodeLabelsM7 = (value: unknown) => {
+			if (!Array.isArray(value)) return null;
+			const decoded: { id: string; name: string; color: string }[] = [];
+			for (const item of value as unknown[]) {
+				const label = decodeLabelM7(item);
+				if (label === null) return null;
+				decoded.push(label);
+			}
+			return decoded;
+		};
+		const decodeSubtaskCountM7 = (value: unknown) => {
+			if (!isObject(value)) return null;
+			const done = decodeCountM7(value.done);
+			const total = decodeCountM7(value.total);
+			return done === null || total === null ? null : { done, total };
+		};
+		function decodeTaskM7(value: unknown) {
+			if (!isObject(value)) return null;
+			const { id, title, priority, dueDate, completedAt, createdAt } = value;
+			const dueTime = value.dueTime ?? null;
+			const recurrence = value.recurrence ?? null;
+			const description =
+				value.description === undefined ? null : value.description;
+			const parentId = value.parentId === undefined ? null : value.parentId;
+			const labels =
+				value.labels === undefined ? [] : decodeLabelsM7(value.labels);
+			const subtasks =
+				value.subtasks === undefined
+					? { done: 0, total: 0 }
+					: decodeSubtaskCountM7(value.subtasks);
+			if (
+				!isTaskId(id) ||
+				typeof title !== "string" ||
+				!isPriority(priority) ||
+				!(dueDate === null || isCalendarDate(dueDate)) ||
+				!(dueTime === null || isTime(dueTime)) ||
+				!(recurrence === null || typeof recurrence === "string") ||
+				!(completedAt === null || isDateTime(completedAt)) ||
+				!isDateTime(createdAt) ||
+				!(description === null || typeof description === "string") ||
+				!(parentId === null || isTaskId(parentId)) ||
+				labels === null ||
+				subtasks === null
+			) {
+				return null;
+			}
+			return {
+				id,
+				title,
+				priority,
+				dueDate,
+				dueTime,
+				recurrence,
+				completedAt,
+				createdAt,
+				description,
+				parentId,
+				labels,
+				subtasks,
+			};
 		}
-		expect(decodeTaskM7(m8Task)).not.toBeNull();
+
+		expect(decodeTaskM7(m8Task)).toStrictEqual({
+			id: ID,
+			title: "Water the plants",
+			priority: 2,
+			dueDate: DATE,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: CREATED_AT,
+			description: "Bring the can",
+			parentId: null,
+			labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
+			subtasks: { done: 1, total: 2 },
+		});
 	});
 
 	it("createTaskBody writes projectId only when set", () => {

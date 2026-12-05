@@ -830,28 +830,137 @@ describe("projects calls with the active credential", () => {
 		expect(server.lines()).toEqual(before);
 	});
 
-	it("REQ-010 a projects reply that carries the device token is invalid-response", async () => {
-		const { connection, server } = setup(SAVED);
-		await connection.load();
-		server.replies.set("GET /inbox", () =>
-			reply(200, { tasks: [{ ...OPEN_TASK, title: "Water" }], count: 1 }),
-		);
-		// Control: the reply decodes on its own, so only the token check can refuse it.
-		await expect(connection.projects.inbox()).resolves.toMatchObject({
-			ok: true,
-		});
-		server.replies.set("GET /inbox", () =>
-			reply(200, {
-				tasks: [{ ...OPEN_TASK, title: `Water ${DEVICE_TOKEN}` }],
-				count: 1,
+	const PROJECT_ROW = {
+		id: ID,
+		color: "blue",
+		parentId: null,
+		pinned: false,
+		archivedAt: null,
+		createdAt: "2026-11-20T09:00:00.000Z",
+		openTasks: 3,
+	};
+	const SECTION_ROW = {
+		id: ID,
+		projectId: ID,
+		createdAt: "2026-11-20T09:00:00.000Z",
+	};
+	const WITH_TOKEN = `Home ${DEVICE_TOKEN}`;
+
+	// cascade and the three removes carry no string a server could fill: they are not listed.
+	const TOKEN_CASES: {
+		name: string;
+		line: string;
+		status: number;
+		// The reply, with `text` in the string a server could fill.
+		body: (text: string) => unknown;
+		call: (projects: ProjectsConnection, text: string) => Promise<unknown>;
+	}[] = [
+		{
+			name: "list",
+			line: `GET /projects?date=${DETAIL_DATE}`,
+			status: 200,
+			body: (text) => ({
+				projects: [{ ...PROJECT_ROW, name: text }],
+				counts: { inbox: 0, today: 0 },
 			}),
-		);
+			call: (projects) => projects.list(DETAIL_DATE),
+		},
+		{
+			name: "sections",
+			line: "GET /sections",
+			status: 200,
+			body: (text) => ({
+				sections: [{ ...SECTION_ROW, name: text }],
+				next: null,
+			}),
+			call: (projects) => projects.sections(null),
+		},
+		{
+			name: "tasks",
+			line: `GET /projects/${ID}/tasks`,
+			status: 200,
+			body: (text) => ({
+				project: { ...PROJECT_ROW, name: "Home" },
+				sections: [],
+				tasks: [{ ...OPEN_TASK, title: text }],
+				count: 1,
+				completed: { tasks: [], count: 0 },
+			}),
+			call: (projects) => projects.tasks(ID),
+		},
+		{
+			name: "inbox",
+			line: "GET /inbox",
+			status: 200,
+			body: (text) => ({ tasks: [{ ...OPEN_TASK, title: text }], count: 1 }),
+			call: (projects) => projects.inbox(),
+		},
+		{
+			// The input carries `text` too, so the reply's name matches it.
+			name: "create",
+			line: "POST /projects",
+			status: 201,
+			body: (text) => ({ ...PROJECT_ROW, name: text }),
+			call: (projects, text) => projects.create({ name: text }),
+		},
+		{
+			name: "update",
+			line: `PATCH /projects/${ID}`,
+			status: 200,
+			body: (text) => ({ ...PROJECT_ROW, name: text }),
+			call: (projects) => projects.update(ID, { pinned: true }),
+		},
+		{
+			name: "createSection",
+			line: "POST /sections",
+			status: 201,
+			body: (text) => ({ ...SECTION_ROW, name: text }),
+			call: (projects, text) => projects.createSection(ID, text),
+		},
+		{
+			name: "renameSection",
+			line: `PATCH /sections/${ID}`,
+			status: 200,
+			body: (text) => ({ ...SECTION_ROW, name: text }),
+			call: (projects, text) => projects.renameSection(ID, text),
+		},
+		{
+			name: "move",
+			line: PATCH_LINE,
+			status: 200,
+			body: (text) => ({ ...DETAIL, title: text }),
+			call: (projects) =>
+				projects.move(ID, { projectId: null, sectionId: null }, DETAIL_DATE),
+		},
+		{
+			name: "updateLabel",
+			line: `PATCH /labels/${ID}`,
+			status: 200,
+			body: (text) => ({ id: ID, name: text, color: "amber" }),
+			call: (projects) => projects.updateLabel(ID, { color: "amber" }),
+		},
+	];
 
-		const result = await connection.projects.inbox();
+	it.each(TOKEN_CASES.map((row) => [row.name, row] as const))(
+		"REQ-010 a projects reply that carries the device token is invalid-response: %s",
+		async (_name, row) => {
+			const { connection, server } = setup(SAVED);
+			await connection.load();
+			server.replies.set(row.line, () => reply(row.status, row.body("Home")));
+			// Control: the reply decodes on its own, so only the token check can refuse it.
+			await expect(
+				row.call(connection.projects, "Home"),
+			).resolves.toMatchObject({ ok: true });
+			server.replies.set(row.line, () =>
+				reply(row.status, row.body(WITH_TOKEN)),
+			);
 
-		expect(result).toEqual({ ok: false, error: "invalid-response" });
-		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
-	});
+			const result = await row.call(connection.projects, WITH_TOKEN);
+
+			expect(result).toEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+		},
+	);
 });
 
 describe("pairing with the active credential", () => {
