@@ -243,6 +243,16 @@ describe("labels store", () => {
 			'update "labels" set "name" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
 		);
 		expect(update?.params).toEqual(["Money", L1]);
+		expect(caseOnly.statements.map((s) => s.text)).toEqual([
+			"begin",
+			"select pg_advisory_xact_lock($1)",
+			'select "id", "name", "color" from "labels" where "labels"."id" = $1',
+			OTHER_NAME_SQL,
+			'update "labels" set "name" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+			"commit",
+		]);
+		expect(caseOnly.statements[1]?.params).toEqual([72026207]);
+		expect(caseOnly.statements[2]?.params).toEqual([L1]);
 
 		const raced = sqlDb((s) => {
 			if (isLabelById(s)) return [current];
@@ -286,6 +296,14 @@ describe("labels store", () => {
 			'update "labels" set "color" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
 		);
 		expect(update?.params).toEqual(["violet", L1]);
+		expect(hue.statements.map((s) => s.text)).toEqual([
+			"begin",
+			"select pg_advisory_xact_lock($1)",
+			'select "id", "name", "color" from "labels" where "labels"."id" = $1',
+			'update "labels" set "color" = $1 where "labels"."id" = $2 returning "id", "name", "color"',
+			"commit",
+		]);
+		expect(hue.statements[1]?.params).toEqual([72026207]);
 
 		const both = sqlDb((s) => {
 			if (isLabelById(s)) return [current];

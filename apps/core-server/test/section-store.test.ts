@@ -231,6 +231,9 @@ describe("section store", () => {
 			if (isSectionRead(s)) return [{ projectId: A }];
 			if (isOneLock(s)) return [projectRow()];
 			if (isRenameUpdate(s)) return [sectionRow({ id: S0, name: s.params[0] })];
+			// The project already has the section "bills" (this one): any duplicate-name pre-check finds it.
+			if (/^select .* from "sections"/.test(s.text))
+				return [sectionRow({ id: S0, projectId: A, name: "bills" })];
 			return [];
 		};
 		const fresh = sqlDb(respond);
