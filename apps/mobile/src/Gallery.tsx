@@ -1,11 +1,14 @@
+import type { ProjectsBridge } from "@waw/api-contract/connect";
 import {
 	type HighlightSegment,
 	highlightSegments,
 	type LabelCountView,
 	type ManualFields,
 	type ParseView,
+	type ProjectChoice,
 	type QuickAddChip,
 	quickAddChips,
+	quickAddHint,
 	type SectionsPort,
 	shownKinds,
 	type TodayData,
@@ -20,9 +23,11 @@ import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
+import { EditLabelSheet } from "./labels/EditLabelSheet";
 import { BrowseScreen } from "./nav/BrowseScreen";
 import { NavFrame } from "./nav/MobileNav";
 import OverlaysGallery from "./OverlaysGallery";
+import { EditProjectScreen } from "./projects/EditProjectScreen";
 import { InboxList } from "./projects/InboxScreen";
 import { MoveSheet } from "./projects/MoveSheet";
 import { ProjectList } from "./projects/ProjectScreen";
@@ -47,6 +52,7 @@ import {
 	FIXTURE_DATE,
 	inboxData,
 	mixedData,
+	navList,
 	navSnapshot,
 	projectsData,
 	readySnapshot,
@@ -214,6 +220,10 @@ export type GallerySection =
 	| "move-picker"
 	| "quick-add"
 	| "quick-add-plain"
+	| "quick-add-project"
+	| "edit-project"
+	| "delete-project"
+	| "edit-label"
 	| "task-detail"
 	| "delete-task"
 	| "due-picker"
@@ -239,6 +249,10 @@ const titles: Record<GallerySection, string> = {
 	"move-picker": "Inbox",
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
+	"quick-add-project": "New task",
+	"edit-project": "Edit project",
+	"delete-project": "Edit project",
+	"edit-label": "Browse",
 	"task-detail": "Task",
 	"delete-task": "Task",
 	"due-picker": "Due date",
@@ -301,6 +315,98 @@ const quickAddFixtures: Record<
 		showTime: false,
 	},
 };
+
+const homeProject = navList.projects.find(({ name }) => name === "Home");
+const homeChoice: ProjectChoice | null =
+	homeProject === undefined
+		? null
+		: { id: homeProject.id, name: homeProject.name, color: homeProject.color };
+
+const projectsShown = shownKinds((name) =>
+	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+);
+
+const projectQuickAddFixture: QuickAddFixture = {
+	segments: highlightSegments(
+		sampleText,
+		sampleParse.tokens,
+		projectsShown,
+		homeChoice,
+	),
+	chips: quickAddChips(sampleParse, sampleToday, projectsShown, homeChoice),
+	showTime: true,
+};
+
+const galleryProjects: Pick<
+	ProjectsBridge,
+	"create" | "update" | "remove" | "cascade"
+> = {
+	create: async () => {
+		throw new Error("gallery fixture");
+	},
+	update: async () => {
+		throw new Error("gallery fixture");
+	},
+	remove: async () => ({ ok: true, value: null }),
+	cascade: async () => ({
+		ok: true,
+		value: { tasks: 5, sections: 2, subProjects: 1 },
+	}),
+};
+
+const galleryLabelBridge: Pick<ProjectsBridge, "updateLabel" | "removeLabel"> =
+	{
+		updateLabel: async () => {
+			throw new Error("gallery fixture");
+		},
+		removeLabel: async () => ({ ok: true, value: null }),
+	};
+
+function EditProjectGallery({ deleting }: { deleting: boolean }) {
+	const [confirm, setConfirm] = useState(deleting);
+	if (homeProject === undefined) return null;
+	return (
+		<EditProjectScreen
+			mode={{ kind: "edit", project: homeProject }}
+			list={navList}
+			projects={galleryProjects}
+			deleting={confirm}
+			onDeletingChange={setConfirm}
+			onBack={() => {}}
+			onSaved={() => {}}
+			onDeleted={() => {}}
+			onChanged={() => {}}
+			onUnauthorized={async () => {}}
+		/>
+	);
+}
+
+function EditLabelGallery() {
+	const [deleting, setDeleting] = useState(false);
+	const label = navSnapshot.labels?.find(({ name }) => name === "money");
+	if (label === undefined) return null;
+	return (
+		<>
+			<NavGallery section="browse" />
+			<EditLabelSheet
+				open
+				label={label}
+				bridge={galleryLabelBridge}
+				labels={async () => ({
+					ok: true,
+					value: [{ ...label, openTasks: 6 }],
+				})}
+				deleting={deleting}
+				onDeletingChange={setDeleting}
+				onClose={() => {}}
+				onSaved={() => {}}
+				onDeleted={() => {}}
+				onChanged={() => {}}
+				onUnauthorized={async () => {}}
+			/>
+		</>
+	);
+}
 
 function TaskDetailGallery({
 	confirm,
@@ -484,6 +590,27 @@ export default function Gallery({
 
 	if (section === "quick-add" || section === "quick-add-plain") {
 		return <QuickAddGallery fixture={quickAddFixtures[section]} />;
+	}
+
+	if (section === "quick-add-project") {
+		return (
+			<QuickAddGallery
+				fixture={projectQuickAddFixture}
+				hintText={quickAddHint({
+					labels: true,
+					projects: true,
+					desktop: false,
+				})}
+			/>
+		);
+	}
+
+	if (section === "edit-project" || section === "delete-project") {
+		return <EditProjectGallery deleting={section === "delete-project"} />;
+	}
+
+	if (section === "edit-label") {
+		return <EditLabelGallery />;
 	}
 
 	if (
@@ -670,7 +797,13 @@ function NavGallery({
 	);
 }
 
-function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
+function QuickAddGallery({
+	fixture,
+	hintText = QUICK_ADD_HINT,
+}: {
+	fixture: QuickAddFixture;
+	hintText?: string;
+}) {
 	const [text, setText] = useState(sampleText);
 	const [manual, setManual] = useState<ManualFields>({});
 	const unchanged = text === sampleText;
@@ -687,7 +820,7 @@ function QuickAddGallery({ fixture }: { fixture: QuickAddFixture }) {
 				onManualChange={setManual}
 				showTime={fixture.showTime}
 				today={sampleToday}
-				hintText={QUICK_ADD_HINT}
+				hintText={hintText}
 				pending={false}
 				onSubmit={() => {}}
 				onCancel={() => {}}
