@@ -259,7 +259,7 @@ REST, JSON, token in the `Authorization` header. The task, project, section, Inb
   - `GET /projects/:id/tasks` returns the project's open and completed tasks and its sections, an archived project included. `GET /projects/:id/cascade` returns the counts of tasks, sections and sub-projects a delete would remove. A deleted or unknown project is a 404.
   - `GET /inbox` lists the open top-level tasks without a project.
 - Sections (M8):
-  - `GET /sections?after=<id>&limit=<1..500>` pages all live sections; `next` is null unless a further section exists.
+  - `GET /sections?after=<id>&limit=<1..500>` pages the live sections of live, non-archived projects; `next` is null unless a further section exists.
   - `POST /sections` takes `{ projectId, name }`, 409 `too_many_sections` for the 201st in a project and `name_taken`.
   - `PATCH /sections/:id` takes `{ name }`. `DELETE /sections/:id` deletes the section and its tasks softly and answers 204.
 - Task keys (M8): `POST /tasks` also takes `projectId` and `sectionId` (a section needs its project; a subtask takes neither and copies its parent's). `PATCH /tasks/:id` takes `projectId` (null moves the task to Inbox) and `sectionId`, and moves the task's subtasks with it. A project change that meets a concurrent one is a 409 `conflict`.
