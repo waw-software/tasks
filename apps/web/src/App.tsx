@@ -2,6 +2,8 @@ import type { SetupClaimResponse } from "@waw/api-contract";
 import type {
 	DesktopBridge,
 	PairingBridge,
+	ProjectsBridge,
+	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
@@ -27,6 +29,8 @@ import {
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
+import { AppShell } from "./nav/AppShell.tsx";
+import type { Route } from "./nav/route.ts";
 import { PairPhoneDialog } from "./pair/PairPhoneDialog.tsx";
 import {
 	galleryPairing,
@@ -46,6 +50,7 @@ import {
 	type QuickAddFixture,
 	sampleToday,
 } from "./quick-add/quick-add-fixtures.ts";
+import type { QuickAddRequests } from "./quick-add/useQuickAdd.ts";
 import { Setup } from "./Setup.tsx";
 import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
 import { LabelPicker } from "./task-detail/LabelPicker.tsx";
@@ -66,7 +71,9 @@ import { TodayView } from "./today/TodayView.tsx";
 import {
 	allDoneData,
 	emptyData,
+	galleryProjectList,
 	mixedData,
+	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures.ts";
 import { Button } from "./ui/Button.tsx";
@@ -135,6 +142,77 @@ function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
 			/>
 		</Shell>
+	);
+}
+
+const never = <T,>(): Promise<T> => new Promise<T>(() => {});
+
+function NavGallery({
+	route,
+	menuOpen,
+}: {
+	route?: Route;
+	menuOpen?: boolean;
+}) {
+	const [tasks] = useState<TasksBridge>(() => ({
+		today: async () => ({ ok: true, value: { ...projectsData } }),
+		setCompleted: () => never(),
+		parse: () => never(),
+		cancelParse: async () => {},
+		create: () => never(),
+	}));
+	const [detail] = useState(() => ({
+		bridge: {
+			get: () => never(),
+			update: () => never(),
+			remove: () => never(),
+			complete: () => never(),
+			addSubtask: () => never(),
+			labels: async () => ({ ok: true as const, value: galleryLabels }),
+			createLabel: () => never(),
+		} satisfies TaskDetailBridge,
+		today: () => DETAIL_TODAY,
+	}));
+	const [projects] = useState<ProjectsBridge>(() => ({
+		list: async () => ({ ok: true, value: galleryProjectList }),
+		sections: () => never(),
+		tasks: () => never(),
+		cascade: () => never(),
+		inbox: () => never(),
+		create: () => never(),
+		update: () => never(),
+		remove: () => never(),
+		createSection: () => never(),
+		renameSection: () => never(),
+		removeSection: () => never(),
+		move: () => never(),
+		updateLabel: () => never(),
+		removeLabel: () => never(),
+	}));
+	const [requests] = useState<QuickAddRequests>(() => ({
+		subscribe: () => () => {},
+	}));
+	const [pairing] = useState<PairingBridge>(() => ({ issue: () => never() }));
+	return (
+		<AppShell
+			host="home-server"
+			today={() => DETAIL_TODAY}
+			hasCapability={() => true}
+			tasks={tasks}
+			detail={detail}
+			projects={projects}
+			quickAdd={{ requests, open: () => {} }}
+			pairing={pairing}
+			onUnauthorized={async () => {}}
+			onSignOut={() => {}}
+			signOutPending={false}
+			limited={false}
+			onCheckAgain={() => {}}
+			onNewProject={() => {}}
+			onEditLabel={() => {}}
+			{...(route ? { route } : {})}
+			{...(menuOpen ? { initialStatusMenuOpen: true } : {})}
+		/>
 	);
 }
 
@@ -553,6 +631,18 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/priority-labels") {
 		return <PriorityLabelsGallery key={hash} />;
+	}
+	if (
+		galleryEnabled &&
+		(hash === "#/gallery/main" || hash === "#/gallery/today-tabs")
+	) {
+		return <NavGallery key={hash} route={{ name: "today" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/browse") {
+		return <NavGallery key={hash} route={{ name: "browse" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/status-menu") {
+		return <NavGallery key={hash} route={{ name: "today" }} menuOpen />;
 	}
 	// The desktop app's preload exposes the bridge; its main process keeps the session.
 	const bridge = findDesktopBridge(window as { wawDesktop?: unknown });
