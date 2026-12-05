@@ -94,7 +94,8 @@ const sectionRow = (s: Stored): Row => ({
  */
 function sectionsDb(options: Options = {}) {
 	const statements: Statement[] = [];
-	const stored: Stored[] = [...(options.sections ?? [])];
+	// Copies of the rows: a write of one test never reaches the seed of another.
+	const stored: Stored[] = (options.sections ?? []).map((s) => ({ ...s }));
 	const projects = options.projects ?? { [homeProject]: { archived: false } };
 	const counts = { lookups: 0 };
 	const respond = ({ text, params }: Statement): Row[] => {
@@ -673,7 +674,9 @@ describe("sections routes", () => {
 			const wrong = await call(
 				target,
 				route,
-				bodyHeaders({ authorization: "Bearer waw_dev_wrong" }),
+				route.body
+					? bodyHeaders({ authorization: "Bearer waw_dev_wrong" })
+					: { authorization: "Bearer waw_dev_wrong" },
 			);
 
 			for (const res of [none, wrong]) {
