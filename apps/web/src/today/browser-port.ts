@@ -2,6 +2,7 @@
 // is the credential, and no header names it.
 import type {
 	ConnectReply,
+	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
@@ -9,14 +10,27 @@ import { createTransport } from "@waw/api-contract/connection";
 import {
 	completeTask,
 	createLabel,
+	createProject,
+	createSection,
 	createTask,
+	deleteLabel,
+	deleteProject,
+	deleteSection,
 	deleteTask,
 	fetchToday,
+	getCascadeCounts,
+	getInbox,
+	getProjectTasks,
 	getTask,
 	listLabels,
+	listProjects,
+	listSections,
 	parseQuickAdd,
+	renameSection,
 	setTaskCompleted,
 	type TasksAuth,
+	updateLabel,
+	updateProject,
 	updateTask,
 } from "@waw/api-contract/today";
 
@@ -75,6 +89,80 @@ export function createBrowserTaskDetailPort(
 		createLabel: (name) =>
 			transport.run((request, signal) =>
 				createLabel(request, signal, origin, auth, name),
+			),
+	});
+}
+
+export function createBrowserProjectsPort(
+	origin: string,
+	fetcher: BrowserFetch,
+	options: { timeoutMs?: number } = {},
+): ProjectsBridge {
+	const transport = createCookieTransport(fetcher, options);
+	return Object.freeze<ProjectsBridge>({
+		list: (date) =>
+			transport.run((request, signal) =>
+				listProjects(request, signal, origin, auth, date),
+			),
+		sections: (after) =>
+			transport.run((request, signal) =>
+				listSections(request, signal, origin, auth, after),
+			),
+		tasks: (id) =>
+			transport.run((request, signal) =>
+				getProjectTasks(request, signal, origin, auth, id),
+			),
+		cascade: (id) =>
+			transport.run((request, signal) =>
+				getCascadeCounts(request, signal, origin, auth, id),
+			),
+		inbox: () =>
+			transport.run((request, signal) =>
+				getInbox(request, signal, origin, auth),
+			),
+		create: (input) =>
+			transport.run((request, signal) =>
+				createProject(request, signal, origin, auth, input),
+			),
+		update: (id, patch) =>
+			transport.run((request, signal) =>
+				updateProject(request, signal, origin, auth, id, patch),
+			),
+		remove: (id) =>
+			transport.run((request, signal) =>
+				deleteProject(request, signal, origin, auth, id),
+			),
+		createSection: (projectId, name) =>
+			transport.run((request, signal) =>
+				createSection(request, signal, origin, auth, projectId, name),
+			),
+		renameSection: (id, name) =>
+			transport.run((request, signal) =>
+				renameSection(request, signal, origin, auth, id, name),
+			),
+		removeSection: (id) =>
+			transport.run((request, signal) =>
+				deleteSection(request, signal, origin, auth, id),
+			),
+		move: (taskId, to, date) =>
+			transport.run((request, signal) =>
+				updateTask(
+					request,
+					signal,
+					origin,
+					auth,
+					taskId,
+					{ projectId: to.projectId, sectionId: to.sectionId },
+					date,
+				),
+			),
+		updateLabel: (id, patch) =>
+			transport.run((request, signal) =>
+				updateLabel(request, signal, origin, auth, id, patch),
+			),
+		removeLabel: (id) =>
+			transport.run((request, signal) =>
+				deleteLabel(request, signal, origin, auth, id),
 			),
 	});
 }
