@@ -90,6 +90,7 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	const [labelPending, setLabelPending] = useState(false);
 	const [moveOpen, setMoveOpen] = useState(false);
 	const [place, setPlace] = useState<ShownPlace | null>(null);
+	const moveSeq = useRef(0);
 	const [placeId, setPlaceId] = useState(p.id);
 	if (placeId !== p.id) {
 		setPlaceId(p.id);
@@ -370,11 +371,13 @@ export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 						sectionId: shown.section?.id ?? null,
 					}}
 					onMove={async (choice) => {
+						moveSeq.current += 1;
+						const seq = moveSeq.current;
 						const r = await move.onMove(detail.id, {
 							projectId: choice.projectId,
 							sectionId: choice.sectionId,
 						});
-						if (r.ok) {
+						if (r.ok && seq === moveSeq.current) {
 							setPlace({
 								project: r.value.project ?? null,
 								section: r.value.section ?? null,
