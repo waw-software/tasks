@@ -16,6 +16,7 @@ export type BrowseViewProps = {
 	snapshot: NavSnapshot;
 	statusExpanded: boolean;
 	onStatus(): void;
+	statusMenu?: React.ReactNode;
 	onNewProject?: () => void;
 	onEditLabel?: (id: string) => void;
 };
@@ -113,6 +114,7 @@ export function BrowseView({
 	snapshot,
 	statusExpanded,
 	onStatus,
+	statusMenu,
 	onNewProject,
 	onEditLabel,
 }: BrowseViewProps): React.JSX.Element {
@@ -179,6 +181,7 @@ export function BrowseView({
 					/>
 					{statusText(snapshot.status)}
 				</button>
+				{statusMenu}
 			</div>
 
 			<a

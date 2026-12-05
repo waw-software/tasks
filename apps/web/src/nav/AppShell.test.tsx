@@ -403,6 +403,88 @@ test("REQ-004 AC-20 a completed Today task refreshes the counts", async () => {
 	expect(list).toHaveBeenCalledTimes(2);
 });
 
+test("REQ-005 a quick-add request on narrow Browse switches to Today and opens quick add", async () => {
+	stubViewport(390);
+	window.location.hash = "#/browse";
+	// Like the ConnectFlow emitter: a request with no listener is kept for the next one.
+	const listeners = new Set<() => void>();
+	let pending = false;
+	const open = vi.fn(() => {
+		if (listeners.size > 0) for (const l of [...listeners]) l();
+		else pending = true;
+	});
+	const hub = {
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			if (pending) {
+				pending = false;
+				listener();
+			}
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			quickAdd: { requests: hub, open },
+		}),
+	);
+	await screen.findByRole("heading", { level: 2, name: "Browse" });
+	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+
+	await act(async () => {
+		for (const l of [...listeners]) l();
+	});
+
+	expect(window.location.hash).toBe("#/today");
+	expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy();
+});
+
+test("REQ-004 AC-20 on Browse the status menu sits right under the status pill", async () => {
+	stubViewport(390);
+	window.location.hash = "#/browse";
+	await show(props(scriptedList(ok(galleryProjectList))));
+
+	fireEvent.click(await screen.findByRole("button", { name: STATUS }));
+
+	const signOut = screen.getByRole("button", { name: "Sign out" });
+	const inbox = screen.getByRole("link", { name: "Inbox, 3 tasks" });
+	expect(
+		signOut.compareDocumentPosition(inbox) & Node.DOCUMENT_POSITION_FOLLOWING,
+	).toBeTruthy();
+});
+
+test("REQ-004 AC-20 a failed Today load refreshes the server status, and a later success after an outage refreshes it again", async () => {
+	stubViewport(1440);
+	const list = scriptedList(
+		ok(galleryProjectList),
+		{ ok: false, error: "unreachable" },
+		ok(galleryProjectList),
+	);
+	let todayCalls = 0;
+	const tasks: TasksBridge = {
+		...fakeTasks(),
+		today: async (query) => {
+			todayCalls += 1;
+			return todayCalls === 1
+				? { ok: false, error: "unreachable" }
+				: ok({ ...projectsData, date: query.date });
+		},
+	};
+	await show(props(list, { tasks }));
+
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	expect(await screen.findByText("home-server · not reachable")).toBeTruthy();
+
+	await act(async () => {
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+	});
+
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+	expect(await screen.findByText(STATUS)).toBeTruthy();
+});
+
 // Every inner call answers `reply`; `list` and `labels` answer what a refresh needs.
 function navRig(reply: unknown) {
 	const answer = () => Promise.resolve(reply) as never;

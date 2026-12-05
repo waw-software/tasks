@@ -95,7 +95,13 @@ export function useNav(o: UseNavOptions): Nav {
 			}
 		};
 		return {
-			today: (query) => tasksInner.today(query),
+			today: async (query) => {
+				const result = await tasksInner.today(query);
+				if (!result.ok || store.snapshot().status.state === "not-reachable") {
+					void store.refresh();
+				}
+				return result;
+			},
 			parse: (body) => tasksInner.parse(body),
 			cancelParse: () => tasksInner.cancelParse(),
 			create: (input) => after(tasksInner.create(input)),

@@ -6,7 +6,7 @@ import type {
 } from "@waw/api-contract/connect";
 import { archivedRows, projectRows } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
@@ -86,6 +86,28 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	const list = snapshot.projects;
 	const shown = route.name === "browse" && narrow ? "browse" : "today";
 
+	// Browse has no quick-add host: a request there goes to Today, which opens it.
+	const [openPending, setOpenPending] = useState(false);
+	const quickAddRequests = p.quickAdd?.requests;
+	const openQuickAdd = useRef(p.quickAdd?.open);
+	openQuickAdd.current = p.quickAdd?.open;
+	const forwarding =
+		shown === "browse" &&
+		quickAddRequests !== undefined &&
+		p.route === undefined;
+	useEffect(() => {
+		if (!forwarding || quickAddRequests === undefined) return;
+		return quickAddRequests.subscribe(() => {
+			setOpenPending(true);
+			navigate({ name: "today" });
+		});
+	}, [forwarding, quickAddRequests, navigate]);
+	useEffect(() => {
+		if (shown !== "today" || !openPending) return;
+		setOpenPending(false);
+		openQuickAdd.current?.();
+	}, [shown, openPending]);
+
 	const today = (
 		<TodayScreen
 			tasks={nav.tasks}
@@ -162,16 +184,14 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				>
 					{banners}
 					{shown === "browse" ? (
-						<>
-							<BrowseView
-								snapshot={snapshot}
-								statusExpanded={statusOpen}
-								onStatus={() => setStatusOpen((open) => !open)}
-								{...(p.onNewProject ? { onNewProject: p.onNewProject } : {})}
-								{...(p.onEditLabel ? { onEditLabel: p.onEditLabel } : {})}
-							/>
-							{menu}
-						</>
+						<BrowseView
+							snapshot={snapshot}
+							statusExpanded={statusOpen}
+							onStatus={() => setStatusOpen((open) => !open)}
+							statusMenu={menu}
+							{...(p.onNewProject ? { onNewProject: p.onNewProject } : {})}
+							{...(p.onEditLabel ? { onEditLabel: p.onEditLabel } : {})}
+						/>
 					) : (
 						today
 					)}
