@@ -33,18 +33,18 @@ function Panel({
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key === "Escape") close.current();
 		};
-		const onPointer = (event: PointerEvent | MouseEvent) => {
+		// A click, not a press: React runs the trigger's toggle at the root before
+		// the event reaches the document, so the trigger can close its own menu.
+		const onClick = (event: MouseEvent) => {
 			if (ref.current && !ref.current.contains(event.target as Node)) {
 				close.current();
 			}
 		};
 		document.addEventListener("keydown", onKey);
-		document.addEventListener("pointerdown", onPointer);
-		document.addEventListener("mousedown", onPointer);
+		document.addEventListener("click", onClick);
 		return () => {
 			document.removeEventListener("keydown", onKey);
-			document.removeEventListener("pointerdown", onPointer);
-			document.removeEventListener("mousedown", onPointer);
+			document.removeEventListener("click", onClick);
 		};
 	}, [open]);
 

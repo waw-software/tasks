@@ -265,6 +265,33 @@ test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => 
 	expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
 });
 
+test("REQ-004 AC-20 the status button closes its open menu, and a press outside closes it", async () => {
+	stubViewport(1440);
+	await show(props(scriptedList(ok(galleryProjectList))));
+
+	// A real press: pointer down, mouse down, then the click.
+	const press = (element: HTMLElement) => {
+		fireEvent.pointerDown(element);
+		fireEvent.mouseDown(element);
+		fireEvent.click(element);
+	};
+	const status = screen.getByRole("button", { name: STATUS });
+
+	press(status);
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	expect(status.getAttribute("aria-expanded")).toBe("true");
+
+	press(status);
+	expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+	expect(status.getAttribute("aria-expanded")).toBe("false");
+
+	press(status);
+	expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	press(screen.getByRole("heading", { level: 2, name: "Today" }));
+	expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+	expect(status.getAttribute("aria-expanded")).toBe("false");
+});
+
 test("REQ-010 AC-34 without projects renders the M7 Shell with no sidebar, tab bar or hash change", async () => {
 	stubViewport(1440);
 	const origin = "https://tasks.example.com";
