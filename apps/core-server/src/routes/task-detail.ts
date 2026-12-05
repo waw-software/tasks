@@ -143,6 +143,8 @@ const taskDetailRoutes: FastifyPluginAsync<AppOptions> = async (
 				changes.priority = toPriority(body.priority);
 			}
 			if (body.labels !== undefined) changes.labels = body.labels;
+			if (body.projectId !== undefined) changes.projectId = body.projectId;
+			if (body.sectionId !== undefined) changes.sectionId = body.sectionId;
 			const result = await updateTask(
 				db,
 				request.params.id,

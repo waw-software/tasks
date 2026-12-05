@@ -24,6 +24,11 @@ const uuid =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const bearer = { authorization: `Bearer ${deviceToken}` };
 const labelOne = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const projectHome = "1a2b3c4d-1111-4111-8111-aaaaaaaaaaaa";
+const projectWork = "2a2b3c4d-2222-4222-8222-bbbbbbbbbbbb";
+const projectArchived = "3a2b3c4d-3333-4333-8333-cccccccccccc";
+const sectionBacklog = "4a2b3c4d-4444-4444-8444-dddddddddddd";
+const sectionHome = "5a2b3c4d-5555-4555-8555-eeeeeeeeeeee";
 
 /** Fastify's own validation error, which every route 400 of the task routes follows. */
 const invalid = (message: string) => ({
@@ -131,9 +136,30 @@ function taskRow(overrides: Record<string, unknown> = {}) {
 		deletedAt: null,
 		nextOccurrenceId: null,
 		recurrenceAnchor: null,
+		projectId: null,
+		sectionId: null,
 		...overrides,
 	};
 }
+
+/** A project row in the schema column order, with driver values. */
+function projectRow(overrides: Record<string, unknown> = {}) {
+	return {
+		id: projectWork,
+		name: "Work",
+		color: "blue",
+		parentId: null,
+		position: 0,
+		pinned: false,
+		archivedAt: null,
+		deletedAt: null,
+		createdAt: "2026-11-29T09:00:00.000Z",
+		updatedAt: "2026-11-29T09:00:00.000Z",
+		...overrides,
+	};
+}
+
+type SectionSeed = { id: string; projectId: string; name: string };
 
 const camel = (column: string) =>
 	column.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
@@ -188,11 +214,47 @@ function completionDb(labelRows: Record<string, unknown>[] = []) {
 	const statements: Statement[] = [];
 	const completions: ("set" | "clear")[] = [];
 	const rows: TaskRows = {};
+	const projectRows: Record<string, Record<string, unknown>> = {};
+	const sectionRows: Record<string, SectionSeed> = {};
+	// When set, the locked read of a task (`for update`) answers this project instead of the stored one.
+	let lockedProject: string | null | undefined;
 	let labelSelects = 0;
 	const respond = ({ text, params }: Statement): Record<string, unknown>[] => {
 		if (/^select .*from "device_tokens"/s.test(text)) {
 			counts.lookups += 1;
 			return [{ id: deviceId }];
+		}
+		if (/^select .*from "projects" inner join "tasks"/s.test(text)) {
+			return Object.values(rows)
+				.filter((row) => params.includes(row.id))
+				.flatMap((row) => {
+					const project = projectRows[String(row.projectId)];
+					return project && !project.deletedAt
+						? [
+								{
+									taskId: row.id,
+									id: project.id,
+									name: project.name,
+									color: project.color,
+								},
+							]
+						: [];
+				});
+		}
+		// A task select holds a `from "projects"` subquery of its own: it is not a project read.
+		if (/^select .*from "projects"/s.test(text) && !/from "tasks"/.test(text)) {
+			return Object.values(projectRows)
+				.filter((project) => params.includes(project.id) && !project.deletedAt)
+				.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+		}
+		if (/^select .*from "sections"/s.test(text) && !/from "tasks"/.test(text)) {
+			const section = sectionRows[String(params[0])];
+			if (/"project_id"/.test(text)) {
+				return section && section.projectId === params[1]
+					? [{ id: section.id }]
+					: [];
+			}
+			return section ? [{ id: section.id, name: section.name }] : [];
 		}
 		if (/^select .*from "labels"/s.test(text)) {
 			if (/count\(/.test(text)) {
@@ -208,7 +270,12 @@ function completionDb(labelRows: Record<string, unknown>[] = []) {
 			}
 			const found = rows[String(params[0])];
 			const live = !text.includes('"deleted_at" is null') || !found?.deletedAt;
-			return found && live ? [found] : [];
+			if (!found || !live) {
+				return [];
+			}
+			return lockedProject !== undefined && /for update$/.test(text)
+				? [{ ...found, projectId: lockedProject }]
+				: [found];
 		}
 		if (/^insert into "tasks"/.test(text)) {
 			const created = taskRow(insertOf({ text, params }));
@@ -258,7 +325,24 @@ function completionDb(labelRows: Record<string, unknown>[] = []) {
 	const seed = (id: string, overrides: Record<string, unknown> = {}) => {
 		rows[id] = taskRow({ id, ...overrides });
 	};
-	return { db, counts, statements, completions, seed };
+	const seedProject = (id: string, overrides: Record<string, unknown> = {}) => {
+		projectRows[id] = projectRow({ id, ...overrides });
+	};
+	const seedSection = (id: string, projectId: string, name: string) => {
+		sectionRows[id] = { id, projectId, name };
+	};
+	return {
+		db,
+		counts,
+		statements,
+		completions,
+		seed,
+		seedProject,
+		seedSection,
+		lockProject: (id: string | null) => {
+			lockedProject = id;
+		},
+	};
 }
 
 describe("task write routes", () => {
@@ -1320,6 +1404,191 @@ describe("task write routes", () => {
 			parentId: taskId,
 			position: 1,
 		});
+	});
+
+	describe("REQ-002 POST /tasks with projectId and sectionId", () => {
+		const world = () => {
+			const fake = completionDb();
+			fake.seedProject(projectHome, { name: "Home", color: "green" });
+			fake.seedProject(projectWork);
+			fake.seedProject(projectArchived, {
+				name: "Old",
+				archivedAt: "2026-11-01T00:00:00.000Z",
+			});
+			fake.seedSection(sectionBacklog, projectWork, "Backlog");
+			fake.seedSection(sectionHome, projectHome, "Chores");
+			return fake;
+		};
+		const workRef = { id: projectWork, name: "Work", color: "blue" };
+		const created = {
+			id: expect.stringMatching(uuid),
+			priority: 4,
+			dueDate: null,
+			dueTime: null,
+			recurrence: null,
+			completedAt: null,
+			createdAt: "2026-11-29T10:00:00.000Z",
+			description: null,
+			parentId: null,
+			labels: [],
+			subtasks: { done: 0, total: 0 },
+		};
+
+		it("is 201 with the project and the section", async () => {
+			const { db, statements } = world();
+			const target = await start(db);
+
+			const withSection = await post(target, "/tasks", bearer, {
+				title: "Plan",
+				projectId: projectWork,
+				sectionId: sectionBacklog,
+			});
+			const withoutSection = await post(target, "/tasks", bearer, {
+				title: "Ship",
+				projectId: projectWork,
+			});
+
+			expect(withSection.statusCode).toBe(201);
+			expect(withSection.headers["cache-control"]).toBe("no-store");
+			expect(withSection.json()).toStrictEqual({
+				...created,
+				title: "Plan",
+				project: workRef,
+				sectionId: sectionBacklog,
+			});
+			expect(withoutSection.statusCode).toBe(201);
+			expect(withoutSection.json()).toStrictEqual({
+				...created,
+				title: "Ship",
+				project: workRef,
+				sectionId: null,
+			});
+			const inserts = statements.filter((s) =>
+				/^insert into "tasks"/.test(s.text),
+			);
+			expect(inserts.map(insertOf)).toMatchObject([
+				{ title: "Plan", projectId: projectWork, sectionId: sectionBacklog },
+				{ title: "Ship", projectId: projectWork },
+			]);
+			expect(insertOf(inserts[1] as Statement).sectionId).toBeUndefined();
+			// The project is locked for share before the task is inserted.
+			const texts = statements.map((s) => s.text);
+			const share = texts.findIndex((t) => /"projects".* for share$/s.test(t));
+			const insert = texts.findIndex((t) =>
+				t.startsWith('insert into "tasks"'),
+			);
+			expect(share).toBeGreaterThanOrEqual(0);
+			expect(statements[share]?.params).toStrictEqual([projectWork]);
+			expect(insert).toBeGreaterThan(share);
+		});
+
+		describe("is 400 for", () => {
+			const refusals: [string, object, string][] = [
+				[
+					"a sectionId without a projectId",
+					{ sectionId: sectionBacklog },
+					"body/sectionId must not be set without body/projectId",
+				],
+				[
+					"an archived project",
+					{ projectId: projectArchived },
+					"body/projectId must name a live project",
+				],
+				[
+					"an unknown project",
+					{ projectId: unknownId },
+					"body/projectId must name a live project",
+				],
+				[
+					"a section of another project",
+					{ projectId: projectWork, sectionId: sectionHome },
+					"body/sectionId must name a section of the project",
+				],
+				[
+					"an unknown section",
+					{ projectId: projectWork, sectionId: unknownId },
+					"body/sectionId must name a section of the project",
+				],
+				[
+					"a projectId on a subtask",
+					{ parentId: taskId, projectId: projectWork },
+					"body/projectId is not allowed on a subtask",
+				],
+				[
+					"a sectionId on a subtask",
+					{ parentId: taskId, sectionId: sectionBacklog },
+					"body/sectionId is not allowed on a subtask",
+				],
+				[
+					"a projectId of the wrong type",
+					{ projectId: 7 },
+					"body/projectId must be string",
+				],
+			];
+
+			it.each(refusals)("%s", async (_title, extra, message) => {
+				const { db, statements, seed } = world();
+				seed(taskId);
+
+				const res = await post(await start(db), "/tasks", bearer, {
+					title: "Plan",
+					...extra,
+				});
+
+				expect(res.statusCode).toBe(400);
+				expect(res.headers["cache-control"]).toBe("no-store");
+				expect(res.json()).toStrictEqual(invalid(message));
+				expect(writes(statements)).toEqual([]);
+			});
+
+			it("a deleted project", async () => {
+				const { db, statements, seedProject } = world();
+				seedProject(projectHome, { deletedAt: "2026-11-30T08:00:00.000Z" });
+
+				const res = await post(await start(db), "/tasks", bearer, {
+					title: "Plan",
+					projectId: projectHome,
+				});
+
+				expect(res.statusCode).toBe(400);
+				expect(res.json()).toStrictEqual(
+					invalid("body/projectId must name a live project"),
+				);
+				expect(writes(statements)).toEqual([]);
+			});
+		});
+	});
+
+	describe("REQ-002 complete and uncomplete after a double project change", () => {
+		it.each(["complete", "uncomplete"])(
+			"%s is 409 conflict and writes nothing",
+			async (action) => {
+				const { db, statements, seed, seedProject, lockProject } =
+					completionDb();
+				seedProject(projectHome, { name: "Home", color: "green" });
+				seedProject(projectWork);
+				// The unlocked read sees Home; the locked row is in Work on both attempts.
+				seed(taskId, {
+					projectId: projectHome,
+					completedAt: action === "uncomplete" ? CREATED.toISOString() : null,
+				});
+				lockProject(projectWork);
+
+				const res = await post(
+					await start(db),
+					`/tasks/${taskId}/${action}`,
+					bearer,
+				);
+
+				expect(res.statusCode).toBe(409);
+				expect(res.headers["cache-control"]).toBe("no-store");
+				expect(res.json()).toStrictEqual({ error: "conflict" });
+				expect(writes(statements)).toEqual([]);
+				expect(
+					statements.filter((s) => /"projects".* for share$/s.test(s.text)),
+				).toHaveLength(2);
+			},
+		);
 	});
 
 	it("REQ-002 AC-09 parentId of a subtask is 400", async () => {
