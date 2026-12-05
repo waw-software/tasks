@@ -12,7 +12,7 @@ import {
 	unusedProjects,
 } from "./connection.fakes";
 import { type IpcEventLike, type IpcMainLike, isTrustedSender } from "./ipc";
-import { registerTasksHandlers } from "./tasks-ipc";
+import { parseNewTaskInput, registerTasksHandlers } from "./tasks-ipc";
 import type { DesktopConnection } from "./types";
 import { wireConnection } from "./wiring";
 
@@ -627,6 +627,31 @@ describe("registerTasksHandlers", () => {
 		).rejects.toThrow(/^refused$/);
 
 		expect(log).toEqual([]);
+	});
+
+	it.each<[string, unknown, { title: string; projectId: string } | null]>([
+		["a task id", TASK_ID, { title: "Pay rent", projectId: TASK_ID }],
+		["home", "home", null],
+		["an empty string", "", null],
+		["null", null, null],
+		["a number", 42, null],
+		["an object", {}, null],
+	])(
+		"REQ-005 AC-21 parseNewTaskInput keeps a task-id projectId and refuses any other (%s)",
+		(_name, projectId, expected) => {
+			expect(parseNewTaskInput({ title: "Pay rent", projectId })).toStrictEqual(
+				expected,
+			);
+		},
+	);
+
+	it("REQ-005 AC-21 create forwards a projectId to tasks.create", async () => {
+		const { invoke, log } = registered(true);
+		const input = { title: "Pay rent", projectId: TASK_ID };
+
+		await invoke("waw:tasks:create", { ...input });
+
+		expect(log).toStrictEqual([["create", input]]);
 	});
 
 	it("REQ-004 set-completed with a third date argument accepted, with a bad date refused", async () => {
