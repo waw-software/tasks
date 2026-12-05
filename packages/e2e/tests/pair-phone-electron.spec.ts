@@ -90,6 +90,7 @@ test("REQ-007 AC-28 desktop: the same through the bridge: the shown link redeems
 				urls.push(request.url());
 			});
 
+			await win.getByRole("button", { name: new URL(origin).host }).click();
 			await win
 				.getByRole("button", { name: "Pair a phone", exact: true })
 				.click();

@@ -269,6 +269,7 @@ test("REQ-007 AC-28 sign-out clears the cookie and revokes only that device", as
 		const oldCookie = await sessionCookieHeader(page);
 		expect(await currentStatus(origin, { cookie: oldCookie })).toBe(200);
 
+		await page.getByRole("button", { name: new URL(origin).host }).click();
 		await page.getByRole("button", { name: "Sign out", exact: true }).click();
 		await expectConnect(page);
 		expect(await cookieNames(page)).not.toContain(SESSION_COOKIE);

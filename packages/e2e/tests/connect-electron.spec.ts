@@ -126,6 +126,7 @@ test("REQ-007 AC-28 desktop: sign out shows Connect and revokes only the desktop
 			await connect(win, origin, owner);
 			const desktopId = await desktopRowId(databaseUrl, ownerId);
 
+			await win.getByRole("button", { name: new URL(origin).host }).click();
 			await win.getByRole("button", { name: "Sign out", exact: true }).click();
 			await expect(heading(win, CONNECT_H1)).toBeVisible();
 			expect(
