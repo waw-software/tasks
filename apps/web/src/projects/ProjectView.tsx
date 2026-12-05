@@ -10,6 +10,7 @@ import { routeHash } from "../nav/route.ts";
 import { TaskDetailHost } from "../task-detail/TaskDetailHost.tsx";
 import { SAVE_ERROR_TEXT } from "../task-detail/useTaskDetail.ts";
 import { Banner } from "../ui/Banner.tsx";
+import { Button } from "../ui/Button.tsx";
 import { LabelChip } from "../ui/LabelChip.tsx";
 import { ProjectMarker } from "../ui/ProjectMarker.tsx";
 import { TaskRow } from "../ui/TaskRow.tsx";
@@ -40,6 +41,7 @@ export type ProjectViewProps = {
 	onChanged(): void;
 	onUnauthorized(): Promise<void>;
 	onBack?: () => void;
+	onEdit?: (id: string) => void;
 };
 
 const muted: React.CSSProperties = {
@@ -117,6 +119,11 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 
 	async function toggle(id: string, completed: boolean): Promise<void> {
 		setToggleError(await pv.toggle(id, completed));
+	}
+
+	function edit(id: string): void {
+		setOpenId(null);
+		p.onEdit?.(id);
 	}
 
 	async function unarchive(): Promise<void> {
@@ -228,6 +235,47 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 					</span>
 					{wide && !archived ? (
 						<AddSection variant="header" onAdd={pv.addSection} />
+					) : null}
+					{wide && !archived && p.onEdit ? (
+						<Button
+							variant="secondary"
+							size="compact"
+							label="Edit project"
+							onPress={() => edit(view.project.id)}
+						/>
+					) : null}
+					{!wide && !archived && p.onEdit ? (
+						<button
+							type="button"
+							aria-label="Edit project"
+							onClick={() => edit(view.project.id)}
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "center",
+								width: theme.size.touchTarget,
+								height: theme.size.touchTarget,
+								padding: 0,
+								border: "none",
+								background: "transparent",
+								color: theme.color.ink,
+							}}
+						>
+							<svg
+								aria-hidden="true"
+								width={theme.size.navIcon}
+								height={theme.size.navIcon}
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+							>
+								<path d="M12 20h9" />
+								<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+							</svg>
+						</button>
 					) : null}
 				</header>
 				{archived ? (

@@ -802,6 +802,79 @@ test("the P11 gallery routes open only in a gallery build", async () => {
 	}
 });
 
+test("REQ-002 #/gallery/project-edit at 1440: the Edit project panel beside the Home project", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/project-edit", 1440);
+
+	expect(heading(1, "Edit project")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Archive" })).toBeDefined();
+	expect(screen.getByRole("button", { name: "Delete project" })).toBeDefined();
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Home" }),
+	).toBeDefined();
+	expect(document.querySelector("dialog[open]")).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 #/gallery/edit-project at 390: the full-screen Edit project with Save and Pin to the top of Browse", () => {
+	const fetchStub = openGalleryRoute("#/gallery/edit-project", 390);
+
+	expect(heading(1, "Edit project")).toBeDefined();
+	expect(screen.getByRole("button", { name: "Save" })).toBeDefined();
+	expect(screen.getByLabelText("Pin to the top of Browse")).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-002 #/gallery/delete-project at 1440: the confirm 'Delete “Home”?' with the counts in its body", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/delete-project", 1440);
+
+	expect(heading(1, "Delete “Home”?")).toBeDefined();
+	const dialog = within(
+		await screen.findByRole("dialog", { name: "Delete “Home”?" }),
+	);
+	expect(
+		await dialog.findByText(
+			"Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+		),
+	).toBeDefined();
+	expect(dialog.getByRole("button", { name: "Delete" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test.each([390, 1440])(
+	"REQ-004 #/gallery/edit-label at %i: the Edit label panel",
+	(width) => {
+		const fetchStub = openGalleryRoute("#/gallery/edit-label", width);
+
+		expect(heading(1, "Edit label")).toBeDefined();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDefined();
+		expect(screen.getByRole("button", { name: "Delete label" })).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
+test("the P12 gallery routes open only in a gallery build", async () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/project-edit", 1440, "Edit project"],
+		["#/gallery/edit-project", 390, "Edit project"],
+		["#/gallery/delete-project", 1440, "Delete “Home”?"],
+		["#/gallery/edit-label", 390, "Edit label"],
+		["#/gallery/edit-label", 1440, "Edit label"],
+	];
+	for (const [hash, width, name] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryByRole("heading", { name })).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		await waitFor(() =>
+			expect(screen.queryByRole("heading", { level: 1, name })).not.toBeNull(),
+		);
+		cleanup();
+	}
+});
+
 test("the M7 picker routes open only in a gallery build", () => {
 	const routes: [string, number, string][] = [
 		["#/gallery/task-edit", 1440, "Send the weekly report"],

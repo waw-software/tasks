@@ -17,7 +17,7 @@ import type {
 	TasksBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
-import type { ProjectListView } from "@waw/api-contract/today";
+import type { LabelCountView, ProjectListView } from "@waw/api-contract/today";
 import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
@@ -78,7 +78,10 @@ function ok<T>(value: T): ConnectResult<T> {
 	return { ok: true, value };
 }
 
-function fakeProjects(list: ProjectsBridge["list"]): ProjectsBridge {
+function fakeProjects(
+	list: ProjectsBridge["list"],
+	extra: Partial<ProjectsBridge> = {},
+): ProjectsBridge {
 	const unscripted = () => Promise.reject(new Error("unscripted"));
 	return {
 		list,
@@ -95,6 +98,7 @@ function fakeProjects(list: ProjectsBridge["list"]): ProjectsBridge {
 		move: unscripted,
 		updateLabel: unscripted,
 		removeLabel: unscripted,
+		...extra,
 	};
 }
 
@@ -220,9 +224,9 @@ test("REQ-004 AC-20 ≥700 px shows the sidebar with Inbox 3, Today 5, Home 5 �
 	).toEqual(["WAW Tasks"]);
 	expect(screen.getAllByRole("main")).toHaveLength(1);
 	expect(screen.getByText("@money")).toBeTruthy();
-	expect(screen.queryByRole("button", { name: "@money" })).toBeNull();
+	expect(screen.getByRole("button", { name: "@money" })).toBeTruthy();
 	expect(screen.queryByRole("link", { name: "@money" })).toBeNull();
-	expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+	expect(screen.getByRole("button", { name: "New project" })).toBeTruthy();
 });
 
 test("REQ-004 AC-20 <700 px shows a tab bar with exactly Today and Browse", async () => {
@@ -772,4 +776,461 @@ test("REQ-004 AC-20 reads through the nav bridges do not refresh", async () => {
 	});
 
 	expect(list).toHaveBeenCalledTimes(1);
+});
+
+const NEW_PROJECT_ID = "00000000-0000-4000-8000-0000000000d1";
+function homeProject(): ProjectListView["projects"][number] {
+	const project = galleryProjectList.projects[0];
+	if (project === undefined) throw new Error("the gallery list lost Home");
+	return project;
+}
+const homeView = homeProject();
+
+/** A shell whose bridges answer what the P12 panels need; the writes are `vi.fn`s. */
+function editRig(
+	extra: Partial<ProjectsBridge> = {},
+	tasksFor: ProjectsBridge["tasks"] = async (id) =>
+		ok(id === PROJECT_IDS.old ? archivedTasksFixture : homeTasksFixture),
+) {
+	const list = scriptedList(ok(galleryProjectList));
+	const tasks = vi.fn<ProjectsBridge["tasks"]>(tasksFor);
+	const projects: ProjectsBridge = fakeProjects(list, {
+		inbox: async () => ok(inboxFixture),
+		tasks,
+		sections: async () => ok(sectionPages[0] as never),
+		move: never,
+		create: vi.fn<ProjectsBridge["create"]>(async () => ok(homeView)),
+		update: vi.fn<ProjectsBridge["update"]>(async () => ok(homeView)),
+		remove: vi.fn<ProjectsBridge["remove"]>(async () => ok(null)),
+		cascade: vi.fn<ProjectsBridge["cascade"]>(async () =>
+			ok({ tasks: 5, sections: 2, subProjects: 1 }),
+		),
+		updateLabel: vi.fn<ProjectsBridge["updateLabel"]>(never),
+		removeLabel: vi.fn<ProjectsBridge["removeLabel"]>(never),
+		...extra,
+	});
+	return { all: props(list, { projects }), projects, list, tasks };
+}
+
+const HOME_HASH = `#/project/${PROJECT_IDS.home}`;
+
+test("REQ-004 AC-20 ≥700 px New project opens the New project panel beside the content; a label chip opens Edit label", async () => {
+	stubViewport(1440);
+	const { all } = editRig();
+	await show(all);
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "New project" }));
+	});
+
+	expect(
+		screen.getByRole("heading", { level: 1, name: "New project" }),
+	).toBeTruthy();
+	expect(
+		screen
+			.getByRole("heading", { level: 1, name: "New project" })
+			.closest("dialog"),
+	).toBeNull();
+	expect(screen.getByRole("button", { name: "Add project" })).toBeTruthy();
+	expect(screen.getByRole("heading", { level: 2, name: "Today" })).toBeTruthy();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+	});
+	expect(screen.queryByRole("heading", { name: "New project" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "@money" }));
+	});
+
+	const title = screen.getByRole("heading", { level: 1, name: "Edit label" });
+	expect(title.closest("dialog")).toBeNull();
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value,
+	).toBe("money");
+	expect(screen.getByRole("heading", { level: 2, name: "Today" })).toBeTruthy();
+});
+
+test("REQ-004 AC-20 a New project saved closes the panel, keeps the route and refreshes the sidebar", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/today";
+	const created = { ...homeView, id: NEW_PROJECT_ID, name: "Reading" };
+	const list = scriptedList(
+		ok(galleryProjectList),
+		ok({
+			...galleryProjectList,
+			projects: [...galleryProjectList.projects, created],
+		}),
+	);
+	const { all, projects } = editRig({
+		list,
+		create: vi.fn<ProjectsBridge["create"]>(async () => ok(created)),
+	});
+	await show(all);
+	expect(window.location.hash).toBe("#/today");
+	expect(list).toHaveBeenCalledTimes(1);
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(sidebar.queryByRole("link", { name: /^Reading/ })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "New project" }));
+	});
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+		target: { value: "Reading" },
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+	});
+
+	expect(projects.create).toHaveBeenCalledTimes(1);
+	expect(vi.mocked(projects.create).mock.calls[0]?.[0]).toMatchObject({
+		name: "Reading",
+	});
+	await waitFor(() =>
+		expect(screen.queryByRole("heading", { name: "New project" })).toBeNull(),
+	);
+	expect(window.location.hash).toBe("#/today");
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	expect(
+		await sidebar.findByRole("link", { name: "Reading, 5 tasks" }),
+	).toBeTruthy();
+});
+
+test.each([
+	["New project", "New project"],
+	["@money", "Edit label"],
+])(
+	"REQ-004 AC-20 at 900 px %s opens its panel inside an open dialog",
+	async (button, title) => {
+		stubViewport(900);
+		const { all } = editRig();
+		await show(all);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: button }));
+		});
+
+		const dialog = screen
+			.getByRole("heading", { level: 1, name: title })
+			.closest("dialog");
+		expect(dialog?.hasAttribute("open")).toBe(true);
+	},
+);
+
+test("REQ-004 AC-20 <700 px Browse New project and a label chip open full-screen panels without the tab bar", async () => {
+	stubViewport(390);
+	window.location.hash = "#/browse";
+	const { all } = editRig();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Browse" });
+	expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "New project" }));
+	});
+
+	expect(
+		screen.getByRole("heading", { level: 1, name: "New project" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+	});
+
+	expect(screen.queryByRole("heading", { name: "New project" })).toBeNull();
+	expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
+	expect(window.location.hash).toBe("#/browse");
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "@money" }));
+	});
+
+	expect(
+		screen.getByRole("heading", { level: 1, name: "Edit label" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+	});
+
+	expect(screen.queryByRole("heading", { name: "Edit label" })).toBeNull();
+	expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
+});
+
+test.each([
+	["1440", 1440],
+	["390", 390],
+])(
+	"REQ-002 the project header opens Edit project: the Edit project button at 1440, the pencil at 390 (%s)",
+	async (_name, width) => {
+		stubViewport(width);
+		window.location.hash = HOME_HASH;
+		const { all } = editRig();
+		await show(all);
+		await screen.findByRole("heading", { level: 2, name: "Home" });
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+		});
+
+		expect(
+			screen.getByRole("heading", { level: 1, name: "Edit project" }),
+		).toBeTruthy();
+		expect(
+			screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value,
+		).toBe("Home");
+		expect(window.location.hash).toBe(HOME_HASH);
+	},
+);
+
+test("REQ-002 at 900 px the Edit project panel is inside an open dialog", async () => {
+	stubViewport(900);
+	window.location.hash = HOME_HASH;
+	const { all } = editRig();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+
+	const dialog = screen
+		.getByRole("heading", { level: 1, name: "Edit project" })
+		.closest("dialog");
+	expect(dialog?.hasAttribute("open")).toBe(true);
+	expect(
+		within(dialog as HTMLElement).getByRole<HTMLInputElement>("textbox", {
+			name: "Name",
+		}).value,
+	).toBe("Home");
+});
+
+test.each([
+	["1440", 1440],
+	["390", 390],
+])(
+	"REQ-002 an archived project's view has no Edit project button or pencil (%s)",
+	async (_name, width) => {
+		stubViewport(width);
+		window.location.hash = HOME_HASH;
+		await show(editRig().all);
+		await screen.findByRole("heading", { level: 2, name: "Home" });
+		expect(screen.getByRole("button", { name: "Edit project" })).toBeTruthy();
+		cleanup();
+
+		window.location.hash = `#/project/${PROJECT_IDS.old}`;
+		await show(editRig().all);
+		await screen.findByText("This project is archived.");
+
+		expect(screen.queryByRole("button", { name: "Edit project" })).toBeNull();
+	},
+);
+
+test("REQ-002 a saved project edit refreshes the sidebar and re-reads the project view", async () => {
+	stubViewport(1440);
+	window.location.hash = HOME_HASH;
+	const renamed = { ...homeView, name: "Household" };
+	let reads = 0;
+	const { all, projects, list, tasks } = editRig(
+		{
+			update: vi.fn<ProjectsBridge["update"]>(async () => ok(renamed)),
+		},
+		async () => {
+			reads += 1;
+			return ok({
+				...homeTasksFixture,
+				project: reads === 1 ? homeView : renamed,
+			});
+		},
+	);
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+	expect(list).toHaveBeenCalledTimes(1);
+	expect(tasks).toHaveBeenCalledTimes(1);
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+		target: { value: "Household" },
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	});
+
+	expect(projects.update).toHaveBeenCalledWith(PROJECT_IDS.home, {
+		name: "Household",
+	});
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(tasks).toHaveBeenCalledTimes(2));
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Household" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("heading", { name: "Edit project" })).toBeNull();
+});
+
+test("REQ-002 deleting a project from Edit project goes to Today", async () => {
+	stubViewport(1440);
+	window.location.hash = HOME_HASH;
+	const { all, projects, list } = editRig();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+	});
+	const confirm = within(
+		await screen.findByRole("dialog", { name: "Delete “Home”?" }),
+	);
+	expect(
+		await confirm.findByText(
+			"Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+		),
+	).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
+	});
+
+	expect(projects.remove).toHaveBeenCalledWith(PROJECT_IDS.home);
+	await waitFor(() => expect(window.location.hash).toBe("#/today"));
+	expect(screen.queryByRole("heading", { name: "Edit project" })).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Today" }),
+	).toBeTruthy();
+});
+
+test("REQ-002 a not-found project delete keeps the confirm open even when the refreshed list no longer has the project", async () => {
+	stubViewport(1440);
+	window.location.hash = HOME_HASH;
+	let removed = false;
+	const withoutHome: ProjectListView = {
+		...galleryProjectList,
+		projects: galleryProjectList.projects.filter(
+			(project) => project.id !== PROJECT_IDS.home,
+		),
+	};
+	const list = vi.fn<ProjectsBridge["list"]>(async () =>
+		ok(removed ? withoutHome : galleryProjectList),
+	);
+	const { all, projects } = editRig({
+		list,
+		remove: vi.fn<ProjectsBridge["remove"]>(async () => {
+			removed = true;
+			return { ok: false, error: "not-found" };
+		}),
+	});
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+	});
+	const confirm = within(
+		await screen.findByRole("dialog", { name: "Delete “Home”?" }),
+	);
+	expect(
+		await confirm.findByText(
+			"Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+		),
+	).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
+	});
+
+	expect(projects.remove).toHaveBeenCalledWith(PROJECT_IDS.home);
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	const still = within(screen.getByRole("dialog", { name: "Delete “Home”?" }));
+	expect(still.getByRole("alert").textContent).toBe(
+		"Couldn't save. Check the connection and try again.",
+	);
+	expect(
+		still.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled,
+	).toBe(false);
+	await act(async () => {
+		fireEvent.click(still.getByRole("button", { name: "Cancel" }));
+	});
+	expect(screen.queryByRole("dialog", { name: "Delete “Home”?" })).toBeNull();
+});
+
+test("REQ-002 a not-found label delete keeps the confirm open even when the refreshed labels no longer have it", async () => {
+	stubViewport(1440);
+	let removed = false;
+	const money = { ...galleryLabels[0], tasks: 9 } as LabelCountView;
+	const labels = vi.fn<TaskDetailBridge["labels"]>(async () =>
+		ok(removed ? galleryLabels.slice(1) : [money, ...galleryLabels.slice(1)]),
+	);
+	const { all } = editRig({
+		removeLabel: vi.fn<ProjectsBridge["removeLabel"]>(async () => {
+			removed = true;
+			return { ok: false, error: "not-found" };
+		}),
+	});
+	await show({
+		...all,
+		detail: { bridge: { ...fakeDetail(), labels }, today: () => FIXTURE_DATE },
+	});
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "@money" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete label" }));
+	});
+	const confirm = within(await screen.findByRole("dialog"));
+	expect(
+		confirm.getByRole("heading", {
+			level: 1,
+			name: "Delete @money? It is removed from 9 tasks; the tasks stay.",
+		}),
+	).toBeTruthy();
+	await act(async () => {
+		fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
+	});
+
+	await waitFor(() => expect(removed).toBe(true));
+	const still = within(await screen.findByRole("dialog"));
+	expect(still.getByRole("alert").textContent).toContain(
+		"Couldn't save. Check the connection and try again.",
+	);
+	expect(
+		still.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled,
+	).toBe(false);
+});
+
+test("REQ-002 Escape in the delete confirm inside the 900 px overlay closes only the confirm", async () => {
+	stubViewport(900);
+	window.location.hash = HOME_HASH;
+	const { all } = editRig();
+	await show(all);
+	await screen.findByRole("heading", { level: 2, name: "Home" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Edit project" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+	});
+	await screen.findByRole("dialog", { name: "Delete “Home”?" });
+
+	fireEvent.keyDown(
+		screen.getByRole("heading", { level: 1, name: "Delete “Home”?" }),
+		{ key: "Escape" },
+	);
+
+	expect(screen.queryByRole("heading", { name: "Delete “Home”?" })).toBeNull();
+	const panel = screen
+		.getByRole("heading", { level: 1, name: "Edit project" })
+		.closest("dialog");
+	expect(panel?.hasAttribute("open")).toBe(true);
+	expect(window.location.hash).toBe(HOME_HASH);
 });
