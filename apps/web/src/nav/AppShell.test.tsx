@@ -849,14 +849,24 @@ test("REQ-004 AC-20 ≥700 px New project opens the New project panel beside the
 
 test("REQ-004 AC-20 a New project saved closes the panel, keeps the route and refreshes the sidebar", async () => {
 	stubViewport(1440);
-	const { all, projects, list } = editRig({
-		create: vi.fn<ProjectsBridge["create"]>(async () =>
-			ok({ ...homeView, id: NEW_PROJECT_ID, name: "Reading" }),
-		),
+	window.location.hash = "#/today";
+	const created = { ...homeView, id: NEW_PROJECT_ID, name: "Reading" };
+	const list = scriptedList(
+		ok(galleryProjectList),
+		ok({
+			...galleryProjectList,
+			projects: [...galleryProjectList.projects, created],
+		}),
+	);
+	const { all, projects } = editRig({
+		list,
+		create: vi.fn<ProjectsBridge["create"]>(async () => ok(created)),
 	});
 	await show(all);
 	expect(window.location.hash).toBe("#/today");
 	expect(list).toHaveBeenCalledTimes(1);
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(sidebar.queryByRole("link", { name: /^Reading/ })).toBeNull();
 
 	await act(async () => {
 		fireEvent.click(screen.getByRole("button", { name: "New project" }));
@@ -877,7 +887,31 @@ test("REQ-004 AC-20 a New project saved closes the panel, keeps the route and re
 	);
 	expect(window.location.hash).toBe("#/today");
 	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	expect(
+		await sidebar.findByRole("link", { name: "Reading, 5 tasks" }),
+	).toBeTruthy();
 });
+
+test.each([
+	["New project", "New project"],
+	["@money", "Edit label"],
+])(
+	"REQ-004 AC-20 at 900 px %s opens its panel inside an open dialog",
+	async (button, title) => {
+		stubViewport(900);
+		const { all } = editRig();
+		await show(all);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: button }));
+		});
+
+		const dialog = screen
+			.getByRole("heading", { level: 1, name: title })
+			.closest("dialog");
+		expect(dialog?.hasAttribute("open")).toBe(true);
+	},
+);
 
 test("REQ-004 AC-20 <700 px Browse New project and a label chip open full-screen panels without the tab bar", async () => {
 	stubViewport(390);
