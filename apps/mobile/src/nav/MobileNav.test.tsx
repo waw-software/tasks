@@ -6,8 +6,9 @@ import type {
 	ProjectsBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import type { InboxView } from "@waw/api-contract/today";
+import type { InboxView, ProjectTasksView } from "@waw/api-contract/today";
 import { Text, View } from "react-native";
+import { homeRef, homeTasksFixture } from "../task-detail/task-detail-fixtures";
 import { inboxData, navSnapshot } from "../today/today-fixtures";
 import { MobileNav, type MobileNavProps, NAV_TABS } from "./MobileNav";
 
@@ -16,14 +17,25 @@ type Nav = MobileNavProps["nav"];
 function fakes(
 	changes = 0,
 	reply: ConnectResult<InboxView> = { ok: true, value: inboxData },
+	projectReply: ConnectResult<ProjectTasksView> = {
+		ok: true,
+		value: homeTasksFixture,
+	},
 ) {
 	const inbox = jest.fn(async (): Promise<ConnectResult<InboxView>> => reply);
+	const projectTasks = jest.fn(
+		async (_id: string): Promise<ConnectResult<ProjectTasksView>> =>
+			projectReply,
+	);
 	const refresh = jest.fn();
 	const reportFailure = jest.fn();
 	const nav: Nav = { snapshot: navSnapshot, refresh, reportFailure };
 	const props: MobileNavProps = {
 		nav,
-		projects: { inbox } as unknown as ProjectsBridge,
+		projects: {
+			inbox,
+			tasks: projectTasks,
+		} as unknown as ProjectsBridge,
 		tasks: {} as unknown as TasksBridge,
 		today: (
 			<View testID="today">
@@ -43,7 +55,7 @@ function fakes(
 		completionDate: () => "2026-11-22",
 		onUnauthorized: jest.fn(async () => {}),
 	};
-	return { inbox, refresh, props };
+	return { inbox, projectTasks, refresh, props };
 }
 
 async function renderNav(changes = 0) {
@@ -143,6 +155,46 @@ test("REQ-004 the add button shows on Today and Inbox, not on Browse", async () 
 	expect(props.onAdd).toHaveBeenCalledTimes(1);
 
 	await press("Back");
+	expect(addButton()).toBeNull();
+});
+
+test("REQ-004 a project row in Browse opens the project screen and Back pops to Browse", async () => {
+	const { projectTasks } = await renderNav();
+	await press("Browse");
+
+	await press("Home");
+
+	expect(projectTasks).toHaveBeenCalledWith(homeRef.id);
+	expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+	expect(screen.queryByRole("header", { name: "Browse" })).toBeNull();
+	expect(screen.getByText("5 tasks")).toBeOnTheScreen();
+
+	await press("Back");
+
+	expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+	expect(screen.queryByRole("header", { name: "Home" })).toBeNull();
+});
+
+test("REQ-004 AC-20 an unreachable project load reports not reachable", async () => {
+	const given = fakes(0, undefined, { ok: false, error: "unreachable" });
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	const refreshes = given.refresh.mock.calls.length;
+	expect(given.props.nav.reportFailure).not.toHaveBeenCalled();
+
+	await press("Home");
+
+	expect(given.props.nav.reportFailure).toHaveBeenCalledWith("unreachable");
+	expect(given.refresh.mock.calls.length).toBeGreaterThan(refreshes);
+});
+
+test("REQ-004 the add button is hidden on a project screen", async () => {
+	await renderNav();
+	await press("Browse");
+	await press("Home");
+
+	expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
 	expect(addButton()).toBeNull();
 });
 

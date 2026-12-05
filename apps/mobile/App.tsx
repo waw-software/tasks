@@ -64,6 +64,15 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/inbox")) {
 		return "inbox";
 	}
+	if (path.endsWith("/--/gallery/project")) {
+		return "project";
+	}
+	if (path.endsWith("/--/gallery/archived")) {
+		return "archived";
+	}
+	if (path.endsWith("/--/gallery/move-picker")) {
+		return "move-picker";
+	}
 	if (path.endsWith("/--/gallery/today-done")) {
 		return "today-done";
 	}

@@ -6,7 +6,7 @@ import {
 	priorityText,
 	repeatFooter,
 } from "@waw/api-contract/today";
-import { theme } from "@waw/design-tokens";
+import { type ProjectColor, theme } from "@waw/design-tokens";
 import { useRef, useState } from "react";
 import {
 	Pressable,
@@ -20,6 +20,7 @@ import { fontFamilies } from "../fonts";
 import { TITLE_ERROR_TEXT } from "../quick-add/useQuickAdd";
 import { Checkbox } from "../ui/Checkbox";
 import { LabelChip } from "../ui/LabelChip";
+import { ProjectMarker } from "../ui/ProjectMarker";
 import { TabBarIcon } from "../ui/TabBarIcons";
 import { DeleteTaskConfirm } from "./DeleteTaskConfirm";
 import { SubtaskList } from "./SubtaskList";
@@ -44,6 +45,7 @@ export type TaskDetailScreenProps = {
 	error?: string;
 	pending?: boolean;
 	unsaved?: TaskDetailUnsaved;
+	breadcrumb?: { text: string; color: ProjectColor | null; onPress(): void };
 };
 
 export function TaskDetailScreen(p: TaskDetailScreenProps): React.JSX.Element {
@@ -75,8 +77,26 @@ export function TaskDetailScreen(p: TaskDetailScreenProps): React.JSX.Element {
 					>
 						<Text style={styles.backIcon}>‹</Text>
 					</Pressable>
+					{p.breadcrumb !== undefined && (
+						<Pressable
+							accessibilityRole="button"
+							accessibilityLabel={p.breadcrumb.text}
+							onPress={p.breadcrumb.onPress}
+							style={styles.breadcrumb}
+						>
+							{p.breadcrumb.color !== null && (
+								<ProjectMarker color={p.breadcrumb.color} />
+							)}
+							<Text style={styles.breadcrumbText}>{p.breadcrumb.text}</Text>
+						</Pressable>
+					)}
 					<View style={styles.spacer} />
-					<MoreMenu onDeleteTask={() => setConfirmOpen(true)} />
+					<MoreMenu
+						onDeleteTask={() => setConfirmOpen(true)}
+						{...(p.breadcrumb === undefined
+							? {}
+							: { onMove: p.breadcrumb.onPress })}
+					/>
 				</View>
 				<TitleLine
 					title={detail.title}
@@ -157,7 +177,13 @@ export function TaskDetailScreen(p: TaskDetailScreenProps): React.JSX.Element {
 	);
 }
 
-function MoreMenu({ onDeleteTask }: { onDeleteTask(): void }) {
+function MoreMenu({
+	onDeleteTask,
+	onMove,
+}: {
+	onDeleteTask(): void;
+	onMove?(): void;
+}) {
 	const [open, setOpen] = useState(false);
 
 	return (
@@ -175,6 +201,19 @@ function MoreMenu({ onDeleteTask }: { onDeleteTask(): void }) {
 			</Pressable>
 			{open && (
 				<View accessibilityRole="menu" style={styles.menu}>
+					{onMove !== undefined && (
+						<Pressable
+							accessibilityRole="menuitem"
+							accessibilityLabel="Move"
+							onPress={() => {
+								setOpen(false);
+								onMove();
+							}}
+							style={styles.menuItem}
+						>
+							<Text style={styles.value}>Move</Text>
+						</Pressable>
+					)}
 					<Pressable
 						accessibilityRole="menuitem"
 						accessibilityLabel="Delete task"
@@ -429,6 +468,19 @@ const styles = StyleSheet.create({
 	},
 	backIcon: { fontSize: 34, lineHeight: 38, color: theme.color.ink },
 	spacer: { flex: 1 },
+	breadcrumb: {
+		minHeight: 44,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 8,
+		flexShrink: 1,
+	},
+	breadcrumbText: {
+		flexShrink: 1,
+		fontFamily: fontFamilies.bodyMedium,
+		fontSize: theme.type.bodyMax,
+		color: theme.color.ink,
+	},
 	menuAnchor: { position: "relative" },
 	more: {
 		width: 44,

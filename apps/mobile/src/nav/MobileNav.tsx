@@ -7,6 +7,7 @@ import {
 	type ConnectedShellProps,
 } from "../connect/ConnectedShell";
 import { InboxScreen } from "../projects/InboxScreen";
+import { ProjectScreen } from "../projects/ProjectScreen";
 import { TabBar, type TabId } from "../ui/TabBar";
 import { BrowseScreen } from "./BrowseScreen";
 import type { NavHandle } from "./useNav";
@@ -82,7 +83,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 		);
 	}
 
-	function push(entry: "inbox") {
+	function push(entry: "inbox" | { project: string }) {
 		setState((s) =>
 			s.tab === "browse" ? { tab: "browse", stack: [...s.stack, entry] } : s,
 		);
@@ -102,6 +103,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 					<BrowseScreen
 						snapshot={p.nav.snapshot}
 						onOpenInbox={() => push("inbox")}
+						onOpenProject={(id) => push({ project: id })}
 						onRetry={refresh}
 						onSignOut={p.shell.onSignOut}
 						signOutPending={p.shell.signOutPending}
@@ -110,6 +112,25 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 				) : null}
 				{top === "inbox" ? (
 					<InboxScreen
+						projects={p.projects}
+						list={p.nav.snapshot.projects}
+						tasks={p.tasks}
+						changes={p.changes}
+						today={p.completionDate}
+						onBack={pop}
+						onChanged={p.onChanged}
+						onLoadFailed={(error) => {
+							p.nav.reportFailure(error);
+							refresh();
+						}}
+						onUnauthorized={p.onUnauthorized}
+						{...(p.onOpenTask ? { onOpenTask: p.onOpenTask } : {})}
+					/>
+				) : null}
+				{typeof top === "object" ? (
+					<ProjectScreen
+						key={top.project}
+						id={top.project}
 						projects={p.projects}
 						tasks={p.tasks}
 						changes={p.changes}

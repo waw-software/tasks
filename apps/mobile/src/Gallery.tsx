@@ -6,6 +6,7 @@ import {
 	type ParseView,
 	type QuickAddChip,
 	quickAddChips,
+	type SectionsPort,
 	shownKinds,
 	type TodayData,
 } from "@waw/api-contract/today";
@@ -23,6 +24,8 @@ import { BrowseScreen } from "./nav/BrowseScreen";
 import { NavFrame } from "./nav/MobileNav";
 import OverlaysGallery from "./OverlaysGallery";
 import { InboxList } from "./projects/InboxScreen";
+import { MoveSheet } from "./projects/MoveSheet";
+import { ProjectList } from "./projects/ProjectScreen";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
 import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
@@ -30,8 +33,12 @@ import { PriorityLabelsScreen } from "./task-detail/PriorityLabelsScreen";
 import { RepeatScreen } from "./task-detail/RepeatScreen";
 import { TaskDetailScreen } from "./task-detail/TaskDetailScreen";
 import {
+	archivedTasksFixture,
 	DETAIL_TODAY,
-	payRentDetail,
+	homeTasksFixture,
+	moveList,
+	payRentInHome,
+	sectionPages,
 } from "./task-detail/task-detail-fixtures";
 import { TodayView } from "./today/TodayView";
 import {
@@ -202,6 +209,9 @@ export type GallerySection =
 	| "today-tabs"
 	| "browse"
 	| "inbox"
+	| "project"
+	| "archived"
+	| "move-picker"
 	| "quick-add"
 	| "quick-add-plain"
 	| "task-detail"
@@ -224,6 +234,9 @@ const titles: Record<GallerySection, string> = {
 	"today-tabs": "Today",
 	browse: "Browse",
 	inbox: "Inbox",
+	project: "Project",
+	archived: "Project",
+	"move-picker": "Inbox",
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
 	"task-detail": "Task",
@@ -299,9 +312,10 @@ function TaskDetailGallery({
 	return (
 		<>
 			<TaskDetailScreen
-				detail={payRentDetail}
+				detail={payRentInHome}
 				today={DETAIL_TODAY}
 				next={null}
+				breadcrumb={{ text: "Home / Bills", color: "red", onPress() {} }}
 				onClose={onBack}
 				onTitleSave={() => {}}
 				onDescriptionSave={() => {}}
@@ -318,8 +332,8 @@ function TaskDetailGallery({
 			{confirm ? (
 				<DeleteTaskConfirm
 					open
-					title={payRentDetail.title}
-					subtasks={payRentDetail.subtaskItems.length}
+					title={payRentInHome.title}
+					subtasks={payRentInHome.subtaskItems.length}
 					onCancel={() => {}}
 					onConfirm={() => {}}
 				/>
@@ -480,7 +494,14 @@ export default function Gallery({
 		return <TodayGallery data={todayData[section]} />;
 	}
 
-	if (section === "today-tabs" || section === "browse" || section === "inbox") {
+	if (
+		section === "today-tabs" ||
+		section === "browse" ||
+		section === "inbox" ||
+		section === "project" ||
+		section === "archived" ||
+		section === "move-picker"
+	) {
 		return <NavGallery section={section} />;
 	}
 
@@ -539,10 +560,25 @@ function TodayGallery({ data }: { data: TodayData }) {
 	);
 }
 
+// Answers the section pages at once, so the move picker is full when photographed.
+const sectionsPort: SectionsPort = {
+	sections: async (after) => {
+		const page = after === null ? sectionPages[0] : sectionPages[1];
+		if (!page) throw new Error("fixture changed");
+		return { ok: true, value: page };
+	},
+};
+
 function NavGallery({
 	section,
 }: {
-	section: "today-tabs" | "browse" | "inbox";
+	section:
+		| "today-tabs"
+		| "browse"
+		| "inbox"
+		| "project"
+		| "archived"
+		| "move-picker";
 }) {
 	const [snapshot] = useState(() => readySnapshot(projectsData));
 	const [showCompleted, setShowCompleted] = useState(false);
@@ -550,7 +586,11 @@ function NavGallery({
 		<NavFrame
 			tab={section === "today-tabs" ? "today" : "browse"}
 			onTabChange={() => {}}
-			{...(section === "browse" ? {} : { onAdd: () => {} })}
+			{...(section === "browse" ||
+			section === "project" ||
+			section === "archived"
+				? {}
+				: { onAdd: () => {} })}
 		>
 			<ConnectedShell
 				limited={false}
@@ -578,7 +618,7 @@ function NavGallery({
 						signOutPending={false}
 					/>
 				) : null}
-				{section === "inbox" ? (
+				{section === "inbox" || section === "move-picker" ? (
 					<InboxList
 						load={{ status: "ready", inbox: inboxData }}
 						today={FIXTURE_DATE}
@@ -587,6 +627,42 @@ function NavGallery({
 						onBack={() => {}}
 						onRetry={() => {}}
 						onComplete={() => {}}
+						{...(section === "move-picker" ? { onMove: () => {} } : {})}
+					/>
+				) : null}
+				{section === "move-picker" ? (
+					<MoveSheet
+						open
+						list={moveList}
+						sections={sectionsPort}
+						current={{ projectId: null, sectionId: null }}
+						onMove={async () => ({ ok: true, value: null })}
+						onClose={() => {}}
+					/>
+				) : null}
+				{section === "project" || section === "archived" ? (
+					<ProjectList
+						load={{
+							status: "ready",
+							view:
+								section === "project" ? homeTasksFixture : archivedTasksFixture,
+						}}
+						today={FIXTURE_DATE}
+						pending={new Set()}
+						completeFailed={false}
+						onBack={() => {}}
+						onRetry={() => {}}
+						onComplete={() => {}}
+						{...(section === "project"
+							? {
+									addSection: async () => null,
+									sectionMenu: () => ({
+										deleteText: "",
+										onRename: async () => null,
+										onDelete: async () => null,
+									}),
+								}
+							: { onUnarchive: async () => null })}
 					/>
 				) : null}
 			</ConnectedShell>

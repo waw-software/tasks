@@ -278,6 +278,29 @@ describe("App", () => {
 		expect(galleryRoute(`${base}/today`)).toBe("today");
 	});
 
+	it("REQ-004 galleryRoute maps project, archived and move-picker", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/project`)).toBe("project");
+		expect(galleryRoute(`${base}/archived`)).toBe("archived");
+		expect(galleryRoute(`${base}/move-picker`)).toBe("move-picker");
+		expect(galleryRoute(`${base}/project?from=test#top`)).toBe("project");
+		for (const url of [
+			`${base}/projects`,
+			`${base}/projectx`,
+			`${base}/project/more`,
+			`${base}/archivedx`,
+			`${base}/archived/more`,
+			`${base}/move-pickerx`,
+			`${base}/move-picker/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/project",
+			"exp://127.0.0.1:8081/?next=/--/gallery/archived",
+			"exp://127.0.0.1:8081/?next=/--/gallery/move-picker",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
 	it("REQ-007 AC-28: a dev screen link at start opens its fixture", async () => {
 		jest
 			.spyOn(Linking, "getInitialURL")

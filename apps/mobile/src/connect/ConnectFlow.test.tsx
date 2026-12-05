@@ -19,7 +19,14 @@ import {
 	Text,
 	View,
 } from "react-native";
-import { payRentDetail } from "../task-detail/task-detail-fixtures";
+import {
+	homeRef,
+	homeTasksFixture,
+	moveList,
+	payRentDetail,
+	SECTION_IDS,
+	sectionPages,
+} from "../task-detail/task-detail-fixtures";
 import {
 	readWithTheFile,
 	recordReads,
@@ -258,6 +265,8 @@ function fakeServer() {
 	const allBodies = () => Object.values(bodies).flat();
 	/** The raw body of the last request of a line. */
 	const lastBody = (line: string) => bodies[line]?.at(-1);
+	/** The raw bodies of a request line, in the order they were sent. */
+	const allBodiesOf = (line: string) => bodies[line] ?? [];
 	/** How often a request line was sent. */
 	const sent = (line: string) => requests.filter((r) => r === line).length;
 	/** Holds one route until the test answers it. */
@@ -279,6 +288,7 @@ function fakeServer() {
 		sent,
 		lastBody,
 		allBodies,
+		allBodiesOf,
 		hold,
 		todayQueries,
 		fetch: mobileFetch(reply, "stream"),
@@ -1888,6 +1898,236 @@ describe("ConnectFlow navigation", () => {
 		for (const body of server.allBodies()) {
 			expect(body).not.toContain("projectId");
 		}
+	});
+
+	it("REQ-010 AC-34 without projects the detail has no breadcrumb and nothing reads /sections", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes["GET /health"] = json(200, {
+			apiVersion: 1,
+			capabilities: ["connect", "today", "quick-add", "task-detail"],
+		});
+		const { server } = await open({}, given);
+		await press("Continue with limited features");
+
+		await press("Pay rent");
+
+		expect(server.sent(`GET /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+		await press("More actions");
+		expect(
+			screen
+				.getAllByRole("menuitem")
+				.map((item) => item.props.accessibilityLabel),
+		).toEqual(["Delete task"]);
+		expect(server.sent("GET /sections")).toBe(0);
+		expect(server.sent(PROJECTS)).toBe(0);
+	});
+
+	// `navList` has a sub-project named "Bills", which would clash with the section of the
+	// Move sheet: the move cases serve `moveList` for GET /projects instead.
+	const PARCEL = inboxData.tasks[1];
+	const SECTIONS = "GET /sections";
+
+	/** The server of the move cases: lists, sections, Home's tasks and the parcel's detail. */
+	function serveMoves(given: ReturnType<typeof world>) {
+		if (!PARCEL) throw new Error("the fixture has no second Inbox task");
+		const parcelDetail = {
+			...payRentDetail,
+			id: PARCEL.id,
+			title: "Return the parcel",
+			project: null,
+			sectionId: null,
+			section: null,
+		};
+		given.server.routes[PROJECTS] = json(200, moveList);
+		given.server.routes[SECTIONS] = json(200, {
+			sections: sectionPages[0]?.sections ?? [],
+			next: null,
+		});
+		given.server.routes[`GET /projects/${homeRef.id}/tasks`] = json(
+			200,
+			homeTasksFixture,
+		);
+		given.server.routes[`GET /tasks/${PARCEL.id}`] = json(200, parcelDetail);
+		// The Inbox lists the parcel until the PATCH has been received.
+		let moved = false;
+		given.server.routes[INBOX] = () => {
+			const tasks = moved
+				? inboxData.tasks.filter((task) => task.id !== PARCEL.id)
+				: inboxData.tasks;
+			return json(200, { tasks, count: tasks.length })();
+		};
+		given.server.routes[`PATCH /tasks/${PARCEL.id}`] = (_url, body) => {
+			moved = true;
+			const sent = JSON.parse(body ?? "{}") as {
+				projectId: string | null;
+				sectionId: string | null;
+			};
+			return json(200, {
+				...parcelDetail,
+				project: sent.projectId === homeRef.id ? homeRef : null,
+				sectionId: sent.sectionId,
+				section:
+					sent.sectionId === SECTION_IDS.bills
+						? { id: SECTION_IDS.bills, name: "Bills" }
+						: null,
+			})();
+		};
+		return PARCEL;
+	}
+
+	it("REQ-002 AC-07 Browse opens Home: GET /projects/:id/tasks shows its sections and No section", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[`GET /projects/${homeRef.id}/tasks`] = json(
+			200,
+			homeTasksFixture,
+		);
+		const { server } = await open({}, given);
+		await press("Browse");
+
+		await press("Home");
+
+		expect(server.sent(`GET /projects/${homeRef.id}/tasks`)).toBe(1);
+		expect(screen.getByRole("header", { name: "Home" })).toBeOnTheScreen();
+		// Section headers and open task titles in the order they are drawn: each task sits
+		// under its own section, not in one flat list below the headings.
+		const titles = [
+			"Pay rent",
+			"Electricity bill",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"Buy milk",
+		];
+		// The queries leave out the hidden Today under the project screen; the tree gives the order.
+		const tree = screen.container.queryAll(() => true);
+		const drawn = [
+			...screen.getAllByRole("header", {
+				name: /^(Bills|Repairs|No section) \d+$/,
+			}),
+			...screen.getAllByRole("checkbox", {
+				name: new RegExp(`^(${titles.join("|")})$`),
+			}),
+		]
+			.sort((a, b) => tree.indexOf(a as never) - tree.indexOf(b as never))
+			.map((node) => node.props.accessibilityLabel);
+		expect(drawn).toEqual([
+			"Bills 2",
+			"Pay rent",
+			"Electricity bill",
+			"Repairs 2",
+			"Fix the kitchen tap",
+			"Order a new lamp",
+			"No section 1",
+			"Buy milk",
+		]);
+	});
+
+	it("REQ-002 AC-12 Move on an Inbox row PATCHes /tasks/:id with projectId and sectionId and re-reads /inbox and /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+		// The rows are in the order of inboxData: the parcel is the second.
+		const moves = screen.getAllByRole("button", { name: "Move" });
+		expect(moves).toHaveLength(3);
+
+		await fireEvent.press(moves[1] as (typeof moves)[number]);
+		await flush();
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		await press("Bills");
+
+		expect(server.sent(`PATCH /tasks/${parcel.id}`)).toBe(1);
+		expect(
+			JSON.parse(server.lastBody(`PATCH /tasks/${parcel.id}`) ?? "null"),
+		).toEqual({ projectId: homeRef.id, sectionId: SECTION_IDS.bills });
+		expect(screen.queryByText("Move to")).toBeNull();
+		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+		// The re-read Inbox no longer lists the moved task.
+		expect(screen.getByText("2 to sort")).toBeOnTheScreen();
+		expect(
+			screen.queryByRole("checkbox", { name: "Return the parcel" }),
+		).toBeNull();
+		expect(
+			screen.getByRole("checkbox", { name: "Ask about the gym membership" }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-002 AC-12 the detail breadcrumb Inbox opens Move to; a move shows Home and re-reads /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		await press("Return the parcel");
+		expect(server.sent(`GET /tasks/${parcel.id}`)).toBe(1);
+		const projectReads = server.sent(PROJECTS);
+
+		await press("Inbox");
+
+		expect(screen.getByText("Move to")).toBeOnTheScreen();
+		await press("Home");
+
+		expect(
+			JSON.parse(server.lastBody(`PATCH /tasks/${parcel.id}`) ?? "null"),
+		).toEqual({ projectId: homeRef.id, sectionId: null });
+		expect(screen.queryByText("Move to")).toBeNull();
+		expect(button("Home")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
+	});
+
+	it("REQ-002 AC-12 the detail breadcrumb shows the last move sent when an earlier move answers last", async () => {
+		const given = world({ item: SAVED_ITEM });
+		const parcel = serveMoves(given);
+		const patch = `PATCH /tasks/${parcel.id}`;
+		const answerFor = given.server.routes[patch];
+		if (!answerFor) throw new Error("serveMoves has no PATCH route");
+		// The first PATCH waits to be released; the second is answered at once.
+		let release: () => void = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let patches = 0;
+		given.server.routes[patch] = async (url, body) => {
+			patches += 1;
+			if (patches === 1) await released;
+			return answerFor(url, body);
+		};
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		await press("Return the parcel");
+
+		await press("Inbox");
+		await press("Home");
+		expect(server.sent(patch)).toBe(1);
+		await press("Close sheet");
+		expect(screen.queryByText("Move to")).toBeNull();
+		await press("Inbox");
+		await press("Bills");
+
+		expect(server.sent(patch)).toBe(2);
+		expect(JSON.parse(server.allBodiesOf(patch)[0] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: null,
+		});
+		expect(JSON.parse(server.allBodiesOf(patch)[1] ?? "null")).toEqual({
+			projectId: homeRef.id,
+			sectionId: SECTION_IDS.bills,
+		});
+		expect(button("Home / Bills")).toBeOnTheScreen();
+
+		await act(async () => {
+			release();
+			await settle();
+		});
+
+		expect(button("Home / Bills")).toBeOnTheScreen();
+		expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
 	});
 
 	it("REQ-004 AC-20 with projects the shell shows Today and Browse tabs and no header Sign out", async () => {
