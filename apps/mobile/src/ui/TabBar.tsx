@@ -9,16 +9,28 @@ export type TabBarProps = {
 	activeTab: TabId;
 	onTabChange: (tab: TabId) => void;
 	onAdd?: () => void;
+	/** The tabs shown, in this order. Default: all four. */
+	tabs?: readonly TabId[];
 };
 
-const tabs: readonly { id: TabId; label: string }[] = [
+const ALL_TABS: readonly { id: TabId; label: string }[] = [
 	{ id: "today", label: "Today" },
 	{ id: "upcoming", label: "Upcoming" },
 	{ id: "search", label: "Search" },
 	{ id: "browse", label: "Browse" },
 ];
 
-export function TabBar({ activeTab, onTabChange, onAdd }: TabBarProps) {
+const DEFAULT_TABS: readonly TabId[] = ALL_TABS.map((tab) => tab.id);
+
+export function TabBar({
+	activeTab,
+	onTabChange,
+	onAdd,
+	tabs = DEFAULT_TABS,
+}: TabBarProps) {
+	const shown = tabs.flatMap(
+		(id) => ALL_TABS.find((tab) => tab.id === id) ?? [],
+	);
 	return (
 		<View>
 			{onAdd && (
@@ -34,7 +46,7 @@ export function TabBar({ activeTab, onTabChange, onAdd }: TabBarProps) {
 				</View>
 			)}
 			<View style={styles.bar}>
-				{tabs.map(({ id, label }) => {
+				{shown.map(({ id, label }) => {
 					const selected = id === activeTab;
 					const color = selected ? theme.color.accent : theme.color.muted;
 

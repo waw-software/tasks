@@ -8,6 +8,7 @@ import {
 	type ConnectResult,
 	capabilitiesFromHealth,
 	evaluateServerCompatibility,
+	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
 } from "@waw/api-contract/connect";
@@ -18,11 +19,14 @@ import {
 	type RefObject,
 	useCallback,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
+import { MobileNav } from "../nav/MobileNav";
+import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
 import {
@@ -172,6 +176,131 @@ function ShellWithToday({
 			{detail && openTaskId !== null ? (
 				<TaskDetailHost
 					bridge={detail}
+					id={openTaskId}
+					today={localTodayNow}
+					onChanged={() => todayActions.current?.refresh()}
+					onUnauthorized={onUnauthorized}
+					onClose={() => onOpenTask(null)}
+					actions={detailActions}
+				/>
+			) : null}
+		</View>
+	);
+}
+
+/** With the capability projects: Today and Browse under a tab bar. */
+function ShellWithNav({
+	tasks,
+	projects,
+	serverUrl,
+	detail,
+	hasCapability,
+	onUnauthorized,
+	todayActions,
+	quickAddActions,
+	detailActions,
+	openTaskId,
+	onOpenTask,
+	shell,
+}: {
+	tasks: TasksBridge;
+	projects: ProjectsBridge;
+	serverUrl: string;
+	/** Present only with the capability task-detail. */
+	detail: TaskDetailBridge | null;
+	hasCapability(name: string): boolean;
+	onUnauthorized(): Promise<void>;
+	todayActions: RefObject<TodayActions | null>;
+	quickAddActions: MutableRefObject<QuickAddActions | null>;
+	detailActions: MutableRefObject<TaskDetailActions | null>;
+	openTaskId: string | null;
+	onOpenTask(id: string | null): void;
+	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
+}): React.JSX.Element {
+	// One write bumps once: the wrapped bridges bump, the Inbox bumps through onChanged.
+	const [changes, setChanges] = useState(0);
+	const bump = useCallback(() => setChanges((c) => c + 1), []);
+	const nav = useNav({
+		projects,
+		labels: detail ? detail.labels : async () => ({ ok: true, value: [] }),
+		serverUrl,
+		today: localTodayNow,
+		onUnauthorized: () => void onUnauthorized(),
+	});
+	const { reportFailure } = nav;
+	const navTasks = useMemo(
+		() => withNavReports(tasks, { onWrite: bump, onFailure: reportFailure }),
+		[tasks, bump, reportFailure],
+	);
+	// Inbox bumps through its own onChanged: its bridge only reports failures.
+	const inboxTasks = useMemo(
+		() =>
+			withNavReports(tasks, { onWrite: () => {}, onFailure: reportFailure }),
+		[tasks, reportFailure],
+	);
+	const navDetail = useMemo(
+		() =>
+			detail
+				? withDetailReports(detail, { onWrite: bump, onFailure: reportFailure })
+				: null,
+		[detail, bump, reportFailure],
+	);
+	const qa = useQuickAdd({
+		tasks: navTasks,
+		hasCapability,
+		today: localTodayNow,
+		onUnauthorized,
+		onAdded: () => todayActions.current?.refresh(),
+		...(navDetail ? { detail: navDetail } : {}),
+	});
+	useEffect(() => {
+		quickAddActions.current = qa.actions;
+		return () => {
+			quickAddActions.current = null;
+		};
+	}, [qa.actions, quickAddActions]);
+	return (
+		<View style={styles.fill}>
+			{/* Today stays mounted under the detail: a write refreshes its live store. */}
+			<View style={openTaskId === null ? styles.fill : styles.hidden}>
+				<MobileNav
+					nav={nav}
+					projects={projects}
+					tasks={inboxTasks}
+					today={
+						<TodayScreen
+							tasks={navTasks}
+							onUnauthorized={onUnauthorized}
+							actions={todayActions}
+							{...(detail
+								? {
+										detail: {
+											completionDate: localTodayNow,
+											onOpen: onOpenTask,
+										},
+									}
+								: {})}
+						/>
+					}
+					shell={{
+						...shell,
+						...(qa.notice === null ? {} : { notice: qa.notice }),
+					}}
+					onAdd={qa.actions.open}
+					changes={changes}
+					onChanged={() => {
+						todayActions.current?.refresh();
+						bump();
+					}}
+					completionDate={localTodayNow}
+					onUnauthorized={onUnauthorized}
+					{...(detail ? { onOpenTask } : {})}
+				/>
+				<QuickAddSheet key={qa.sheetKey} {...qa.sheet} />
+			</View>
+			{navDetail && openTaskId !== null ? (
+				<TaskDetailHost
+					bridge={navDetail}
 					id={openTaskId}
 					today={localTodayNow}
 					onChanged={() => todayActions.current?.refresh()}
@@ -566,6 +695,28 @@ export function ConnectFlow({
 			};
 			if (showsToday(screen) && startup.current) {
 				const { hasCapability } = capabilitiesFromHealth(screen.view.health);
+				if (hasCapability("projects")) {
+					return (
+						<ShellWithNav
+							tasks={startup.current.connection.tasks}
+							projects={startup.current.connection.projects}
+							serverUrl={screen.view.serverUrl}
+							detail={
+								hasCapability("task-detail")
+									? startup.current.connection.taskDetail
+									: null
+							}
+							hasCapability={hasCapability}
+							onUnauthorized={recheckToday}
+							todayActions={todayActions}
+							quickAddActions={quickAddActions}
+							detailActions={detailActions}
+							openTaskId={openTaskId}
+							onOpenTask={setOpenTaskId}
+							shell={shellProps}
+						/>
+					);
+				}
 				return (
 					<ShellWithToday
 						tasks={startup.current.connection.tasks}

@@ -19,7 +19,10 @@ import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ConnectedShell } from "./connect/ConnectedShell";
 import { fontFamilies } from "./fonts";
+import { BrowseScreen } from "./nav/BrowseScreen";
+import { NavFrame } from "./nav/MobileNav";
 import OverlaysGallery from "./OverlaysGallery";
+import { InboxList } from "./projects/InboxScreen";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
 import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
@@ -34,7 +37,11 @@ import { TodayView } from "./today/TodayView";
 import {
 	allDoneData,
 	emptyData,
+	FIXTURE_DATE,
+	inboxData,
 	mixedData,
+	navSnapshot,
+	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures";
 import { Banner } from "./ui/Banner";
@@ -192,6 +199,9 @@ export type GallerySection =
 	| "today"
 	| "today-done"
 	| "today-empty"
+	| "today-tabs"
+	| "browse"
+	| "inbox"
 	| "quick-add"
 	| "quick-add-plain"
 	| "task-detail"
@@ -211,6 +221,9 @@ const titles: Record<GallerySection, string> = {
 	today: "Today",
 	"today-done": "Today",
 	"today-empty": "Today",
+	"today-tabs": "Today",
+	browse: "Browse",
+	inbox: "Inbox",
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
 	"task-detail": "Task",
@@ -467,6 +480,10 @@ export default function Gallery({
 		return <TodayGallery data={todayData[section]} />;
 	}
 
+	if (section === "today-tabs" || section === "browse" || section === "inbox") {
+		return <NavGallery section={section} />;
+	}
+
 	if (section === "navigation") {
 		return <NavigationExample header={header} />;
 	}
@@ -519,6 +536,61 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onRetry={() => {}}
 			/>
 		</ConnectedShell>
+	);
+}
+
+function NavGallery({
+	section,
+}: {
+	section: "today-tabs" | "browse" | "inbox";
+}) {
+	const [snapshot] = useState(() => readySnapshot(projectsData));
+	const [showCompleted, setShowCompleted] = useState(false);
+	return (
+		<NavFrame
+			tab={section === "today-tabs" ? "today" : "browse"}
+			onTabChange={() => {}}
+			{...(section === "browse" ? {} : { onAdd: () => {} })}
+		>
+			<ConnectedShell
+				limited={false}
+				persisted
+				onSignOut={() => {}}
+				signOutPending={false}
+				onCheckAgain={() => {}}
+				nav
+			>
+				{section === "today-tabs" ? (
+					<TodayView
+						snapshot={snapshot}
+						showCompleted={showCompleted}
+						onShowCompleted={setShowCompleted}
+						onToggle={() => {}}
+						onRetry={() => {}}
+					/>
+				) : null}
+				{section === "browse" ? (
+					<BrowseScreen
+						snapshot={navSnapshot}
+						onOpenInbox={() => {}}
+						onRetry={() => {}}
+						onSignOut={() => {}}
+						signOutPending={false}
+					/>
+				) : null}
+				{section === "inbox" ? (
+					<InboxList
+						load={{ status: "ready", inbox: inboxData }}
+						today={FIXTURE_DATE}
+						completeFailed={false}
+						pending={new Set()}
+						onBack={() => {}}
+						onRetry={() => {}}
+						onComplete={() => {}}
+					/>
+				) : null}
+			</ConnectedShell>
+		</NavFrame>
 	);
 }
 

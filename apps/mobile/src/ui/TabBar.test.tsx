@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useState } from "react";
 import { StyleSheet, Text } from "react-native";
-import { type TabId, TabBar } from "./TabBar";
+import { TabBar, type TabId } from "./TabBar";
 
 function Consumer({ onTabChange }: { onTabChange: (tab: TabId) => void }) {
 	const [activeTab, setActiveTab] = useState<TabId>("today");
@@ -102,6 +102,18 @@ describe("TabBar", () => {
 		await rerender(<TabBar activeTab="browse" onTabChange={onTabChange} />);
 
 		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	});
+
+	it("REQ-004 tabs limits the bar to the given tabs in order", async () => {
+		await render(
+			<TabBar
+				activeTab="today"
+				onTabChange={jest.fn()}
+				tabs={["today", "browse"]}
+			/>,
+		);
+
+		expect(buttonNames()).toEqual(["Today", "Browse"]);
 	});
 
 	it("sizes and pressed colour", async () => {

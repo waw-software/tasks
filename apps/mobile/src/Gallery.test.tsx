@@ -431,6 +431,59 @@ describe("Gallery", () => {
 		expect(screen.getByRole("button", { name: "Add task" })).toBeOnTheScreen();
 	});
 
+	it("REQ-004 AC-15 the today-tabs section shows Today with project markers and the Today and Browse tabs", async () => {
+		await render(<Gallery section="today-tabs" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Today" })).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Today" }).props.accessibilityState,
+		).toMatchObject({ selected: true });
+		expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Add task" })).toBeOnTheScreen();
+		const rent = screen
+			.getAllByTestId("task-row")
+			.find((row) => within(row).queryByRole("checkbox", { name: "Pay rent" }));
+		if (rent === undefined) throw new Error("no row for Pay rent");
+		expect(
+			within(within(rent).getByTestId("task-project")).getByText("Home"),
+		).toBeOnTheScreen();
+		expect(
+			within(rent).getByTestId("marker-red", { includeHiddenElements: true }),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-004 AC-20 the browse section shows Inbox 3, Home, Bills, Work, Personal and Archived (1)", async () => {
+		await render(<Gallery section="browse" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(
+			/^Inbox\s*3$/,
+		);
+		const rows = screen.getAllByTestId(/^project-(row|subrow)$/);
+		expect(
+			rows.map(
+				(row) =>
+					within(row).getByText(/^(Home|Bills|Work|Personal)$/).props.children,
+			),
+		).toEqual(["Home", "Bills", "Work", "Personal"]);
+		expect(
+			screen.getByRole("button", { name: "Archived (1)" }),
+		).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Browse" }).props.accessibilityState,
+		).toMatchObject({ selected: true });
+		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+	});
+
+	it("REQ-002 AC-06 the inbox section shows 3 to sort and No date", async () => {
+		await render(<Gallery section="inbox" onBack={jest.fn()} />);
+
+		expect(screen.getByRole("header", { name: "Inbox" })).toBeOnTheScreen();
+		expect(screen.getByText("3 to sort")).toBeOnTheScreen();
+		expect(screen.getAllByText("No date")).toHaveLength(2);
+		expect(screen.getByText("Tue 24 Nov")).toBeOnTheScreen();
+	});
+
 	it("REQ-005 AC-22 AC-23 the quick-add section shows the sample highlighted with its chips", async () => {
 		await render(<Gallery section="quick-add" onBack={jest.fn()} />);
 

@@ -95,6 +95,10 @@ jest.mock("./src/connect/startup", () => ({
 				cancelParse: () => mockCancelParse(),
 				create: (input: unknown) => mockCreate(input),
 			},
+			projects: {
+				list: async () => ({ ok: false, error: "unreachable" }),
+				inbox: async () => ({ ok: false, error: "unreachable" }),
+			},
 			taskDetail: {
 				get: (id: string, date: string) => mockDetailGet(id, date),
 				update: async () => ({ ok: false, error: "unreachable" }),
@@ -239,7 +243,7 @@ describe("App", () => {
 	it("REQ-007 AC-28: starts on the app when a connection is restored", async () => {
 		await render(<App />);
 
-		expect(screen.getByRole("button", { name: "Sign out" })).toBeOnTheScreen();
+		expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
 		expect(heading("Connect to your server")).toBeNull();
 		expect(mockLoad).toHaveBeenCalledTimes(1);
 	});
@@ -261,11 +265,18 @@ describe("App", () => {
 
 			await fireEvent.press(screen.getByRole("button", { name: leave }));
 
-			expect(
-				screen.getByRole("button", { name: "Sign out" }),
-			).toBeOnTheScreen();
+			expect(screen.getByRole("button", { name: "Browse" })).toBeOnTheScreen();
 		},
 	);
+
+	it("REQ-004 galleryRoute maps today-tabs, browse and inbox", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/today-tabs`)).toBe("today-tabs");
+		expect(galleryRoute(`${base}/browse`)).toBe("browse");
+		expect(galleryRoute(`${base}/inbox`)).toBe("inbox");
+		expect(galleryRoute(`${base}/today`)).toBe("today");
+	});
 
 	it("REQ-007 AC-28: a dev screen link at start opens its fixture", async () => {
 		jest

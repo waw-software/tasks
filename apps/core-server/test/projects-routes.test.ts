@@ -220,7 +220,9 @@ function projectsDb(seed: Row[] = [], options: Options = {}) {
 			return [];
 		}
 		// The first `from` names the table: a select list may hold a subquery on another one.
-		const table = /^select .*?\sfrom "(\w+)"/s.exec(text)?.[1];
+		const table = /\sfrom "sections" where/.test(text)
+			? "sections"
+			: /^select .*?\sfrom "(\w+)"/s.exec(text)?.[1];
 		if (table === "projects") {
 			if (text.includes('left join "tasks"')) {
 				if (text.includes("order by")) {
@@ -920,6 +922,7 @@ describe("projects routes", () => {
 						projectId: homeId,
 						name: "Bills",
 						createdAt: CREATED,
+						tasks: 2,
 					},
 				],
 				openTasks: [taskRow({ projectId: homeId, sectionId })],
@@ -953,6 +956,7 @@ describe("projects routes", () => {
 						projectId: homeId,
 						name: "Bills",
 						createdAt: CREATED,
+						tasks: 2,
 					},
 				],
 				tasks: [
