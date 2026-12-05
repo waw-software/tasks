@@ -193,6 +193,16 @@ function manyTasks(length: number) {
 
 const INVALID = { ok: false, error: "invalid-response" };
 
+/** UTF-8 bytes of a string, by code point (independent of the code under test). */
+function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (const character of text) {
+		const code = character.codePointAt(0) ?? 0;
+		bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
+
 describe("today decoders", () => {
 	it("REQ-010 AC-36 a Today reply with an added top-level field, an added group field and an added task field decodes unchanged", () => {
 		const extended = {
@@ -766,7 +776,7 @@ describe("today decoders", () => {
 			progress: { done: 200, total: 1200, left: 1000 },
 		};
 
-		const size = new TextEncoder().encode(JSON.stringify(worst)).length;
+		const size = utf8Bytes(JSON.stringify(worst));
 		const decoded = decodeToday(worst);
 
 		expect(size).toBeGreaterThan(11_500_000);

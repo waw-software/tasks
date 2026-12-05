@@ -490,6 +490,8 @@ describe("quick-add requests", () => {
 				parentId: null,
 				labels: [],
 				subtasks: { done: 0, total: 0 },
+				project: null,
+				sectionId: null,
 			},
 		});
 

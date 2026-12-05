@@ -744,8 +744,18 @@ function id(i: number): string {
 	return `3f2b8c1e-9a4d-4e7b-8c2a-${i.toString(16).padStart(12, "0")}`;
 }
 
+/** UTF-8 bytes of a string, by code point (independent of the code under test). */
+function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (const character of text) {
+		const code = character.codePointAt(0) ?? 0;
+		bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
+
 function size(value: unknown): number {
-	return new TextEncoder().encode(JSON.stringify(value)).length;
+	return utf8Bytes(JSON.stringify(value));
 }
 
 function worstTask(i: number) {
