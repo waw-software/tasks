@@ -34,6 +34,26 @@ export const TASK_DETAIL_CHANNELS = {
 
 export type TaskDetailMethod = keyof typeof TASK_DETAIL_CHANNELS;
 
+/** One IPC channel per projects call of the desktop bridge. */
+export const PROJECTS_CHANNELS = {
+	list: "waw:projects:list",
+	sections: "waw:projects:sections",
+	tasks: "waw:projects:tasks",
+	cascade: "waw:projects:cascade",
+	inbox: "waw:projects:inbox",
+	create: "waw:projects:create",
+	update: "waw:projects:update",
+	remove: "waw:projects:remove",
+	createSection: "waw:projects:create-section",
+	renameSection: "waw:projects:rename-section",
+	removeSection: "waw:projects:remove-section",
+	move: "waw:projects:move",
+	updateLabel: "waw:projects:update-label",
+	removeLabel: "waw:projects:remove-label",
+} as const;
+
+export type ProjectsMethod = keyof typeof PROJECTS_CHANNELS;
+
 /** The pairing call of the desktop bridge; no arguments. */
 export const PAIRING_CHANNELS = { issue: "waw:pairing:issue" } as const;
 
