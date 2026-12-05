@@ -310,6 +310,18 @@ describe("task schemas", () => {
 			}),
 		).toBe(true);
 		expect(
+			Value.Check(SectionPageSchema, {
+				sections: many(section, 500),
+				next: otherId,
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(SectionPageSchema, {
+				sections: many(section, 501),
+				next: otherId,
+			}),
+		).toBe(false);
+		expect(
 			Value.Check(ProjectTasksSchema, {
 				...projectTasks,
 				tasks: many(listTask, 501),
