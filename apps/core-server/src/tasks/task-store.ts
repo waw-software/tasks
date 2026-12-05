@@ -740,8 +740,8 @@ export async function updateTask(
 
 		let newSection: string | null = null;
 		if (moving) {
-			if (changes.projectId !== undefined && changes.projectId !== null) {
-				const row = target === null ? undefined : locked.get(target);
+			if (target !== null) {
+				const row = locked.get(target);
 				if (!row || row.archivedAt !== null) {
 					throw new Refused({ refused: "project-missing" });
 				}
