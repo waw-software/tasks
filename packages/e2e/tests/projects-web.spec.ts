@@ -244,6 +244,33 @@ function projectHeading(page: Page, name: string) {
 	return page.getByRole("heading", { level: 2, name, exact: true });
 }
 
+/** A sidebar link by the name its counted label starts with, whatever the count is. */
+function navLink(page: Page, name: string): Locator {
+	return sidebar(page).locator(`a[aria-label^="${name},"]`);
+}
+
+/** The HTTP status of a GET as the owner. */
+async function statusOf(
+	origin: string,
+	token: string,
+	path: string,
+): Promise<number> {
+	const response = await fetch(`${origin}${path}`, {
+		headers: { authorization: `Bearer ${token}` },
+	});
+	return response.status;
+}
+
+/** The task's own open button inside its list row. */
+function openButton(page: Page, title: string): Locator {
+	return rowOf(page, title).getByRole("button", { name: title, exact: true });
+}
+
+/** The panel's Name field (project and label panels). */
+function nameField(page: Page): Locator {
+	return page.getByLabel("Name", { exact: true });
+}
+
 test("REQ-002 AC-06 a task added from Today without a project is in Inbox: sidebar Inbox 1, header 1 to sort", async ({
 	page,
 }) => {
@@ -763,4 +790,652 @@ test('REQ-004 #/project/<id> opens the project and back returns to Today; #/inbo
 			page.getByText("This project no longer exists.", { exact: true }),
 		).toBeVisible();
 	});
+});
+
+test('REQ-002 a new project Home is red; "home" is refused with "A project with this name exists"; renaming Home to HOME is allowed; pin moves a project first', async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		await signIn(page, origin, token);
+		await expect(todayHeading(page)).toBeVisible();
+
+		await page
+			.getByRole("button", { name: "New project", exact: true })
+			.click();
+		await nameField(page).fill("Home");
+		await page
+			.getByRole("button", { name: "Add project", exact: true })
+			.click();
+		await expect(sidebarLink(page, "Home, 0 tasks")).toBeVisible();
+		await expect(
+			sidebarLink(page, "Home, 0 tasks").locator("[data-color]"),
+		).toHaveAttribute("data-color", "red");
+
+		await page
+			.getByRole("button", { name: "New project", exact: true })
+			.click();
+		await nameField(page).fill("home");
+		await page
+			.getByRole("button", { name: "Add project", exact: true })
+			.click();
+		await expect(
+			page.getByText("A project with this name exists", { exact: true }),
+		).toBeVisible();
+		await page
+			.getByRole("button", { name: "Close panel", exact: true })
+			.click();
+
+		await sidebarLink(page, "Home, 0 tasks").click();
+		await page
+			.getByRole("button", { name: "Edit project", exact: true })
+			.click();
+		await nameField(page).fill("HOME");
+		await page
+			.getByRole("button", { name: "Save changes", exact: true })
+			.click();
+		await expect(sidebarLink(page, "HOME, 0 tasks")).toBeVisible();
+		await expect(navLink(page, "Home")).toHaveCount(0);
+
+		await page
+			.getByRole("button", { name: "New project", exact: true })
+			.click();
+		await nameField(page).fill("Work");
+		await page
+			.getByRole("button", { name: "Add project", exact: true })
+			.click();
+		await expect(sidebarLink(page, "Work, 0 tasks")).toBeVisible();
+		const links = sidebar(page).locator("a.waw-sidebar-link");
+		await expect
+			.poll(() =>
+				links.evaluateAll((els) =>
+					els.map((e) => e.getAttribute("aria-label")),
+				),
+			)
+			.toEqual([
+				"Inbox, 0 tasks",
+				"Today, 0 tasks",
+				"HOME, 0 tasks",
+				"Work, 0 tasks",
+			]);
+
+		await sidebarLink(page, "Work, 0 tasks").click();
+		await page
+			.getByRole("button", { name: "Edit project", exact: true })
+			.click();
+		await page
+			.getByRole("checkbox", {
+				name: "Pin to the top of the sidebar",
+				exact: true,
+			})
+			.check();
+		await page
+			.getByRole("button", { name: "Save changes", exact: true })
+			.click();
+		await expect
+			.poll(() =>
+				links.evaluateAll((els) =>
+					els.map((e) => e.getAttribute("aria-label")),
+				),
+			)
+			.toEqual([
+				"Inbox, 0 tasks",
+				"Today, 0 tasks",
+				"Work, 0 tasks",
+				"HOME, 0 tasks",
+			]);
+	});
+});
+
+test("REQ-002 AC-15 archiving Home with a sub-project hides both from the sidebar, the Move picker and quick-add matching; Archived (2) lists them read-only; Unarchive restores", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
+		const garden = await seedProject(origin, token, {
+			name: "Garden",
+			parentId: home,
+		});
+		await seedTask(origin, token, {
+			title: "Pay rent",
+			projectId: home,
+			dueDate: "2026-12-01",
+		});
+		await seedTask(origin, token, {
+			title: "Water plants",
+			projectId: garden,
+			dueDate: "2026-12-01",
+		});
+		await seedTask(origin, token, { title: "Call bank" });
+		await signIn(page, origin, token);
+
+		await expect(rowOf(page, "Pay rent")).toBeVisible();
+		await expect(rowOf(page, "Water plants")).toBeVisible();
+		await navLink(page, "Home").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		await page
+			.getByRole("button", { name: "Edit project", exact: true })
+			.click();
+		await page.getByRole("button", { name: "Archive", exact: true }).click();
+
+		await expect(navLink(page, "Home")).toHaveCount(0);
+		await expect(navLink(page, "Garden")).toHaveCount(0);
+		const archivedToggle = sidebar(page).getByRole("button", {
+			name: "Archived (2)",
+			exact: true,
+		});
+		await expect(archivedToggle).toBeVisible();
+
+		await navLink(page, "Today").click();
+		await expect(todayHeading(page)).toBeVisible();
+		await expect(
+			page.getByRole("checkbox", { name: "Pay rent", exact: true }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("checkbox", { name: "Water plants", exact: true }),
+		).toHaveCount(0);
+
+		await navLink(page, "Inbox").click();
+		const inboxRow = page.locator('[data-part="inbox-rows"] > div').filter({
+			has: page.getByRole("checkbox", { name: "Call bank", exact: true }),
+		});
+		await inboxRow.getByRole("button", { name: "Move", exact: true }).click();
+		const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+		await expect(picker.getByRole("button", { name: /^Inbox/ })).toBeVisible();
+		await expect(picker.getByRole("button", { name: /^Home/ })).toHaveCount(0);
+		await expect(picker.getByRole("button", { name: /^Garden/ })).toHaveCount(
+			0,
+		);
+		// The current row closes the picker without moving anything.
+		await picker.getByRole("button", { name: /^Inbox/ }).click();
+		await expect(picker).toHaveCount(0);
+
+		await navLink(page, "Today").click();
+		await expect(todayHeading(page)).toBeVisible();
+		await openQuickAdd(page);
+		await quickAddField(page).pressSequentially("Call #Home");
+		await expect(mirrorSpans(page, "project")).toHaveCount(0);
+		await expect(chipList(page).locator('li[data-kind="project"]')).toHaveCount(
+			0,
+		);
+		const requested = createRequest(page);
+		await submitButton(page).click();
+		const body = (await requested).postDataJSON() as Record<string, unknown>;
+		expect(body.title).toBe("Call #Home");
+		expect(Object.keys(body)).not.toContain("projectId");
+		await expect(newTaskDialog(page)).toHaveCount(0);
+
+		await archivedToggle.click();
+		await expect(navLink(page, "Garden")).toBeVisible();
+		await navLink(page, "Home").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		await expect(
+			page.getByText("This project is archived.", { exact: true }),
+		).toBeVisible();
+		// Read-only: no Edit project, no Add section.
+		await expect(
+			page.getByRole("button", { name: "Edit project", exact: true }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "Add section", exact: true }),
+		).toHaveCount(0);
+		await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+
+		await expect(archivedToggle).toHaveCount(0);
+		await expect(navLink(page, "Home")).toBeVisible();
+		await expect(navLink(page, "Garden")).toBeVisible();
+		await navLink(page, "Today").click();
+		await expect(rowOf(page, "Pay rent")).toBeVisible();
+		await expect(rowOf(page, "Water plants")).toBeVisible();
+	});
+});
+
+test('REQ-002 deleting Home shows the cascade counts and removes its tasks; an empty project reads "Delete “Empty”?"', async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
+		await seedProject(origin, token, { name: "Empty" });
+		const bills = await seedSection(origin, token, home, "Bills");
+		await seedSection(origin, token, home, "Repairs");
+		const ids: string[] = [];
+		const first = await seedTask(origin, token, {
+			title: "Rent",
+			projectId: home,
+			sectionId: bills,
+		});
+		ids.push(first);
+		ids.push(
+			await seedTask(origin, token, { title: "Tape", parentId: first }),
+			await seedTask(origin, token, { title: "Label", parentId: first }),
+		);
+		for (const title of ["Power", "Roof", "Garden"]) {
+			ids.push(await seedTask(origin, token, { title, projectId: home }));
+		}
+		const done = await seedTask(origin, token, {
+			title: "Done",
+			projectId: home,
+		});
+		await api(origin, token, "POST", `/tasks/${done}/complete`);
+		ids.push(done);
+		const old = await seedProject(origin, token, {
+			name: "Old",
+			parentId: home,
+		});
+		await seedSection(origin, token, old, "Archive");
+		ids.push(await seedTask(origin, token, { title: "Old 1", projectId: old }));
+		const oldDone = await seedTask(origin, token, {
+			title: "Old 2",
+			projectId: old,
+		});
+		await api(origin, token, "POST", `/tasks/${oldDone}/complete`);
+		ids.push(oldDone);
+		await api(origin, token, "PATCH", `/projects/${old}`, { archived: true });
+		await signIn(page, origin, token);
+
+		await expect(navLink(page, "Empty")).toBeVisible();
+		await navLink(page, "Empty").click();
+		await expect(projectHeading(page, "Empty")).toBeVisible();
+		await page
+			.getByRole("button", { name: "Edit project", exact: true })
+			.click();
+		await page
+			.getByRole("button", { name: "Delete project", exact: true })
+			.click();
+		const emptyDialog = page.getByRole("dialog", {
+			name: "Delete “Empty”?",
+			exact: true,
+		});
+		await expect(emptyDialog).toBeVisible();
+		await expect(
+			emptyDialog.getByRole("button", { name: "Delete", exact: true }),
+		).toBeEnabled();
+		await expect(emptyDialog.locator("p")).toHaveCount(0);
+		await emptyDialog
+			.getByRole("button", { name: "Cancel", exact: true })
+			.click();
+		await expect(emptyDialog).toHaveCount(0);
+
+		await navLink(page, "Home").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		await page
+			.getByRole("button", { name: "Edit project", exact: true })
+			.click();
+		await page
+			.getByRole("button", { name: "Delete project", exact: true })
+			.click();
+		const dialog = page.getByRole("dialog", {
+			name: "Delete “Home”?",
+			exact: true,
+		});
+		await expect(dialog).toBeVisible();
+		await expect(
+			dialog.getByText(
+				"Its 7 tasks, 3 sections and 1 sub-project will be deleted.",
+				{ exact: true },
+			),
+		).toBeVisible();
+		await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+
+		await expect(todayHeading(page)).toBeVisible();
+		await expect(navLink(page, "Home")).toHaveCount(0);
+		await expect(navLink(page, "Empty")).toBeVisible();
+		for (const id of ids) {
+			expect(await statusOf(origin, token, `/tasks/${id}`)).toBe(404);
+		}
+		await page.evaluate((hash) => {
+			window.location.hash = hash;
+		}, `#/project/${home}`);
+		await expect(
+			page.getByText("This project no longer exists.", { exact: true }),
+		).toBeVisible();
+	});
+});
+
+test("REQ-002 AC-15 Today rows show Home with the red marker for project tasks and nothing for Inbox tasks", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
+		await seedTask(origin, token, {
+			title: "Pay rent",
+			projectId: home,
+			dueDate: "2026-12-01",
+		});
+		await seedTask(origin, token, {
+			title: "Call bank",
+			dueDate: "2026-12-01",
+		});
+		await signIn(page, origin, token);
+
+		const homeRow = rowOf(page, "Pay rent");
+		await expect(homeRow).toBeVisible();
+		const marker = homeRow.locator('[data-part="project"]');
+		await expect(marker).toHaveText("Home");
+		await expect(marker.locator("[data-color]")).toHaveAttribute(
+			"data-color",
+			"red",
+		);
+		await expect(rowOf(page, "Call bank")).toBeVisible();
+		await expect(
+			rowOf(page, "Call bank").locator('[data-part="project"]'),
+		).toHaveCount(0);
+	});
+});
+
+test("REQ-002 Edit label renames money to Money, refuses calls to money, turns it blue, and deletes it from 6 tasks", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		// The server gives the hues in order: money is green, calls is blue.
+		await seedLabel(origin, token, "money");
+		await seedLabel(origin, token, "calls");
+		const ids: string[] = [];
+		const open = await seedTask(origin, token, {
+			title: "Open 1",
+			labels: ["money"],
+		});
+		ids.push(open);
+		for (const title of ["Open 2", "Open 3"]) {
+			ids.push(await seedTask(origin, token, { title, labels: ["money"] }));
+		}
+		const done = await seedTask(origin, token, {
+			title: "Done",
+			labels: ["money"],
+		});
+		await api(origin, token, "POST", `/tasks/${done}/complete`);
+		ids.push(done);
+		ids.push(
+			await seedTask(origin, token, {
+				title: "Sub",
+				parentId: open,
+				labels: ["money"],
+			}),
+		);
+		const archivedProject = await seedProject(origin, token, { name: "Old" });
+		ids.push(
+			await seedTask(origin, token, {
+				title: "Archived",
+				projectId: archivedProject,
+				labels: ["money"],
+			}),
+		);
+		await api(origin, token, "PATCH", `/projects/${archivedProject}`, {
+			archived: true,
+		});
+		await signIn(page, origin, token);
+
+		const chip = (name: string) =>
+			sidebar(page).getByRole("button", { name, exact: true });
+		await chip("@money").click();
+		await nameField(page).fill("Money");
+		await page.getByRole("button", { name: "Save", exact: true }).click();
+		await expect(chip("@Money")).toBeVisible();
+		await expect(chip("@money")).toHaveCount(0);
+
+		await chip("@calls").click();
+		await nameField(page).fill("money");
+		await page.getByRole("button", { name: "Save", exact: true }).click();
+		await expect(
+			page.getByText("A label with this name exists", { exact: true }),
+		).toBeVisible();
+		await page
+			.getByRole("button", { name: "Close panel", exact: true })
+			.click();
+
+		await chip("@Money").click();
+		await page.getByRole("radio", { name: "Blue", exact: true }).check();
+		await page.getByRole("button", { name: "Save", exact: true }).click();
+		await expect
+			.poll(async () => {
+				const list = await api<{
+					labels: { name: string; color: string }[];
+				}>(origin, token, "GET", "/labels");
+				return list.labels.find((label) => label.name === "Money")?.color;
+			})
+			.toBe("blue");
+
+		await chip("@Money").click();
+		await page
+			.getByRole("button", { name: "Delete label", exact: true })
+			.click();
+		const dialog = page.getByRole("dialog", {
+			name: "Delete @Money? It is removed from 6 tasks; the tasks stay.",
+			exact: true,
+		});
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+
+		await expect(dialog).toHaveCount(0);
+		await expect(chip("@Money")).toHaveCount(0);
+		expect(ids).toHaveLength(6);
+		for (const id of ids) {
+			expect(await statusOf(origin, token, `/tasks/${id}`)).toBe(200);
+			const task = await api<{ labels: { name: string }[] }>(
+				origin,
+				token,
+				"GET",
+				`/tasks/${id}`,
+			);
+			expect(task.labels.map((label) => label.name)).not.toContain("Money");
+		}
+	});
+});
+
+test("REQ-002 the detail breadcrumb reads Home / Bills, Home without a section and Inbox for an Inbox task, and opens Move", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		const home = await seedProject(origin, token, {
+			name: "Home",
+			color: "red",
+		});
+		const bills = await seedSection(origin, token, home, "Bills");
+		await seedTask(origin, token, {
+			title: "Task A",
+			projectId: home,
+			sectionId: bills,
+		});
+		await seedTask(origin, token, { title: "Task B", projectId: home });
+		await seedTask(origin, token, { title: "Task C" });
+		await signIn(page, origin, token);
+
+		await navLink(page, "Home").click();
+		await expect(projectHeading(page, "Home")).toBeVisible();
+		await openButton(page, "Task A").click();
+		const withSection = page.getByRole("button", {
+			name: "Home / Bills",
+			exact: true,
+		});
+		await expect(withSection).toBeVisible();
+		await expect(withSection.locator("[data-color]")).toHaveAttribute(
+			"data-color",
+			"red",
+		);
+		await withSection.click();
+		const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+		await expect(picker).toBeVisible();
+		// The current row closes the picker without moving anything.
+		await picker.getByRole("button", { name: /^Bills/ }).click();
+		await expect(picker).toHaveCount(0);
+
+		await openButton(page, "Task B").click();
+		const noSection = page.getByRole("button", { name: "Home", exact: true });
+		await expect(noSection).toBeVisible();
+		await noSection.click();
+		await expect(picker).toBeVisible();
+		await picker.getByRole("button", { name: /^Home/ }).click();
+		await expect(picker).toHaveCount(0);
+
+		await navLink(page, "Inbox").click();
+		await openButton(page, "Task C").click();
+		const inbox = page.getByRole("button", { name: "Inbox", exact: true });
+		await expect(inbox).toBeVisible();
+		await inbox.click();
+		await expect(picker).toBeVisible();
+	});
+});
+
+test("REQ-010 AC-34 against connect, today, quick-add and task-detail the web client makes no M8 request and keeps #Home as text", async ({
+	page,
+}) => {
+	await withSetupServer(
+		async ({ origin, setupCode }) => {
+			const token = await claim(origin, setupCode);
+			// The limited server still serves the M8 routes: with a real Home and label,
+			// nothing may match or be requested by the M7 client.
+			await seedProject(origin, token, { name: "Home", color: "red" });
+			await seedLabel(origin, token, "money");
+			await seedTask(origin, token, {
+				title: "Seeded",
+				dueDate: "2026-12-01",
+			});
+			await seedTask(origin, token, {
+				title: "Open me",
+				dueDate: "2026-12-01",
+			});
+			const requests: { method: string; path: string; body: string | null }[] =
+				[];
+			page.on("request", (request) => {
+				requests.push({
+					method: request.method(),
+					path: new URL(request.url()).pathname,
+					body: request.postData(),
+				});
+			});
+			await signIn(page, origin, token);
+			await expect(
+				page.getByRole("heading", {
+					level: 1,
+					name: "Your server needs an update",
+					exact: true,
+				}),
+			).toBeVisible();
+			await page
+				.getByRole("button", {
+					name: "Continue with limited features",
+					exact: true,
+				})
+				.click();
+			await expect(todayHeading(page)).toBeVisible();
+
+			// Complete the seeded task.
+			const completed = page.waitForResponse(
+				(response) =>
+					response.request().method() === "POST" &&
+					/^\/tasks\/[^/]+\/complete$/.test(new URL(response.url()).pathname),
+			);
+			await rowOf(page, "Seeded")
+				.getByRole("checkbox", { name: "Seeded", exact: true })
+				.click();
+			await completed;
+
+			// Open the detail of the other one.
+			await openButton(page, "Open me").click();
+			await expect(
+				page.getByRole("button", { name: "Close panel", exact: true }),
+			).toBeVisible();
+			// U5 no breadcrumb in the detail header.
+			await expect(
+				page.getByRole("button", { name: /^(Inbox|Home)( \/ .+)?$/ }),
+			).toHaveCount(0);
+			await page
+				.getByRole("button", { name: "Close panel", exact: true })
+				.click();
+
+			await openQuickAdd(page);
+			await quickAddField(page).pressSequentially(SENTENCE);
+			// U3 #Home is not highlighted and has no chip.
+			await expect(mirrorSpans(page, "project")).toHaveCount(0);
+			await expect(
+				chipList(page).locator('li[data-kind="project"]'),
+			).toHaveCount(0);
+			// U4 the M7 hint.
+			await expect(
+				newTaskDialog(page).getByText(
+					"Type it the way you say it: dates, p1 to p4, @label.",
+					{ exact: true },
+				),
+			).toBeVisible();
+			const created = page.waitForResponse(
+				(response) =>
+					response.request().method() === "POST" &&
+					new URL(response.url()).pathname === "/tasks",
+			);
+			await submitButton(page).click();
+			expect((await created).status()).toBe(201);
+			await expect(newTaskDialog(page)).toHaveCount(0);
+
+			// R1 no request under /projects, /sections or /inbox.
+			expect(
+				requests.filter((r) =>
+					/^\/(projects|sections|inbox)(\/|$)/.test(r.path),
+				),
+			).toEqual([]);
+			// R2 no PATCH or DELETE of /labels/<id>.
+			expect(
+				requests.filter(
+					(r) =>
+						["PATCH", "DELETE"].includes(r.method) &&
+						/^\/labels\/[^/]+$/.test(r.path),
+				),
+			).toEqual([]);
+			// R3 no projectId or sectionId in any task create or update.
+			const writes = requests.filter(
+				(r) =>
+					(r.method === "POST" && r.path === "/tasks") ||
+					(r.method === "PATCH" && /^\/tasks\/[^/]+$/.test(r.path)),
+			);
+			expect(writes.length).toBeGreaterThan(0);
+			for (const write of writes) {
+				const keys = Object.keys(
+					JSON.parse(write.body ?? "{}") as Record<string, unknown>,
+				);
+				expect(keys).not.toContain("projectId");
+				expect(keys).not.toContain("sectionId");
+			}
+			// R4 the create title keeps "#Home".
+			const create = requests.find(
+				(r) => r.method === "POST" && r.path === "/tasks",
+			);
+			expect(
+				String((JSON.parse(create?.body ?? "{}") as { title?: unknown }).title),
+			).toContain("#Home");
+
+			// U1 the M7 top bar: no sidebar, no tab bar.
+			await expect(sidebar(page)).toHaveCount(0);
+			await expect(
+				page.getByRole("navigation", { name: "Main", exact: true }),
+			).toHaveCount(0);
+			await expect(
+				page.getByRole("button", { name: "Add task", exact: true }),
+			).toBeVisible();
+			await expect(
+				page.getByRole("button", { name: "Sign out", exact: true }),
+			).toBeVisible();
+			// U2 no Browse, Inbox or project link.
+			await expect(
+				page.getByRole("link", { name: /^(Browse|Inbox|Home)/ }),
+			).toHaveCount(0);
+			// U6 no project marker in the Today rows.
+			await expect(page.locator('[data-part="project"]')).toHaveCount(0);
+			// U7 the hash stays empty.
+			expect(await page.evaluate(() => window.location.hash)).toBe("");
+		},
+		{ capabilities: ["connect", "today", "quick-add", "task-detail"] },
+	);
 });
