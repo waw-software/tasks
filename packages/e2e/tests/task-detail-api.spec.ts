@@ -330,7 +330,7 @@ test("REQ-003 AC-13 complete a monthly task with subtasks and labels, see the ne
 		);
 
 		expect(await expectLabelList(await get(origin, "/labels", auth))).toEqual([
-			{ ...money, openTasks: 1, tasks: 1 },
+			{ ...money, openTasks: 1, tasks: 2 },
 		]);
 
 		const reopened = await expectCompleted(
