@@ -157,8 +157,16 @@ const CALLS: readonly [
 ];
 
 describe("task detail decoder", () => {
-	it("the DETAIL fixture matches the server contract", () => {
-		expect(Value.Check(TaskDetailSchema, DETAIL)).toBe(true);
+	it("the DETAIL fixture with the M8 keys matches the server contract", () => {
+		expect(
+			Value.Check(TaskDetailSchema, {
+				...DETAIL,
+				project: null,
+				sectionId: null,
+				section: null,
+			}),
+		).toBe(true);
+		expect(Value.Check(TaskDetailSchema, DETAIL)).toBe(false);
 	});
 
 	it("REQ-010 AC-36 a TaskDetail with an added key decodes", () => {
