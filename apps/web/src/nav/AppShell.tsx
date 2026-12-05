@@ -4,12 +4,23 @@ import type {
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import { archivedRows, projectRows } from "@waw/api-contract/today";
+import {
+	archivedRows,
+	type LabelCountView,
+	type ProjectListView,
+	projectRows,
+} from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useRef, useState } from "react";
+import { EditLabelPanel } from "../labels/EditLabelPanel.tsx";
+import { EditProjectPanel } from "../projects/EditProjectPanel.tsx";
 import { InboxView } from "../projects/InboxView.tsx";
 import { ProjectView } from "../projects/ProjectView.tsx";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
+import {
+	DETAIL_BESIDE_FROM,
+	DetailOverlay,
+} from "../task-detail/TaskDetailHost.tsx";
 import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { Sidebar, type SidebarProjectLink } from "../ui/Sidebar.tsx";
@@ -20,6 +31,11 @@ import { type Route, routeHash } from "./route.ts";
 import { ServerStatusMenu } from "./ServerStatusMenu.tsx";
 import { statusText, statusTone, useNav } from "./useNav.ts";
 import { useRoute } from "./useRoute.ts";
+
+export type ShellPanel =
+	| { kind: "new-project" }
+	| { kind: "edit-project"; id: string; confirmDelete?: boolean }
+	| { kind: "edit-label"; id: string };
 
 export type AppShellProps = {
 	tasks: TasksBridge;
@@ -40,10 +56,12 @@ export type AppShellProps = {
 	signOutError?: string;
 	limited: boolean;
 	onCheckAgain(): void;
-	onNewProject?: () => void;
-	onEditLabel?: (id: string) => void;
 	/** Gallery only; never writes the hash. */
 	route?: Route;
+	/** Gallery only; opens this panel at the first render. */
+	initialPanel?: ShellPanel;
+	/** Gallery only; what `initialPanel` reads before the first load of the lists. */
+	panelSeed?: { list: ProjectListView; labels: LabelCountView[] };
 	/** Gallery only; the Inbox opens Move on this task. */
 	initialMoveTaskId?: string;
 	initialStatusMenuOpen?: boolean;
@@ -86,6 +104,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	const [statusOpen, setStatusOpen] = useState(
 		p.initialStatusMenuOpen ?? false,
 	);
+	const [panel, setPanel] = useState<ShellPanel | null>(p.initialPanel ?? null);
+	const [projectVersion, setProjectVersion] = useState(0);
+	const beside = !useViewportBelow(DETAIL_BESIDE_FROM);
 	const { snapshot } = nav;
 	const list = snapshot.projects;
 	const shown =
@@ -164,10 +185,85 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					: {})}
 			/>
 		) : shown === "project" && route.name === "project" ? (
-			<ProjectView key={route.id} id={route.id} {...viewProps} />
+			<ProjectView
+				key={`${route.id}:${projectVersion}`}
+				id={route.id}
+				{...viewProps}
+				onEdit={(id) => setPanel({ kind: "edit-project", id })}
+			/>
 		) : (
 			today
 		);
+
+	const closePanel = () => setPanel(null);
+	const onNewProject = () => setPanel({ kind: "new-project" });
+	const onEditLabel = nav.detail
+		? (id: string) => setPanel({ kind: "edit-label", id })
+		: undefined;
+
+	function panelNode(layout: "panel" | "full"): React.JSX.Element | null {
+		const panelList = list ?? p.panelSeed?.list ?? null;
+		if (panel === null || panelList === null) return null;
+		const common = {
+			layout,
+			onChanged: () => void nav.refresh(),
+			onClose: closePanel,
+			onUnauthorized: () => void p.onUnauthorized(),
+		};
+		if (panel.kind === "edit-label") {
+			const labelList =
+				snapshot.labels.length > 0
+					? snapshot.labels
+					: (p.panelSeed?.labels ?? []);
+			const label = labelList.find((item) => item.id === panel.id);
+			if (!label || !nav.detail) return null;
+			return (
+				<EditLabelPanel
+					key={`label:${panel.id}`}
+					{...common}
+					label={label}
+					labels={nav.detail.bridge.labels}
+					projects={p.projects}
+					onSaved={closePanel}
+					onDeleted={closePanel}
+				/>
+			);
+		}
+		const onSaved = () => {
+			setPanel(null);
+			setProjectVersion((version) => version + 1);
+		};
+		if (panel.kind === "new-project") {
+			return (
+				<EditProjectPanel
+					key="new-project"
+					{...common}
+					mode={{ kind: "new" }}
+					list={panelList}
+					projects={p.projects}
+					onSaved={onSaved}
+					onDeleted={closePanel}
+				/>
+			);
+		}
+		const project = panelList.projects.find((item) => item.id === panel.id);
+		if (!project) return null;
+		return (
+			<EditProjectPanel
+				key={`project:${panel.id}`}
+				{...common}
+				mode={{ kind: "edit", project }}
+				list={panelList}
+				projects={p.projects}
+				onSaved={onSaved}
+				onDeleted={() => {
+					setPanel(null);
+					navigate({ name: "today" });
+				}}
+				{...(panel.confirmDelete ? { initialConfirmDelete: true } : {})}
+			/>
+		);
+	}
 
 	const menu = (
 		<ServerStatusMenu
@@ -204,6 +300,28 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		</>
 	);
 
+	if (narrow && panel !== null) {
+		const full = panelNode("full");
+		if (full !== null) {
+			return (
+				<main
+					style={{
+						boxSizing: "border-box",
+						display: "flex",
+						flexDirection: "column",
+						height: "100dvh",
+						background: theme.color.bg,
+						color: theme.color.ink,
+						fontFamily: `${theme.font.body}, system-ui, sans-serif`,
+					}}
+				>
+					<h1 style={hiddenHeading}>WAW Tasks</h1>
+					{full}
+				</main>
+			);
+		}
+	}
+
 	if (narrow) {
 		return (
 			<main
@@ -233,8 +351,8 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 							statusExpanded={statusOpen}
 							onStatus={() => setStatusOpen((open) => !open)}
 							statusMenu={menu}
-							{...(p.onNewProject ? { onNewProject: p.onNewProject } : {})}
-							{...(p.onEditLabel ? { onEditLabel: p.onEditLabel } : {})}
+							onNewProject={onNewProject}
+							{...(onEditLabel ? { onEditLabel } : {})}
 						/>
 					) : (
 						content
@@ -254,6 +372,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		);
 	}
 
+	const side = panelNode("panel");
 	return (
 		<main
 			style={{
@@ -310,8 +429,8 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 						expanded: statusOpen,
 					}}
 					onAdd={p.quickAdd ? p.quickAdd.open : () => {}}
-					{...(p.onNewProject ? { onNewProject: p.onNewProject } : {})}
-					{...(p.onEditLabel ? { onEditLabel: p.onEditLabel } : {})}
+					onNewProject={onNewProject}
+					{...(onEditLabel ? { onEditLabel } : {})}
 				/>
 				<div
 					style={{
@@ -338,6 +457,10 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				{banners}
 				{content}
 			</div>
+			{side && beside ? side : null}
+			{side && !beside ? (
+				<DetailOverlay onClose={closePanel}>{side}</DetailOverlay>
+			) : null}
 		</main>
 	);
 }

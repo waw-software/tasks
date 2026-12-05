@@ -30,6 +30,7 @@ import {
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
 import Gallery from "./Gallery.tsx";
+import type { ShellPanel } from "./nav/AppShell.tsx";
 import { AppShell } from "./nav/AppShell.tsx";
 import type { Route } from "./nav/route.ts";
 import { PairPhoneDialog } from "./pair/PairPhoneDialog.tsx";
@@ -158,10 +159,12 @@ function NavGallery({
 	route,
 	menuOpen,
 	initialMoveTaskId,
+	initialPanel,
 }: {
 	route?: Route;
 	menuOpen?: boolean;
 	initialMoveTaskId?: string;
+	initialPanel?: ShellPanel;
 }) {
 	const [tasks] = useState<TasksBridge>(() => ({
 		today: async () => ({ ok: true, value: { ...projectsData } }),
@@ -192,7 +195,10 @@ function NavGallery({
 			ok: true,
 			value: id === PROJECT_IDS.old ? archivedTasksFixture : homeTasksFixture,
 		}),
-		cascade: () => never(),
+		cascade: async () => ({
+			ok: true,
+			value: { tasks: 5, sections: 2, subProjects: 1 },
+		}),
 		inbox: async () => ({ ok: true, value: inboxFixture }),
 		create: () => never(),
 		update: () => never(),
@@ -223,8 +229,15 @@ function NavGallery({
 			signOutPending={false}
 			limited={false}
 			onCheckAgain={() => {}}
-			onNewProject={() => {}}
-			onEditLabel={() => {}}
+			{...(initialPanel
+				? {
+						initialPanel,
+						panelSeed: {
+							list: galleryProjectList,
+							labels: galleryLabels,
+						},
+					}
+				: {})}
 			{...(route ? { route } : {})}
 			{...(menuOpen ? { initialStatusMenuOpen: true } : {})}
 			{...(initialMoveTaskId ? { initialMoveTaskId } : {})}
@@ -684,6 +697,44 @@ export default function App() {
 				key={hash}
 				route={{ name: "inbox" }}
 				initialMoveTaskId={inboxFixture.tasks[0]?.id as string}
+			/>
+		);
+	}
+	const homeRoute: Route = { name: "project", id: PROJECT_IDS.home };
+	if (
+		galleryEnabled &&
+		(hash === "#/gallery/project-edit" || hash === "#/gallery/edit-project")
+	) {
+		return (
+			<NavGallery
+				key={hash}
+				route={homeRoute}
+				initialPanel={{ kind: "edit-project", id: PROJECT_IDS.home }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/delete-project") {
+		return (
+			<NavGallery
+				key={hash}
+				route={homeRoute}
+				initialPanel={{
+					kind: "edit-project",
+					id: PROJECT_IDS.home,
+					confirmDelete: true,
+				}}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/edit-label") {
+		const first = galleryLabels[0];
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "today" }}
+				{...(first
+					? { initialPanel: { kind: "edit-label", id: first.id } }
+					: {})}
 			/>
 		);
 	}
