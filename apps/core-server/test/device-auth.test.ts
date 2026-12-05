@@ -284,7 +284,13 @@ describe("device auth", () => {
 		expect(health.statusCode).toBe(200);
 		expect(health.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 		expect((await getCurrent(target)).statusCode).toBe(401);
 		expect(lookups()).toBe(0);

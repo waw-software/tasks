@@ -370,7 +370,13 @@ describe("GET /today", () => {
 
 		expect(health.json()).toEqual({
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		});
 		const today = await get(target, todayUrl("2026-11-29", "UTC"));
 		expect(today.statusCode).toBe(401);

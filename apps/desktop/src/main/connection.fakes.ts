@@ -30,7 +30,7 @@ export const PAIRING_ISSUED: FakeRoute = {
 };
 export const HEALTH_FULL: HealthResponse = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail"],
+	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };
 
