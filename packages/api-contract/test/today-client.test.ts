@@ -4,6 +4,7 @@ import { DEVICE_TOKEN_ID_PATTERN } from "../src/credential-patterns.js";
 import type { ConnectReply } from "../src/reply.js";
 import { TODAY_GROUP_LIMITS } from "../src/tasks.js";
 import {
+	createTaskBody,
 	decodeTask,
 	decodeToday,
 	fetchToday,
@@ -39,12 +40,14 @@ const TASK = {
 
 const DONE_TASK = { ...TASK, completedAt: COMPLETED_AT };
 
-/** What decodeTask fills for a task that carries no M7 key. */
+/** The keys decodeTask fills for a task that carries no M7 or M8 key. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 
 /** `task` as decodeTask returns it when the server sent no M7 key. */
@@ -369,7 +372,9 @@ describe("today decoders", () => {
 			"labels",
 			"parentId",
 			"priority",
+			"project",
 			"recurrence",
+			"sectionId",
 			"subtasks",
 			"title",
 		]);
@@ -400,6 +405,8 @@ describe("today decoders", () => {
 			parentId: null,
 			labels: [{ id: OTHER_ID, name: "money", color: "blue" }],
 			subtasks: { done: 1, total: 2 },
+			project: null,
+			sectionId: null,
 		});
 	});
 
@@ -417,6 +424,8 @@ describe("today decoders", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 	});
 
@@ -436,6 +445,8 @@ describe("today decoders", () => {
 				parentId: null,
 				labels: [{ id: OTHER_ID, name: "money", color: "amber" }],
 				subtasks: { done: 0, total: 3 },
+				project: null,
+				sectionId: null,
 			},
 		]);
 	});
@@ -544,6 +555,125 @@ describe("today decoders", () => {
 		expect(decodeTask(M7_TASK)).not.toBeNull();
 		expect(decodeTask({ ...M7_TASK, ...key })).toBeNull();
 	});
+
+	it("REQ-010 AC-36 an M7 task decodes with project null and sectionId null", () => {
+		const expected = { ...M7_TASK, project: null, sectionId: null };
+
+		expect(decodeTask(M7_TASK)).toStrictEqual(expected);
+		expect(
+			decodeTask({ ...M7_TASK, project: null, sectionId: null }),
+		).toStrictEqual(expected);
+	});
+
+	it("an M8 task decodes project {id,name,color}", () => {
+		const m8Task = {
+			...M7_TASK,
+			project: { id: OTHER_ID, name: "Home", color: "blue", added: 1 },
+			sectionId: ID,
+		};
+
+		const decoded = decodeTask(m8Task);
+
+		expect(decoded?.project).toStrictEqual({
+			id: OTHER_ID,
+			name: "Home",
+			color: "blue",
+		});
+		expect(decoded?.sectionId).toBe(ID);
+		for (const bad of [
+			{ project: { id: OTHER_ID, name: "Home", color: "pink" } },
+			{ project: { id: "x", name: "Home", color: "blue" } },
+			{ project: "Home" },
+			{ sectionId: "x" },
+		]) {
+			expect(decodeTask({ ...m8Task, ...bad })).toBeNull();
+		}
+
+		// A literal copy of the M7 decodeTask: an M7 client ignores the M8 keys and keeps working.
+		const taskId = new RegExp(DEVICE_TOKEN_ID_PATTERN);
+		const isObject = (value: unknown): value is Record<string, unknown> =>
+			typeof value === "object" && value !== null && !Array.isArray(value);
+		function decodeTaskM7(value: unknown) {
+			if (!isObject(value)) return null;
+			const { id, title, priority, createdAt, labels, subtasks } = value;
+			if (
+				typeof id !== "string" ||
+				!taskId.test(id) ||
+				typeof title !== "string" ||
+				typeof priority !== "number" ||
+				typeof createdAt !== "string" ||
+				!Array.isArray(labels) ||
+				!isObject(subtasks)
+			) {
+				return null;
+			}
+			return { id, title, priority, createdAt, labels, subtasks };
+		}
+		expect(decodeTaskM7(m8Task)).not.toBeNull();
+	});
+
+	it("createTaskBody writes projectId only when set", () => {
+		expect(createTaskBody({ title: "Pay" })).toBe('{"title":"Pay"}');
+		expect(createTaskBody({ title: "Pay", projectId: OTHER_ID })).toBe(
+			`{"title":"Pay","projectId":"${OTHER_ID}"}`,
+		);
+		expect(
+			createTaskBody({ title: "Pay", parentId: ID, projectId: OTHER_ID }),
+		).toBe(`{"title":"Pay","parentId":"${ID}","projectId":"${OTHER_ID}"}`);
+	});
+
+	it("worst-case Today (1,220 tasks as above) is under TODAY_MAX_REPLY_BYTES and decodes", () => {
+		const glyph = "\u{1D49C}";
+		const stamp = "2026-11-20T09:00:00.000Z";
+		const id = (index: number) =>
+			`3f2b8c1e-9a4d-4e7b-8c2a-${index.toString(16).padStart(12, "0")}`;
+		const worstTask = (index: number) => ({
+			id: id(index),
+			title: glyph.repeat(500),
+			priority: 4,
+			dueDate: "2026-11-22",
+			dueTime: "23:59",
+			recurrence: "FREQ=MONTHLY;BYMONTHDAY=31",
+			completedAt: stamp,
+			createdAt: stamp,
+			parentId: null,
+			labels: Array.from({ length: 20 }, (_, label) => ({
+				id: id(100_000 + label),
+				name: glyph.repeat(64),
+				color: "violet",
+			})),
+			subtasks: { done: 100, total: 100 },
+			project: { id: id(1), name: glyph.repeat(120), color: "violet" },
+			sectionId: id(9),
+		});
+		const group = (length: number, from: number) => ({
+			tasks: Array.from({ length }, (_, index) => worstTask(from + index)),
+			count: length,
+		});
+		const worst = {
+			date: "2026-11-22",
+			overdue: group(500, 0),
+			today: group(500, 1_000),
+			completed: group(200, 2_000),
+			tomorrow: group(20, 3_000),
+			progress: { done: 200, total: 1200, left: 1000 },
+		};
+
+		const size = new TextEncoder().encode(JSON.stringify(worst)).length;
+		const decoded = decodeToday(worst);
+
+		expect(size).toBeGreaterThan(11_500_000);
+		expect(size).toBeLessThan(TODAY_MAX_REPLY_BYTES);
+		expect(decoded?.overdue.tasks).toHaveLength(500);
+		expect(decoded?.today.tasks).toHaveLength(500);
+		expect(decoded?.completed.tasks).toHaveLength(200);
+		expect(decoded?.tomorrow.tasks).toHaveLength(20);
+		expect(decoded?.today.tasks[0]?.project).toStrictEqual({
+			id: id(1),
+			name: glyph.repeat(120),
+			color: "violet",
+		});
+	}, 30_000);
 });
 
 describe("today requests", () => {

@@ -53,12 +53,14 @@ const OPEN_TASK = {
 };
 const DONE_TASK = { ...OPEN_TASK, completedAt: "2026-11-29T09:30:00.000Z" };
 
-/** The four M7 keys decodeTask fills for a task the server sent without them. */
+/** The keys decodeTask fills for a task the server sent without the M7 or M8 keys. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 const TODAY_LINE = "GET /today?date=2026-11-29&tz=UTC";
 const COMPLETE_LINE = `POST /tasks/${ID}/complete`;
@@ -589,6 +591,7 @@ const DETAIL = {
 	...M7_DEFAULTS,
 	subtaskItems: [],
 	nextDueDate: null,
+	section: null,
 };
 const DETAIL_LINE = `GET /tasks/${ID}?date=${DETAIL_DATE}`;
 const PATCH_LINE = `PATCH /tasks/${ID}?date=${DETAIL_DATE}`;
@@ -678,7 +681,7 @@ const DETAIL_CALLS: {
 		body: undefined,
 		status: 200,
 		reply: { labels: [LABEL_COUNT] },
-		value: [LABEL_COUNT],
+		value: [{ ...LABEL_COUNT, tasks: 3 }],
 	},
 	{
 		name: "createLabel",
@@ -769,6 +772,82 @@ describe("task detail calls with the active credential", () => {
 		);
 
 		const result = await connection.taskDetail.get(ID, DETAIL_DATE);
+
+		expect(result).toEqual({ ok: false, error: "invalid-response" });
+		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+	});
+});
+
+type ProjectsConnection = ReturnType<typeof setup>["connection"]["projects"];
+
+/** The 14 projects calls, each with arguments that pass its input check. */
+const PROJECTS_CALLS: [
+	string,
+	(projects: ProjectsConnection) => Promise<unknown>,
+][] = [
+	["list", (projects) => projects.list(DETAIL_DATE)],
+	["sections", (projects) => projects.sections(null)],
+	["tasks", (projects) => projects.tasks(ID)],
+	["cascade", (projects) => projects.cascade(ID)],
+	["inbox", (projects) => projects.inbox()],
+	["create", (projects) => projects.create({ name: "Home" })],
+	["update", (projects) => projects.update(ID, { pinned: true })],
+	["remove", (projects) => projects.remove(ID)],
+	["createSection", (projects) => projects.createSection(ID, "Bills")],
+	["renameSection", (projects) => projects.renameSection(ID, "Rent")],
+	["removeSection", (projects) => projects.removeSection(ID)],
+	[
+		"move",
+		(projects) =>
+			projects.move(ID, { projectId: null, sectionId: null }, DETAIL_DATE),
+	],
+	["updateLabel", (projects) => projects.updateLabel(ID, { color: "amber" })],
+	["removeLabel", (projects) => projects.removeLabel(ID)],
+];
+
+describe("projects calls with the active credential", () => {
+	const LIST_LINE = `GET /projects?date=${DETAIL_DATE}`;
+
+	it("projects calls end at sign-out like task calls", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.hold(LIST_LINE);
+
+		const list = connection.projects.list(DETAIL_DATE);
+		const signOut = connection.signOut();
+
+		await expect(list).resolves.toEqual(UNREACHABLE);
+		await expect(signOut).resolves.toEqual({ ok: true, value: null });
+		expect(server.lines()).toContain(LIST_LINE);
+		expect(server.lines()).toContain(`DELETE /tokens/${ID}`);
+
+		const before = server.lines();
+		for (const [name, call] of PROJECTS_CALLS) {
+			await expect(call(connection.projects), name).resolves.toEqual(
+				UNAUTHORIZED,
+			);
+		}
+		expect(server.lines()).toEqual(before);
+	});
+
+	it("REQ-010 a projects reply that carries the device token is invalid-response", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set("GET /inbox", () =>
+			reply(200, { tasks: [{ ...OPEN_TASK, title: "Water" }], count: 1 }),
+		);
+		// Control: the reply decodes on its own, so only the token check can refuse it.
+		await expect(connection.projects.inbox()).resolves.toMatchObject({
+			ok: true,
+		});
+		server.replies.set("GET /inbox", () =>
+			reply(200, {
+				tasks: [{ ...OPEN_TASK, title: `Water ${DEVICE_TOKEN}` }],
+				count: 1,
+			}),
+		);
+
+		const result = await connection.projects.inbox();
 
 		expect(result).toEqual({ ok: false, error: "invalid-response" });
 		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);

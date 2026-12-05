@@ -10,12 +10,14 @@ import { FIXTURE_DATE, fixtureTask, mixedData } from "./today-fixtures.ts";
 const origin = "https://tasks.example.com";
 const id = "3f2b8c1e-9a4d-4e6b-8c2a-1d5f7a9b0c3e";
 const query = { date: FIXTURE_DATE, tz: "Europe/Kyiv" };
-/** The four M7 keys decodeTask fills for a task the server sent without them. */
+/** The keys decodeTask fills for a task the server sent without the M7 or M8 keys. */
 const M7_DEFAULTS = {
 	description: null,
 	parentId: null,
 	labels: [],
 	subtasks: { done: 0, total: 0 },
+	project: null,
+	sectionId: null,
 };
 
 const done = fixtureTask({
@@ -211,6 +213,7 @@ const detailBody = {
 	...M7_DEFAULTS,
 	subtaskItems: [],
 	nextDueDate: null,
+	section: null,
 };
 const label = { id: parentId, name: "money", color: "green" };
 const subtask = { ...open, ...M7_DEFAULTS, parentId };
@@ -286,7 +289,7 @@ const detailRows: {
 		url: `${origin}/labels`,
 		body: undefined,
 		answer: { status: 200, body: { labels: [{ ...label, openTasks: 2 }] } },
-		value: [{ ...label, openTasks: 2 }],
+		value: [{ ...label, openTasks: 2, tasks: 2 }],
 	},
 	{
 		name: "createLabel",
