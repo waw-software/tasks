@@ -225,7 +225,11 @@ if (!homeProject || !workProject || !oldProject) {
 
 export const homeTasksFixture: ProjectTasksView = {
 	project: homeProject,
-	sections: [billsSection, repairsSection],
+	// Bills: 2 open, 1 loaded completed and 1 completed beyond the loaded list.
+	sections: [
+		{ ...billsSection, tasks: 4 },
+		{ ...repairsSection, tasks: 2 },
+	],
 	count: 5,
 	tasks: [
 		fixtureTask({
@@ -398,6 +402,7 @@ export const archivedWithSectionFixture: ProjectTasksView = {
 			projectId: PROJECT_IDS.old,
 			name: "Paperwork",
 			createdAt: "2026-10-14T08:00:00.000Z",
+			tasks: 1,
 		},
 	],
 	tasks: archivedTasksFixture.tasks.map((task, index) =>

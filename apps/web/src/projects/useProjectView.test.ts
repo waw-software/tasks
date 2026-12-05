@@ -191,9 +191,15 @@ test("a reply for a previous id is ignored", async () => {
 	expect(state.view.project.name).toBe("Work");
 });
 
-test("sectionDeleteCount counts open and loaded completed tasks of the section", () => {
-	expect(sectionDeleteCount(homeTasksFixture, SECTION_IDS.bills)).toBe(3);
+test("sectionDeleteCount is the server's count of the section", () => {
+	expect(sectionDeleteCount(homeTasksFixture, SECTION_IDS.bills)).toBe(4);
 	expect(sectionDeleteCount(homeTasksFixture, SECTION_IDS.repairs)).toBe(2);
+	expect(
+		sectionDeleteCount(
+			homeTasksFixture,
+			"00000000-0000-4000-8000-0000000000ff",
+		),
+	).toBe(0);
 });
 
 test("sectionErrorText and listScheduleText", () => {

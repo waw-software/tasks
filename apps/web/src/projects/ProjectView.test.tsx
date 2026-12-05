@@ -24,7 +24,6 @@ import {
 	payRentInHome,
 	payRentInRepairs,
 	plainTasksFixture,
-	repairsSection,
 	SECTION_IDS,
 	sectionPages,
 } from "../task-detail/task-detail-fixtures.ts";
@@ -183,7 +182,7 @@ test("REQ-002 AC-07 sections with counts, No section last, Add section adds one"
 	const user = setup();
 	const withErrands: ProjectTasksView = {
 		...homeTasksFixture,
-		sections: [billsSection, repairsSection, errandsSection],
+		sections: [...homeTasksFixture.sections, { ...errandsSection, tasks: 0 }],
 	};
 	const tasks = vi
 		.fn<ProjectsBridge["tasks"]>()
@@ -259,7 +258,9 @@ test("delete confirm copy and removal", async () => {
 	const user = setup();
 	const withoutBills: ProjectTasksView = {
 		...homeTasksFixture,
-		sections: [repairsSection],
+		sections: homeTasksFixture.sections.filter(
+			(section) => section.id === SECTION_IDS.repairs,
+		),
 		count: 3,
 		tasks: homeTasksFixture.tasks.filter(
 			(task) => task.sectionId !== SECTION_IDS.bills,
@@ -283,7 +284,7 @@ test("delete confirm copy and removal", async () => {
 	const dialog = screen.getByRole("dialog");
 	expect(
 		within(dialog).getByText(
-			"Delete section “Bills”? Its 3 tasks will be deleted.",
+			"Delete section “Bills”? Its 4 tasks will be deleted.",
 		),
 	).toBeTruthy();
 	expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
