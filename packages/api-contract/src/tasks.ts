@@ -1,5 +1,13 @@
 import { type Static, Type } from "typebox";
 import { DEVICE_TOKEN_ID_PATTERN } from "./credential-patterns.js";
+import {
+	COMPLETED_LISTED_MAX,
+	OPEN_LISTED_MAX,
+	PROJECT_COLORS,
+	PROJECTS_MAX,
+	SECTIONS_MAX,
+	SECTIONS_PAGE_MAX,
+} from "./project-fields.js";
 import { LABEL_NAME_PATTERN } from "./task-fields.js";
 
 // format "uuid" alone accepts urn:uuid:, which Postgres refuses (see credential-patterns.ts).
@@ -24,20 +32,30 @@ const RECURRENCE_RULE_PATTERN =
 // The rule is checkLabelName; the schema carries the same pattern.
 const LabelNameSchema = Type.String({ pattern: LABEL_NAME_PATTERN });
 
+const LabelColorSchema = Type.Union([
+	Type.Literal("green"),
+	Type.Literal("blue"),
+	Type.Literal("amber"),
+	Type.Literal("violet"),
+]);
+
+const ProjectColorSchema = Type.Union(
+	PROJECT_COLORS.map((color) => Type.Literal(color)),
+);
+
+// The routes apply checkProjectName; the schema only bounds the body.
+const ProjectNameSchema = Type.String({ maxLength: 1024 });
+
 export const LabelSchema = Type.Object({
 	id: TaskIdSchema,
 	name: Type.String(),
-	color: Type.Union([
-		Type.Literal("green"),
-		Type.Literal("blue"),
-		Type.Literal("amber"),
-		Type.Literal("violet"),
-	]),
+	color: LabelColorSchema,
 });
 
 export const LabelWithCountSchema = Type.Object({
 	...LabelSchema.properties,
 	openTasks: Type.Integer({ minimum: 0 }),
+	tasks: Type.Integer({ minimum: 0 }),
 });
 
 export const LabelListSchema = Type.Object({
@@ -48,6 +66,20 @@ export const CreateLabelBodySchema = Type.Object(
 	{ name: LabelNameSchema },
 	{ additionalProperties: false },
 );
+
+export const UpdateLabelBodySchema = Type.Object(
+	{
+		name: Type.Optional(LabelNameSchema),
+		color: Type.Optional(LabelColorSchema),
+	},
+	{ minProperties: 1, additionalProperties: false },
+);
+
+export const ProjectRefSchema = Type.Object({
+	id: TaskIdSchema,
+	name: Type.String(),
+	color: ProjectColorSchema,
+});
 
 export const SubtaskSchema = Type.Object({
 	id: TaskIdSchema,
@@ -72,6 +104,8 @@ export const TaskSchema = Type.Object({
 		done: Type.Integer({ minimum: 0 }),
 		total: Type.Integer({ minimum: 0 }),
 	}),
+	project: Type.Union([ProjectRefSchema, Type.Null()]),
+	sectionId: Type.Union([TaskIdSchema, Type.Null()]),
 });
 
 export const TodayTaskSchema = Type.Omit(TaskSchema, ["description"]);
@@ -80,6 +114,10 @@ export const TaskDetailSchema = Type.Object({
 	...TaskSchema.properties,
 	subtaskItems: Type.Array(SubtaskSchema),
 	nextDueDate: Type.Union([CalendarDateSchema, Type.Null()]),
+	section: Type.Union([
+		Type.Object({ id: TaskIdSchema, name: Type.String() }),
+		Type.Null(),
+	]),
 });
 
 export const CreateTaskBodySchema = Type.Object(
@@ -95,6 +133,8 @@ export const CreateTaskBodySchema = Type.Object(
 			Type.Array(LabelNameSchema, { minItems: 1, maxItems: 20 }),
 		),
 		parentId: Type.Optional(TaskIdSchema),
+		projectId: Type.Optional(TaskIdSchema),
+		sectionId: Type.Optional(TaskIdSchema),
 		// The rule is checkTaskTitle (trimmed, 1..500 code points). title is last so an
 		// invalid other field is reported first and the route can answer an empty title
 		// as blank.
@@ -116,6 +156,8 @@ export const UpdateTaskBodySchema = Type.Object(
 		),
 		priority: Type.Optional(Type.Integer({ minimum: 1, maximum: 4 })),
 		labels: Type.Optional(Type.Array(LabelNameSchema, { maxItems: 20 })),
+		projectId: Type.Optional(Type.Union([TaskIdSchema, Type.Null()])),
+		sectionId: Type.Optional(Type.Union([TaskIdSchema, Type.Null()])),
 		title: Type.Optional(Type.String({ minLength: 1 })),
 	},
 	{ minProperties: 1, additionalProperties: false },
@@ -139,10 +181,18 @@ export const ConflictSchema = Type.Object({
 	error: Type.Union([
 		Type.Literal("too_many_subtasks"),
 		Type.Literal("too_many_labels"),
+		Type.Literal("too_many_projects"),
+		Type.Literal("too_many_sections"),
+		Type.Literal("name_taken"),
+		Type.Literal("parent_archived"),
+		Type.Literal("conflict"),
 	]),
 });
 
 export const TaskIdParamsSchema = Type.Object({ id: TaskIdSchema });
+export const ProjectIdParamsSchema = Type.Object({ id: TaskIdSchema });
+export const SectionIdParamsSchema = Type.Object({ id: TaskIdSchema });
+export const LabelIdParamsSchema = Type.Object({ id: TaskIdSchema });
 
 export const TaskNotFoundSchema = Type.Object({
 	error: Type.Literal("not_found"),
@@ -171,6 +221,103 @@ export const TodayResponseSchema = Type.Object({
 	}),
 });
 
+export const ProjectSchema = Type.Object({
+	id: TaskIdSchema,
+	name: Type.String(),
+	color: ProjectColorSchema,
+	parentId: Type.Union([TaskIdSchema, Type.Null()]),
+	pinned: Type.Boolean(),
+	archivedAt: Type.Union([Type.String(), Type.Null()]),
+	createdAt: Type.String(),
+	openTasks: Type.Integer({ minimum: 0 }),
+});
+
+export const SectionSchema = Type.Object({
+	id: TaskIdSchema,
+	projectId: TaskIdSchema,
+	name: Type.String(),
+	createdAt: Type.String(),
+});
+
+export const ProjectListSchema = Type.Object({
+	projects: Type.Array(ProjectSchema, { maxItems: PROJECTS_MAX }),
+	counts: Type.Object({
+		inbox: Type.Integer({ minimum: 0 }),
+		today: Type.Integer({ minimum: 0 }),
+	}),
+});
+
+export const ProjectListQuerySchema = Type.Object({
+	date: Type.Optional(CalendarDateSchema),
+});
+
+export const SectionPageSchema = Type.Object({
+	sections: Type.Array(SectionSchema, { maxItems: SECTIONS_PAGE_MAX }),
+	next: Type.Union([TaskIdSchema, Type.Null()]),
+});
+
+export const SectionPageQuerySchema = Type.Object({
+	after: Type.Optional(TaskIdSchema),
+	limit: Type.Optional(
+		Type.Integer({ minimum: 1, maximum: SECTIONS_PAGE_MAX }),
+	),
+});
+
+export const ListTaskSchema = TodayTaskSchema;
+
+export const ProjectTasksSchema = Type.Object({
+	project: ProjectSchema,
+	sections: Type.Array(SectionSchema, { maxItems: SECTIONS_MAX }),
+	tasks: Type.Array(ListTaskSchema, { maxItems: OPEN_LISTED_MAX }),
+	count: Type.Integer({ minimum: 0 }),
+	completed: Type.Object({
+		tasks: Type.Array(ListTaskSchema, { maxItems: COMPLETED_LISTED_MAX }),
+		count: Type.Integer({ minimum: 0 }),
+	}),
+});
+
+export const InboxListSchema = Type.Object({
+	tasks: Type.Array(ListTaskSchema, { maxItems: OPEN_LISTED_MAX }),
+	count: Type.Integer({ minimum: 0 }),
+});
+
+export const CascadeCountsSchema = Type.Object({
+	tasks: Type.Integer({ minimum: 0 }),
+	sections: Type.Integer({ minimum: 0 }),
+	subProjects: Type.Integer({ minimum: 0 }),
+});
+
+export const CreateProjectBodySchema = Type.Object(
+	{
+		name: ProjectNameSchema,
+		color: Type.Optional(ProjectColorSchema),
+		parentId: Type.Optional(TaskIdSchema),
+		pinned: Type.Optional(Type.Boolean()),
+	},
+	{ additionalProperties: false },
+);
+
+export const UpdateProjectBodySchema = Type.Object(
+	{
+		name: Type.Optional(ProjectNameSchema),
+		color: Type.Optional(ProjectColorSchema),
+		parentId: Type.Optional(Type.Union([TaskIdSchema, Type.Null()])),
+		pinned: Type.Optional(Type.Boolean()),
+		archived: Type.Optional(Type.Boolean()),
+	},
+	{ minProperties: 1, additionalProperties: false },
+);
+
+export const CreateSectionBodySchema = Type.Object(
+	{ projectId: TaskIdSchema, name: ProjectNameSchema },
+	{ additionalProperties: false },
+);
+
+export const UpdateSectionBodySchema = Type.Object(
+	{ name: ProjectNameSchema },
+	{ additionalProperties: false },
+);
+
 export const TODAY_GROUP_LIMITS = {
 	overdue: 500,
 	today: 500,
@@ -195,3 +342,15 @@ export type CreateTaskBody = Static<typeof CreateTaskBodySchema>;
 export type TodayQuery = Static<typeof TodayQuerySchema>;
 export type TodayGroup = Static<typeof TodayGroupSchema>;
 export type TodayResponse = Static<typeof TodayResponseSchema>;
+export type Project = Static<typeof ProjectSchema>;
+export type Section = Static<typeof SectionSchema>;
+export type ProjectRef = Static<typeof ProjectRefSchema>;
+export type ProjectList = Static<typeof ProjectListSchema>;
+export type SectionPage = Static<typeof SectionPageSchema>;
+export type ListTask = Static<typeof ListTaskSchema>;
+export type ProjectTasks = Static<typeof ProjectTasksSchema>;
+export type InboxList = Static<typeof InboxListSchema>;
+export type CascadeCounts = Static<typeof CascadeCountsSchema>;
+export type CreateProjectBody = Static<typeof CreateProjectBodySchema>;
+export type UpdateProjectBody = Static<typeof UpdateProjectBodySchema>;
+export type UpdateLabelBody = Static<typeof UpdateLabelBodySchema>;

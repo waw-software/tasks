@@ -95,6 +95,8 @@ export function toTask(row: TaskRow, extras?: TaskExtras): Task {
 		parentId: row.parentId ?? null,
 		labels: extras?.labels ?? [],
 		subtasks: extras?.subtasks ?? { done: 0, total: 0 },
+		project: null,
+		sectionId: null,
 	};
 }
 
@@ -221,7 +223,12 @@ async function detailOf(
 	today: string,
 ): Promise<TaskDetail> {
 	if (row.parentId !== null) {
-		return { ...toTask(row), subtaskItems: [], nextDueDate: null };
+		return {
+			...toTask(row),
+			subtaskItems: [],
+			nextDueDate: null,
+			section: null,
+		};
 	}
 	const [labelMap, countMap, items] = await Promise.all([
 		labelsOf(q, [row.id]),
@@ -264,6 +271,7 @@ async function detailOf(
 			createdAt: item.createdAt.toISOString(),
 		})),
 		nextDueDate,
+		section: null,
 	};
 }
 
