@@ -95,8 +95,8 @@ with `credentials: "omit"` sent no cookie. It did not check the proxy or the tru
 and which links open outside. `apps/desktop/src/main/lifecycle.test.ts` and
 `apps/desktop/src/main/shutdown.test.ts` check the bounded quit, the refusal of calls during it and
 one instance per profile. `apps/desktop/src/preload/bridge.test.ts` checks that the bridge has
-exactly the six connect calls, the five task calls, `pairing.issue`, `onQuickAddRequest` and the
-seven `taskDetail` calls. `apps/desktop/src/main/tasks-ipc.test.ts`
+exactly the six connect calls, the five task calls, `pairing.issue`, `onQuickAddRequest`, the
+seven `taskDetail` calls and the fourteen `projects` calls. `apps/desktop/src/main/tasks-ipc.test.ts`
 checks which senders and inputs the task channels accept.
 
 A second one-time host check, on Electron 44 on macOS, whose script is not committed either, passed
