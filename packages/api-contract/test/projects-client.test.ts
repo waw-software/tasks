@@ -600,6 +600,16 @@ describe("projects requests", () => {
 			reply(201, { ...PROJECT, name: "Work" }),
 		],
 		[
+			"createProject answered 200",
+			(r) => createProject(r, null, ORIGIN, BEARER, { name: "Home" }),
+			reply(200, PROJECT),
+		],
+		[
+			"createSection answered 200",
+			(r) => createSection(r, null, ORIGIN, BEARER, P_ID, "Bills"),
+			reply(200, SECTION),
+		],
+		[
 			"deleteProject answered 200",
 			(r) => deleteProject(r, null, ORIGIN, BEARER, P_ID),
 			reply(200, {}),
@@ -622,6 +632,48 @@ describe("projects requests", () => {
 			await expect(call(answering(response))).resolves.toStrictEqual(
 				INVALID_RESPONSE,
 			);
+		},
+	);
+
+	const REFUSED_WITH_OBJECT: [
+		string,
+		(r: Request) => Promise<unknown>,
+		unknown,
+		string,
+	][] = [
+		[
+			"createProject name_taken",
+			(r) => createProject(r, null, ORIGIN, BEARER, { name: "Home" }),
+			{ ...PROJECT, error: "name_taken" },
+			"name-taken",
+		],
+		[
+			"createProject too_many_projects",
+			(r) => createProject(r, null, ORIGIN, BEARER, { name: "Home" }),
+			{ ...PROJECT, error: "too_many_projects" },
+			"limit-reached",
+		],
+		[
+			"createSection too_many_sections",
+			(r) => createSection(r, null, ORIGIN, BEARER, P_ID, "Bills"),
+			{ ...SECTION, error: "too_many_sections" },
+			"limit-reached",
+		],
+		[
+			"createSection name_taken",
+			(r) => createSection(r, null, ORIGIN, BEARER, P_ID, "Bills"),
+			{ ...SECTION, error: "name_taken" },
+			"name-taken",
+		],
+	];
+
+	it.each(REFUSED_WITH_OBJECT)(
+		"a 409 that also carries a project or section is a refusal, not a success: %s",
+		async (_, call, body, expected) => {
+			await expect(call(answering(reply(409, body)))).resolves.toStrictEqual({
+				ok: false,
+				error: expected,
+			});
 		},
 	);
 

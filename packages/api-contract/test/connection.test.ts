@@ -961,6 +961,101 @@ describe("projects calls with the active credential", () => {
 			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
 		},
 	);
+
+	const PROJECT_ID = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+	const SECTION_ID = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
+
+	const TODAY_TOKEN_CASES: {
+		name: string;
+		line: string;
+		// The reply, with `text` in the string a server could fill.
+		body: (text: string) => unknown;
+		call: (
+			connection: ReturnType<typeof setup>["connection"],
+		) => Promise<unknown>;
+	}[] = [
+		{
+			name: "a Today task title",
+			line: TODAY_LINE,
+			body: (text) => ({
+				...TODAY,
+				today: { tasks: [{ ...OPEN_TASK, title: `Water ${text}` }], count: 1 },
+			}),
+			call: (connection) => connection.tasks.today(QUERY),
+		},
+		{
+			name: "a Today task's project name",
+			line: TODAY_LINE,
+			body: (text) => ({
+				...TODAY,
+				today: {
+					tasks: [
+						{
+							...OPEN_TASK,
+							project: { id: PROJECT_ID, name: `Home ${text}`, color: "blue" },
+						},
+					],
+					count: 1,
+				},
+			}),
+			call: (connection) => connection.tasks.today(QUERY),
+		},
+		{
+			name: "a completed task title",
+			line: COMPLETE_LINE,
+			body: (text) => ({ ...DONE_TASK, title: `Water ${text}` }),
+			call: (connection) =>
+				connection.tasks.setCompleted(ID, true, "2026-11-29"),
+		},
+	];
+
+	it.each(TODAY_TOKEN_CASES.map((row) => [row.name, row] as const))(
+		"REQ-010 a Today or complete reply that carries the device token is invalid-response: %s",
+		async (_name, row) => {
+			const { connection, server } = setup(SAVED);
+			await connection.load();
+			server.replies.set(row.line, () => reply(200, row.body("")));
+			// Control: the reply decodes on its own, so only the token check can refuse it.
+			await expect(row.call(connection)).resolves.toMatchObject({ ok: true });
+			server.replies.set(row.line, () => reply(200, row.body(DEVICE_TOKEN)));
+
+			const result = await row.call(connection);
+
+			expect(result).toEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+		},
+	);
+
+	it("projects.move sends one PATCH with the destination and the Bearer header", async () => {
+		const moves = [
+			{
+				to: { projectId: PROJECT_ID, sectionId: SECTION_ID },
+				body: `{"projectId":"${PROJECT_ID}","sectionId":"${SECTION_ID}"}`,
+			},
+			{
+				to: { projectId: PROJECT_ID, sectionId: null },
+				body: `{"projectId":"${PROJECT_ID}","sectionId":null}`,
+			},
+			{
+				to: { projectId: null, sectionId: null },
+				body: '{"projectId":null,"sectionId":null}',
+			},
+		];
+		for (const { to, body } of moves) {
+			const { connection, server } = setup(SAVED);
+			server.replies.set(PATCH_LINE, () => reply(200, DETAIL));
+			await connection.load();
+			const before = server.requests.length;
+
+			const result = await connection.projects.move(ID, to, DETAIL_DATE);
+
+			expect(result, body).toMatchObject({ ok: true });
+			expect(server.requests.slice(before), body).toEqual([
+				{ line: PATCH_LINE, authorization: `Bearer ${DEVICE_TOKEN}` },
+			]);
+			expect(server.calls.at(-1)?.body, body).toBe(body);
+		}
+	});
 });
 
 describe("pairing with the active credential", () => {
