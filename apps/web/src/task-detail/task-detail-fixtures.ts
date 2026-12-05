@@ -350,3 +350,57 @@ export const payRentInHome: TaskDetailView = detailWith({
 	sectionId: SECTION_IDS.bills,
 	section: { id: SECTION_IDS.bills, name: "Bills" },
 });
+
+export const payRentInRepairs: TaskDetailView = detailWith({
+	project: homeRef,
+	sectionId: SECTION_IDS.repairs,
+	section: { id: SECTION_IDS.repairs, name: "Repairs" },
+});
+
+const ideaTask = inboxFixture.tasks[0];
+if (!ideaTask) throw new Error("inboxFixture lost its first task");
+
+/** The detail of the first Inbox task, still in the Inbox. */
+export const ideaInboxDetail: TaskDetailView = detailWith({
+	id: ideaTask.id,
+	title: ideaTask.title,
+	priority: ideaTask.priority,
+	dueDate: null,
+	dueTime: null,
+	recurrence: null,
+	completedAt: null,
+	description: null,
+	labels: [],
+	subtasks: { done: 0, total: 0 },
+	subtaskItems: [],
+	nextDueDate: null,
+	project: null,
+	sectionId: null,
+	section: null,
+});
+
+/** The same task after it moved to Home / Bills. */
+export const ideaInHomeBills: TaskDetailView = {
+	...ideaInboxDetail,
+	project: homeRef,
+	sectionId: SECTION_IDS.bills,
+	section: { id: SECTION_IDS.bills, name: "Bills" },
+};
+
+export const OLD_SECTION_ID = "00000000-0000-4000-8000-0000000000d5";
+
+/** An archived project that still has a section with a task in it. */
+export const archivedWithSectionFixture: ProjectTasksView = {
+	...archivedTasksFixture,
+	sections: [
+		{
+			id: OLD_SECTION_ID,
+			projectId: PROJECT_IDS.old,
+			name: "Paperwork",
+			createdAt: "2026-10-14T08:00:00.000Z",
+		},
+	],
+	tasks: archivedTasksFixture.tasks.map((task, index) =>
+		index === 0 ? { ...task, sectionId: OLD_SECTION_ID } : task,
+	),
+};

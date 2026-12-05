@@ -16,8 +16,9 @@ import type {
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
 	galleryLabels,
+	ideaInboxDetail,
+	ideaInHomeBills,
 	inboxFixture,
-	payRentDetail,
 	payRentInHome,
 	SECTION_IDS,
 	sectionPages,
@@ -200,7 +201,8 @@ test("a failed move keeps the picker open with the error and re-sends on a secon
 		.fn<ProjectsBridge["move"]>()
 		.mockResolvedValueOnce({ ok: false, error: "unreachable" })
 		.mockResolvedValueOnce(ok(payRentInHome));
-	await show(props(fakeProjects({ move })));
+	const all = props(fakeProjects({ move }));
+	await show(all);
 	await screen.findByText("Return the parcel");
 
 	await user.click(
@@ -214,12 +216,18 @@ test("a failed move keeps the picker open with the error and re-sends on a secon
 	);
 	expect(screen.getByRole("heading", { name: "Move to" })).toBeTruthy();
 	expect(move).toHaveBeenCalledTimes(1);
+	// Nav refreshes after the failure as well as after a success (T18).
+	const changedAfterFailure = vi.mocked(all.onChanged).mock.calls.length;
+	expect(changedAfterFailure).toBeGreaterThan(0);
 
 	await user.click(screen.getByText("Bills"));
 
 	expect(move).toHaveBeenCalledTimes(2);
 	await waitFor(() =>
 		expect(screen.queryByRole("heading", { name: "Move to" })).toBeNull(),
+	);
+	expect(vi.mocked(all.onChanged).mock.calls.length).toBeGreaterThan(
+		changedAfterFailure,
 	);
 });
 
@@ -242,7 +250,10 @@ test("a failed complete shows the save error and the row stays unchecked", async
 		ok: false,
 		error: "unreachable",
 	}));
-	const all = props(fakeProjects({}), { tasks: fakeTasks({ setCompleted }) });
+	const inbox = vi.fn<ProjectsBridge["inbox"]>(async () => ok(inboxFixture));
+	const all = props(fakeProjects({ inbox }), {
+		tasks: fakeTasks({ setCompleted }),
+	});
 	await show(all);
 	const checkbox = (await screen.findByRole("checkbox", {
 		name: "Return the parcel",
@@ -264,13 +275,23 @@ test("a failed complete shows the save error and the row stays unchecked", async
 		).checked,
 	).toBe(false);
 	expect(all.onChanged).toHaveBeenCalled();
+	await waitFor(() => expect(inbox).toHaveBeenCalledTimes(2));
+
+	await user.click(screen.getByRole("checkbox", { name: "Return the parcel" }));
+
+	expect(setCompleted).toHaveBeenCalledTimes(2);
+	expect(setCompleted).toHaveBeenLastCalledWith(
+		inboxFixture.tasks[1]?.id,
+		true,
+		FIXTURE_DATE,
+	);
 });
 
 test("REQ-002 the detail breadcrumb Inbox opens Move to; a move shows Home / Bills", async () => {
 	stubViewport(1440);
 	const user = setup();
-	const move = vi.fn<ProjectsBridge["move"]>(async () => ok(payRentInHome));
-	const get = vi.fn<TaskDetailBridge["get"]>(async () => ok(payRentDetail));
+	const move = vi.fn<ProjectsBridge["move"]>(async () => ok(ideaInHomeBills));
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ok(ideaInboxDetail));
 	await show(
 		props(fakeProjects({ move }), {
 			detail: { bridge: fakeDetail({ get }), today: () => FIXTURE_DATE },
@@ -278,6 +299,7 @@ test("REQ-002 the detail breadcrumb Inbox opens Move to; a move shows Home / Bil
 	);
 
 	await user.click(await screen.findByText(first.title));
+	expect(get).toHaveBeenCalledWith(first.id, FIXTURE_DATE);
 	const crumb = await screen.findByRole("button", { name: "Inbox" });
 	await user.click(crumb);
 

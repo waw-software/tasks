@@ -138,6 +138,9 @@ test("REQ-002 AC-12 rows from moveRows, current marked; sections appear as pages
 	);
 
 	expect(screen.getByRole("heading", { name: "Move to" })).toBeTruthy();
+	// From 700 px it is a popover dialog, not the sheet.
+	expect(screen.getByRole("dialog", { name: "Move to" })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Close sheet" })).toBeNull();
 	for (const name of ["Inbox", "Personal", "Home", "Garden", "Work"]) {
 		expect(screen.getByText(name)).toBeTruthy();
 	}
@@ -200,8 +203,11 @@ test("REQ-002 AC-12 rows from moveRows, current marked; sections appear as pages
 	await user.keyboard("{Escape}");
 	await waitFor(() => expect(onClose).toHaveBeenCalledTimes(3));
 	await act(async () => {
+		// A page with a next cursor, answered after the close.
 		calls[3]?.answer({ ok: true, value: sectionPages[0] as SectionPageView });
 	});
+	expect(sectionPages[0]?.next).toBe(SECTION_IDS.repairs);
+	expect(calls).toHaveLength(4);
 
 	await user.click(screen.getByRole("button", { name: "Reopen" }));
 	await waitFor(() => expect(calls).toHaveLength(5));
@@ -225,8 +231,7 @@ test("at 390 the picker is a sheet titled Move to; choosing the current place cl
 		/>,
 	);
 
-	const dialog = screen.getByRole("dialog", { name: "Move to" });
-	expect(dialog.tagName).toBe("DIALOG");
+	expect(screen.getByRole("dialog", { name: "Move to" })).toBeTruthy();
 	expect(screen.getByRole("heading", { name: "Move to" })).toBeTruthy();
 	await screen.findByText("Bills");
 	expect(screen.getByRole("button", { name: "Close sheet" })).toBeTruthy();

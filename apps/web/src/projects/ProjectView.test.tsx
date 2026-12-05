@@ -10,17 +10,23 @@ import {
 import type {
 	ConnectResult,
 	ProjectsBridge,
+	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import type { ProjectTasksView, SectionView } from "@waw/api-contract/today";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
 	archivedTasksFixture,
+	archivedWithSectionFixture,
 	billsSection,
+	galleryLabels,
 	homeTasksFixture,
+	payRentInHome,
+	payRentInRepairs,
 	plainTasksFixture,
 	repairsSection,
 	SECTION_IDS,
+	sectionPages,
 } from "../task-detail/task-detail-fixtures.ts";
 import { SAVE_ERROR_TEXT } from "../task-detail/useTaskDetail.ts";
 import {
@@ -102,7 +108,11 @@ const never = () => new Promise<never>(() => {});
 function fakeProjects(extra: Partial<ProjectsBridge>): ProjectsBridge {
 	return {
 		list: unscripted,
-		sections: unscripted,
+		sections: async (after) => {
+			const page = after === null ? sectionPages[0] : sectionPages[1];
+			if (!page) throw new Error("fixture changed");
+			return ok(page);
+		},
 		tasks: async () => ok(homeTasksFixture),
 		cascade: unscripted,
 		inbox: unscripted,
@@ -186,7 +196,14 @@ test("REQ-002 AC-07 sections with counts, No section last, Add section adds one"
 	await show(all);
 
 	expect(await screen.findByText("5 tasks")).toBeTruthy();
-	expect(screen.getByRole("heading", { name: "Home", level: 2 })).toBeTruthy();
+	const homeHeading = screen.getByRole("heading", { name: "Home", level: 2 });
+	const marker =
+		homeHeading.parentElement?.querySelector<HTMLElement>("[data-color='red']");
+	expect(marker?.style.background).toBe("rgb(212, 33, 61)");
+	expect(
+		marker?.compareDocumentPosition(homeHeading) &
+			Node.DOCUMENT_POSITION_FOLLOWING,
+	).toBeTruthy();
 	expect(sectionRows()).toEqual(["Bills2", "Repairs2", "Nosection1"]);
 
 	await user.click(screen.getByRole("button", { name: "Add section" }));
@@ -431,4 +448,136 @@ test("an empty project reads 'No tasks in this project yet.'", async () => {
 
 	expect(await screen.findByText("No tasks in this project yet.")).toBeTruthy();
 	expect(screen.getByText("0 tasks")).toBeTruthy();
+});
+
+test("REQ-002 AC-07 an archived project with a section has no section menu, no Move and no Add section", async () => {
+	stubViewport(1440);
+	await show(
+		props(fakeProjects({ tasks: async () => ok(archivedWithSectionFixture) }), {
+			id: PROJECT_IDS.old,
+		}),
+	);
+
+	expect(await screen.findByText(ARCHIVED_TEXT)).toBeTruthy();
+	expect(screen.getByRole("heading", { name: /^Paperwork/ })).toBeTruthy();
+	expect(screen.getByText("Close the old account")).toBeTruthy();
+	expect(
+		screen.queryByRole("button", { name: "Section actions for Paperwork" }),
+	).toBeNull();
+	expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Add section" })).toBeNull();
+	expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+});
+
+test("REQ-002 a project task's detail shows Home / Bills and Move to Repairs updates it", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const tasks = vi.fn<ProjectsBridge["tasks"]>(async () =>
+		ok(homeTasksFixture),
+	);
+	const move = vi.fn<ProjectsBridge["move"]>(async () => ok(payRentInRepairs));
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ok(payRentInHome));
+	const bridge: TaskDetailBridge = {
+		get,
+		update: never,
+		remove: never,
+		complete: never,
+		addSubtask: never,
+		labels: async () => ok(galleryLabels),
+		createLabel: never,
+	};
+	await show(
+		props(fakeProjects({ tasks, move }), {
+			detail: { bridge, today: () => FIXTURE_DATE },
+		}),
+	);
+
+	await user.click(await screen.findByText("Pay rent"));
+	expect(get).toHaveBeenCalledWith(payRentInHome.id, FIXTURE_DATE);
+	await user.click(await screen.findByRole("button", { name: "Home / Bills" }));
+
+	const picker = screen.getByRole("dialog", { name: "Move to" });
+	await user.click(await within(picker).findByText("Repairs"));
+
+	expect(move).toHaveBeenCalledWith(
+		payRentInHome.id,
+		{ projectId: PROJECT_IDS.home, sectionId: SECTION_IDS.repairs },
+		FIXTURE_DATE,
+	);
+	expect(
+		await screen.findByRole("button", { name: "Home / Repairs" }),
+	).toBeTruthy();
+	await waitFor(() => expect(tasks.mock.calls.length).toBeGreaterThan(1));
+});
+
+test("Add section shows pending and a failure keeps the text, reloads, refreshes nav and re-sends", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const tasks = vi.fn<ProjectsBridge["tasks"]>(async () =>
+		ok(homeTasksFixture),
+	);
+	let answer: (reply: ConnectResult<SectionView>) => void = () => {};
+	const createSection = vi
+		.fn<ProjectsBridge["createSection"]>()
+		.mockImplementationOnce(
+			() =>
+				new Promise<ConnectResult<SectionView>>((resolve) => {
+					answer = resolve;
+				}),
+		)
+		.mockResolvedValueOnce(ok(errandsSection));
+	const all = props(fakeProjects({ tasks, createSection }));
+	await show(all);
+
+	await user.click(await screen.findByRole("button", { name: "Add section" }));
+	await user.type(screen.getByLabelText("Section name"), "Errands{Enter}");
+
+	expect(createSection).toHaveBeenCalledTimes(1);
+	expect(
+		(screen.getByRole("button", { name: "Add section" }) as HTMLButtonElement)
+			.disabled,
+	).toBe(true);
+
+	await act(async () => {
+		answer({ ok: false, error: "unreachable" });
+	});
+
+	expect(await screen.findByText(SAVE_ERROR_TEXT)).toBeTruthy();
+	expect(
+		(screen.getByLabelText("Section name") as HTMLInputElement).value,
+	).toBe("Errands");
+	await waitFor(() => expect(tasks).toHaveBeenCalledTimes(2));
+	expect(all.onChanged).toHaveBeenCalled();
+
+	await user.type(screen.getByLabelText("Section name"), "{Enter}");
+
+	expect(createSection).toHaveBeenCalledTimes(2);
+	expect(createSection).toHaveBeenLastCalledWith(PROJECT_IDS.home, "Errands");
+});
+
+test("a failed Unarchive shows the error and re-sends", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const update = vi
+		.fn<ProjectsBridge["update"]>()
+		.mockResolvedValueOnce({ ok: false, error: "unreachable" })
+		.mockResolvedValueOnce(
+			ok({ ...archivedTasksFixture.project, archivedAt: null }),
+		);
+	const all = props(
+		fakeProjects({ tasks: async () => ok(archivedTasksFixture), update }),
+		{ id: PROJECT_IDS.old },
+	);
+	await show(all);
+
+	await user.click(await screen.findByRole("button", { name: "Unarchive" }));
+
+	expect(update).toHaveBeenCalledWith(PROJECT_IDS.old, { archived: false });
+	expect(await screen.findByText(SAVE_ERROR_TEXT)).toBeTruthy();
+	expect(all.onChanged).toHaveBeenCalled();
+
+	await user.click(screen.getByRole("button", { name: "Unarchive" }));
+
+	expect(update).toHaveBeenCalledTimes(2);
+	expect(update).toHaveBeenLastCalledWith(PROJECT_IDS.old, { archived: false });
 });
