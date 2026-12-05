@@ -492,8 +492,45 @@ test("REQ-004 under 700 px Inbox and a project mark the Browse tab current", asy
 	}
 });
 
-test("REQ-004 on Inbox and Project the add button is hidden until P13; Today and Browse keep it", async () => {
+test("REQ-004 the sidebar Add task on Inbox and Project opens quick add on Today; below 700 px Inbox and Project have no add button", async () => {
 	stubViewport(1440);
+	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
+		window.location.hash = hash;
+		// Like the ConnectFlow emitter: a request with no listener is kept for the next one.
+		const listeners = new Set<() => void>();
+		let pending = false;
+		const open = () => {
+			if (listeners.size > 0) for (const l of [...listeners]) l();
+			else pending = true;
+		};
+		const requests = {
+			subscribe: (listener: () => void) => {
+				listeners.add(listener);
+				if (pending) {
+					pending = false;
+					listener();
+				}
+				return () => {
+					listeners.delete(listener);
+				};
+			},
+		};
+		await show({ ...projectRoutes(), quickAdd: { requests, open } });
+		await screen.findByRole("heading", { level: 2, name: /Inbox|Home/ });
+		expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+		});
+
+		expect(window.location.hash).toBe("#/today");
+		expect(
+			await screen.findByRole("dialog", { name: "New task" }),
+		).toBeTruthy();
+		cleanup();
+	}
+
+	stubViewport(390);
 	for (const hash of ["#/inbox", `#/project/${PROJECT_IDS.home}`]) {
 		window.location.hash = hash;
 		await show(projectRoutes());
@@ -501,6 +538,7 @@ test("REQ-004 on Inbox and Project the add button is hidden until P13; Today and
 		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
 		cleanup();
 	}
+	stubViewport(1440);
 	window.location.hash = "#/today";
 	await show(projectRoutes());
 	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);

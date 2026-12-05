@@ -7,6 +7,7 @@ import type {
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
+	breadcrumbText,
 	type LabelCountView,
 	type ManualFields,
 	quickAddHint,
@@ -62,9 +63,14 @@ import {
 import { TaskDetailView } from "./task-detail/TaskDetailView.tsx";
 import { TaskEditView } from "./task-detail/TaskEditView.tsx";
 import {
+	archivedTasksFixture,
 	DETAIL_TODAY,
 	galleryLabels,
+	homeTasksFixture,
+	inboxFixture,
 	payRentDetail,
+	payRentInHome,
+	sectionPages,
 	weeklyReportDetail,
 } from "./task-detail/task-detail-fixtures.ts";
 import { TodayView } from "./today/TodayView.tsx";
@@ -73,6 +79,7 @@ import {
 	emptyData,
 	galleryProjectList,
 	mixedData,
+	PROJECT_IDS,
 	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures.ts";
@@ -150,9 +157,11 @@ const never = <T,>(): Promise<T> => new Promise<T>(() => {});
 function NavGallery({
 	route,
 	menuOpen,
+	initialMoveTaskId,
 }: {
 	route?: Route;
 	menuOpen?: boolean;
+	initialMoveTaskId?: string;
 }) {
 	const [tasks] = useState<TasksBridge>(() => ({
 		today: async () => ({ ok: true, value: { ...projectsData } }),
@@ -175,17 +184,23 @@ function NavGallery({
 	}));
 	const [projects] = useState<ProjectsBridge>(() => ({
 		list: async () => ({ ok: true, value: galleryProjectList }),
-		sections: () => never(),
-		tasks: () => never(),
+		sections: async (after) => ({
+			ok: true,
+			value: (after === null ? sectionPages[0] : sectionPages[1]) as never,
+		}),
+		tasks: async (id) => ({
+			ok: true,
+			value: id === PROJECT_IDS.old ? archivedTasksFixture : homeTasksFixture,
+		}),
 		cascade: () => never(),
-		inbox: () => never(),
+		inbox: async () => ({ ok: true, value: inboxFixture }),
 		create: () => never(),
 		update: () => never(),
 		remove: () => never(),
 		createSection: () => never(),
 		renameSection: () => never(),
 		removeSection: () => never(),
-		move: () => never(),
+		move: async () => ({ ok: true, value: payRentInHome }),
 		updateLabel: () => never(),
 		removeLabel: () => never(),
 	}));
@@ -212,6 +227,7 @@ function NavGallery({
 			onEditLabel={() => {}}
 			{...(route ? { route } : {})}
 			{...(menuOpen ? { initialStatusMenuOpen: true } : {})}
+			{...(initialMoveTaskId ? { initialMoveTaskId } : {})}
 		/>
 	);
 }
@@ -322,10 +338,15 @@ function TaskDetailGallery({ confirm }: { confirm: boolean }) {
 	const overlay = useViewportBelow(DETAIL_BESIDE_FROM);
 	const view = (layout: "panel" | "full") => (
 		<TaskDetailView
-			detail={payRentDetail}
+			detail={payRentInHome}
 			today={DETAIL_TODAY}
 			layout={layout}
 			next={null}
+			breadcrumb={{
+				text: breadcrumbText(payRentInHome.project, payRentInHome.section),
+				color: payRentInHome.project?.color ?? null,
+				onPress: () => {},
+			}}
 			onClose={() => {}}
 			onTitleSave={() => {}}
 			onDescriptionSave={() => {}}
@@ -640,6 +661,31 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/browse") {
 		return <NavGallery key={hash} route={{ name: "browse" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/inbox") {
+		return <NavGallery key={hash} route={{ name: "inbox" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/project") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "project", id: PROJECT_IDS.home }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/archived") {
+		return (
+			<NavGallery key={hash} route={{ name: "project", id: PROJECT_IDS.old }} />
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/move-picker") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "inbox" }}
+				initialMoveTaskId={inboxFixture.tasks[0]?.id as string}
+			/>
+		);
 	}
 	if (galleryEnabled && hash === "#/gallery/status-menu") {
 		return <NavGallery key={hash} route={{ name: "today" }} menuOpen />;

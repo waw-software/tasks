@@ -17,7 +17,11 @@ import {
 	payRentDetail,
 	payRentInHome,
 } from "../task-detail/task-detail-fixtures.ts";
-import { TodayScreen, type TodayScreenProps } from "./TodayScreen.tsx";
+import {
+	type TodayMove,
+	TodayScreen,
+	type TodayScreenProps,
+} from "./TodayScreen.tsx";
 import {
 	fixtureTask,
 	galleryProjectList,
@@ -456,9 +460,10 @@ async function openPayRentInHome(move?: TodayScreenProps["move"]) {
 }
 
 test("REQ-002 AC-12 Today's detail shows the breadcrumb and opens Move when move is given", async () => {
-	const onMove = vi.fn<NonNullable<TodayScreenProps["move"]>["onMove"]>(
-		async () => ({ ok: true, value: null }),
-	);
+	const onMove = vi.fn<TodayMove["onMove"]>(async () => ({
+		ok: true,
+		value: null,
+	}));
 	await openPayRentInHome({
 		list: () => galleryProjectList,
 		sections: { sections: async () => ({ ok: true, value: sectionPage }) },
@@ -470,7 +475,7 @@ test("REQ-002 AC-12 Today's detail shows the breadcrumb and opens Move when move
 
 	await click(screen.getByRole("button", { name: /^Inbox/ }));
 
-	expect(onMove).toHaveBeenCalledExactlyOnceWith({
+	expect(onMove).toHaveBeenCalledExactlyOnceWith(payRentInHome.id, {
 		projectId: null,
 		sectionId: null,
 		project: null,
