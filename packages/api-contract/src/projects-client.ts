@@ -362,10 +362,11 @@ export async function createProject<S>(
 			body: JSON.stringify(body),
 			signal,
 		},
-		[200, 201, 409],
+		[201, 409],
 		TASK_MAX_REPLY_BYTES,
 	);
-	const project = decodeProject(reply?.body);
+	// Only a 201 is a success: a 409 body is never read as a project.
+	const project = reply?.status === 201 ? decodeProject(reply.body) : null;
 	return project === null || nameKey(project.name) !== nameKey(checked.name)
 		? detailFailureOf(reply)
 		: { ok: true, value: project };
@@ -465,10 +466,11 @@ export async function createSection<S>(
 			body: JSON.stringify({ projectId, name }),
 			signal,
 		},
-		[200, 201, 409],
+		[201, 409],
 		TASK_MAX_REPLY_BYTES,
 	);
-	const section = decodeSection(reply?.body);
+	// Only a 201 is a success: a 409 body is never read as a section.
+	const section = reply?.status === 201 ? decodeSection(reply.body) : null;
 	return section === null || !sameId(section.projectId, projectId)
 		? detailFailureOf(reply)
 		: { ok: true, value: section };

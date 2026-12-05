@@ -306,20 +306,24 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	return {
 		tasks: Object.freeze<TasksBridge>({
 			today: (query) =>
-				bound((request, signal, serverUrl, auth) =>
-					fetchToday(request, signal, serverUrl, auth, query),
+				bound(
+					(request, signal, serverUrl, auth) =>
+						fetchToday(request, signal, serverUrl, auth, query),
+					{ refuseToken: true },
 				),
 			setCompleted: (id, completed, date) =>
-				bound((request, signal, serverUrl, auth) =>
-					setTaskCompleted(
-						request,
-						signal,
-						serverUrl,
-						auth,
-						id,
-						completed,
-						date,
-					),
+				bound(
+					(request, signal, serverUrl, auth) =>
+						setTaskCompleted(
+							request,
+							signal,
+							serverUrl,
+							auth,
+							id,
+							completed,
+							date,
+						),
+					{ refuseToken: true },
 				),
 			parse: async (body) => {
 				parsing?.abort();
