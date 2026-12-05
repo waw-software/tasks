@@ -13,13 +13,11 @@ import { MobileNav, type MobileNavProps, NAV_TABS } from "./MobileNav";
 
 type Nav = MobileNavProps["nav"];
 
-function fakes(changes = 0) {
-	const inbox = jest.fn(
-		async (): Promise<ConnectResult<InboxView>> => ({
-			ok: true,
-			value: inboxData,
-		}),
-	);
+function fakes(
+	changes = 0,
+	reply: ConnectResult<InboxView> = { ok: true, value: inboxData },
+) {
+	const inbox = jest.fn(async (): Promise<ConnectResult<InboxView>> => reply);
 	const refresh = jest.fn();
 	const reportFailure = jest.fn();
 	const nav: Nav = { snapshot: navSnapshot, refresh, reportFailure };
@@ -115,6 +113,20 @@ test("REQ-004 AC-20 Browse refreshes the nav when shown and after a change", asy
 	await view.rerender(<MobileNav {...given.props} changes={2} />);
 	await act(async () => {});
 	expect(given.refresh).toHaveBeenCalledTimes(4);
+});
+
+test("REQ-004 AC-20 an unreachable Inbox load reports not reachable", async () => {
+	const given = fakes(0, { ok: false, error: "unreachable" });
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	const refreshes = given.refresh.mock.calls.length;
+	expect(given.props.nav.reportFailure).not.toHaveBeenCalled();
+
+	await press("Inbox");
+
+	expect(given.props.nav.reportFailure).toHaveBeenCalledWith("unreachable");
+	expect(given.refresh.mock.calls.length).toBeGreaterThan(refreshes);
 });
 
 test("REQ-004 the add button shows on Today and Inbox, not on Browse", async () => {

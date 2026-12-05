@@ -229,6 +229,12 @@ function fakeServer() {
 				},
 			],
 		}),
+		"POST /labels": (_url, body) =>
+			json(201, {
+				id: "00000000-0000-4000-8000-0000000000a9",
+				color: "green",
+				...JSON.parse(body ?? "{}"),
+			})(),
 		"GET /projects": json(200, navList),
 		"GET /inbox": json(200, inboxData),
 		"GET /health": json(200, HEALTH),
@@ -1926,6 +1932,66 @@ describe("ConnectFlow navigation", () => {
 
 		expect(button(/^tasks\.example · not reachable$/)).toBeOnTheScreen();
 		await answer(down);
+	});
+
+	it("REQ-004 AC-20 a failed detail save re-reads /projects", async () => {
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[`PATCH /tasks/${PAY_RENT_ID}`] = json(503, {});
+		const { server } = await open({}, given);
+		await press("Pay rent");
+		await press("Pay rent");
+		await fireEvent.changeText(screen.getByLabelText("Title"), "Pay rent now");
+		const before = server.sent(PROJECTS);
+
+		await fireEvent(screen.getByLabelText("Title"), "submitEditing");
+		await flush();
+
+		expect(server.sent(`PATCH /tasks/${PAY_RENT_ID}`)).toBe(1);
+		expect(server.sent(PROJECTS)).toBe(before + 1);
+	});
+
+	it("REQ-004 AC-20 a label created in the detail re-reads /labels for Browse", async () => {
+		const { server } = await open({ item: SAVED_ITEM });
+		await press("Pay rent");
+		await press("Priority Priority 1");
+		await screen.findByRole("checkbox", { name: /@money/ });
+		await flush();
+		const before = server.sent("GET /labels");
+
+		await fireEvent.changeText(
+			screen.getByLabelText("Find or create a label"),
+			"bills",
+		);
+		await fireEvent.press(button("New label"));
+		await flush();
+
+		expect(server.sent("POST /labels")).toBe(1);
+		expect(server.sent("GET /labels")).toBe(before + 1);
+	});
+
+	it("REQ-002 AC-06 completing an Inbox row re-reads /inbox and /projects", async () => {
+		const parcel = inboxData.tasks[1];
+		if (!parcel) throw new Error("the fixture has no second Inbox task");
+		const complete = `POST /tasks/${parcel.id}/complete`;
+		const given = world({ item: SAVED_ITEM });
+		given.server.routes[complete] = json(200, {
+			...parcel,
+			completedAt: "2026-12-02T10:00:00.000Z",
+		});
+		const { server } = await open({}, given);
+		await press("Browse");
+		await press("Inbox");
+		const inboxReads = server.sent(INBOX);
+		const projectReads = server.sent(PROJECTS);
+
+		await fireEvent.press(
+			screen.getByRole("checkbox", { name: "Return the parcel" }),
+		);
+		await flush();
+
+		expect(server.sent(complete)).toBe(1);
+		expect(server.sent(INBOX)).toBeGreaterThan(inboxReads);
+		expect(server.sent(PROJECTS)).toBeGreaterThan(projectReads);
 	});
 
 	it("REQ-002 AC-06 REQ-004 AC-20 a quick add from Inbox re-reads /inbox and /projects", async () => {

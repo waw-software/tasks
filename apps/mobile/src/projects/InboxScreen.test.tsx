@@ -1,6 +1,7 @@
 // First, so the probe wraps react-native before anything below loads it.
 import "../test-support/react-native-reads";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -123,6 +124,37 @@ test("REQ-002 AC-06 InboxScreen loads projects.inbox, and a completed row calls 
 	await waitFor(() => expect(inbox).toHaveBeenCalledTimes(2));
 });
 
+test("REQ-002 a row being completed shows its checkbox disabled until the answer", async () => {
+	const { setCompleted, props } = fakes();
+	let answer: (result: ConnectResult<TaskView>) => void = () => {};
+	setCompleted.mockImplementation(
+		() =>
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+	);
+	await render(<InboxScreen {...props} />);
+	await screen.findByText("3 to sort");
+	const checkbox = () =>
+		screen.getByRole("checkbox", { name: "Return the parcel" });
+
+	await fireEvent.press(checkbox());
+
+	await waitFor(() =>
+		expect(checkbox().props.accessibilityState).toMatchObject({
+			disabled: true,
+		}),
+	);
+	expect(props.onChanged).not.toHaveBeenCalled();
+
+	await act(async () => {
+		answer({ ok: true, value: returnParcel });
+	});
+
+	await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+	expect(checkbox().props.accessibilityState?.disabled).toBeFalsy();
+});
+
 test("REQ-002 a failed complete shows Something went wrong and still calls onChanged", async () => {
 	const { props } = fakes(undefined, { ok: false, error: "unreachable" });
 	await render(<InboxScreen {...props} />);
@@ -147,6 +179,7 @@ test("REQ-002 a load error shows Retry and calls onLoadFailed; a 401 calls onUna
 	).toBeOnTheScreen();
 	expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
 	expect(failing.props.onLoadFailed).toHaveBeenCalledTimes(1);
+	expect(failing.props.onLoadFailed).toHaveBeenCalledWith("unreachable");
 	expect(failing.props.onUnauthorized).not.toHaveBeenCalled();
 
 	await view.unmount();
