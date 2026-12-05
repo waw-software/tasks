@@ -303,9 +303,9 @@ describe("task lists", () => {
 		expect(sections.text).toMatch(/from "tasks"/);
 		expect(sections.text).toMatch(/("tasks"\.)?"parent_id" is null/);
 		expect(sections.text).toMatch(/("tasks"\.)?"section_id"/);
-		expect(
-			sections.text.match(/"deleted_at" is null/g)?.length ?? 0,
-		).toBeGreaterThanOrEqual(2);
+		expect(sections.text).toContain('"tasks"."section_id" = "sections"."id"');
+		expect(sections.text).toContain('"tasks"."parent_id" is null');
+		expect(sections.text).toContain('"tasks"."deleted_at" is null');
 		expect(sections.text).not.toMatch(/"completed_at"/);
 		expect(sections.text).toMatch(/count\(/);
 	});
