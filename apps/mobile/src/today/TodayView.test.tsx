@@ -619,6 +619,7 @@ test("REQ-005 AC-23 a today row shows its time and recurrence", async () => {
 test("REQ-004 AC-15 project marker on rows", async () => {
 	const first = await renderView(readySnapshot(projectsData), {
 		showCompleted: true,
+		projectMarkers: true,
 	});
 
 	const invoice = within(rowOf("Send the invoice to the client"));
@@ -640,9 +641,21 @@ test("REQ-004 AC-15 project marker on rows", async () => {
 	).toBeNull();
 
 	await first.unmount();
-	await renderView(readySnapshot(mixedData), { showCompleted: true });
+	await renderView(readySnapshot(mixedData), {
+		showCompleted: true,
+		projectMarkers: true,
+	});
 
 	expect(screen.queryByTestId("task-project")).toBeNull();
+});
+
+test("REQ-010 AC-34 no project marker without projects", async () => {
+	await renderView(readySnapshot(projectsData), { showCompleted: true });
+
+	expect(screen.queryByTestId("task-project")).toBeNull();
+	expect(rowOf("Send the invoice to the client")).toBeOnTheScreen();
+	expect(rowOf("Pay rent")).toBeOnTheScreen();
+	expect(rowOf("Book the train")).toBeOnTheScreen();
 });
 
 test("REQ-004 AC-16 the empty card shows TOMORROW when tomorrow has tasks", async () => {

@@ -37,6 +37,7 @@ import {
 	inboxData,
 	mixedData,
 	navList,
+	projectsData,
 } from "../today/today-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
@@ -1882,11 +1883,18 @@ describe("ConnectFlow navigation", () => {
 			apiVersion: 1,
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		});
+		// The server's rows carry a project, but this phone does not list `projects`.
+		given.server.routes["GET /today"] = (url) =>
+			json(200, { ...projectsData, date: todayQuery(url).date })();
 		const { server, control } = await open({}, given);
 
 		await press("Continue with limited features");
 
 		expectShell();
+		expect(
+			screen.getByRole("checkbox", { name: "Pay rent" }),
+		).toBeOnTheScreen();
+		expect(screen.queryByTestId("task-project")).toBeNull();
 		expect(screen.queryByRole("button", { name: "Browse" })).toBeNull();
 		expect(button("Add task")).toBeOnTheScreen();
 		expect(button("Sign out")).toBeOnTheScreen();
@@ -2334,6 +2342,16 @@ describe("ConnectFlow projects editing", () => {
 		);
 		await flush();
 	}
+
+	it("REQ-004 AC-15 the projects shell shows the project marker on Today rows", async () => {
+		const given = editingWorld();
+		given.server.routes["GET /today"] = (url) =>
+			json(200, { ...projectsData, date: todayQuery(url).date })();
+		await open({}, given);
+
+		expect(screen.getAllByTestId("task-project").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("Home").length).toBeGreaterThan(0);
+	});
 
 	it("REQ-002 Browse New project opens New project; Add project posts and Browse re-reads", async () => {
 		const given = editingWorld();
