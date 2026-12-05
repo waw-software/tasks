@@ -103,6 +103,19 @@ function typeName(value: string) {
 	});
 }
 
+function nameField(): HTMLElement {
+	return screen.getByRole("textbox", { name: "Name" });
+}
+
+/** The text of the elements the field's aria-describedby points at. */
+function describedBy(field: HTMLElement): string {
+	return (field.getAttribute("aria-describedby") ?? "")
+		.split(/\s+/)
+		.filter((id) => id !== "")
+		.map((id) => document.getElementById(id)?.textContent ?? "")
+		.join(" ");
+}
+
 function save() {
 	fireEvent.click(screen.getByRole("button", { name: "Save" }));
 }
@@ -151,6 +164,7 @@ describe("EditLabelPanel save", () => {
 		typeName("rent");
 		save();
 		expect(await screen.findByText(NAME_TAKEN)).toBeTruthy();
+		expect(describedBy(nameField())).toBe(NAME_TAKEN);
 		expect(
 			(screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value,
 		).toBe("rent");
@@ -165,9 +179,45 @@ describe("EditLabelPanel save", () => {
 		typeName("bad name");
 		save();
 		expect(screen.getByText(NAME_RULE)).toBeTruthy();
+		expect(describedBy(nameField())).toBe(NAME_RULE);
 		expect(calls.updateLabel).not.toHaveBeenCalled();
 		expect(calls.onSaved).not.toHaveBeenCalled();
 		expect(calls.onClose).not.toHaveBeenCalled();
+	});
+
+	test("Save is disabled while the save is pending; ok then refreshes and reports saved", async () => {
+		let release: (reply: ConnectResult<LabelCountView>) => void = () => {};
+		const updateLabel = vi.fn(
+			() =>
+				new Promise<ConnectResult<LabelCountView>>((resolve) => {
+					release = resolve;
+				}),
+		);
+		const calls = renderPanel({ updateLabel });
+		typeName("cash");
+		save();
+		await waitFor(() => expect(updateLabel).toHaveBeenCalledTimes(1));
+		expect(
+			(screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(calls.onSaved).not.toHaveBeenCalled();
+		release(ok({ ...money, name: "cash" }));
+		await waitFor(() => expect(calls.onSaved).toHaveBeenCalledTimes(1));
+		expect(calls.onChanged).toHaveBeenCalledTimes(1);
+	});
+
+	test("an unauthorized save calls onUnauthorized and does not report saved", async () => {
+		const calls = renderPanel({
+			updateLabel: vi.fn(async () => ({
+				ok: false as const,
+				error: "unauthorized" as const,
+			})),
+		});
+		typeName("cash");
+		save();
+		await waitFor(() => expect(calls.onUnauthorized).toHaveBeenCalledTimes(1));
+		expect(calls.onSaved).not.toHaveBeenCalled();
 	});
 
 	test("a blank name sends nothing", () => {
@@ -238,7 +288,7 @@ describe("EditLabelPanel colour", () => {
 describe("EditLabelPanel delete", () => {
 	test("REQ-002 Delete label refreshes the list first, confirms with the label's tasks count, then deletes and refreshes", async () => {
 		const calls = renderPanel({
-			labels: vi.fn(async () => ok([{ ...money, openTasks: 2, tasks: 6 }])),
+			labels: vi.fn(async () => ok([{ ...money, openTasks: 2, tasks: 9 }])),
 		});
 		openDelete();
 		const dialog = await screen.findByRole("dialog");
@@ -246,7 +296,7 @@ describe("EditLabelPanel delete", () => {
 		expect(
 			within(dialog).getByRole("heading", {
 				level: 1,
-				name: "Delete @money? It is removed from 6 tasks; the tasks stay.",
+				name: "Delete @money? It is removed from 9 tasks; the tasks stay.",
 			}),
 		).toBeTruthy();
 		expect(calls.removeLabel).not.toHaveBeenCalled();
