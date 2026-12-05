@@ -1219,6 +1219,21 @@ describe("projects routes", () => {
 			expect(projectStatements(statements)).toStrictEqual([]);
 		});
 
+		it("DELETE /projects/:id with text/plain is 415", async () => {
+			const { db, statements } = projectsDb(world());
+
+			const res = await send(
+				await start(db),
+				"DELETE",
+				`/projects/${homeId}`,
+				{ ...bearer, "content-type": "text/plain" },
+				"Work",
+			);
+
+			expect(res.statusCode).toBe(415);
+			expect(projectStatements(statements)).toStrictEqual([]);
+		});
+
 		it.each(limitRoutes)(
 			"$name: bodyLimit + 1 bytes are 413 before authentication",
 			async (route) => {

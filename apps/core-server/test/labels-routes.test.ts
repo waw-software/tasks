@@ -669,6 +669,21 @@ describe("labels routes", () => {
 			expect(labelStatements(statements)).toStrictEqual([]);
 		});
 
+		it("DELETE with text/plain is 415", async () => {
+			const { db, statements } = labelsDb(seeded());
+
+			const res = await sendTo(
+				await start(db),
+				"DELETE",
+				labelUrl,
+				{ ...bearer, "content-type": "text/plain" },
+				"cash",
+			);
+
+			expect(res.statusCode).toBe(415);
+			expect(labelStatements(statements)).toStrictEqual([]);
+		});
+
 		it("a body of 1024 bytes passes, 1025 is 413 before authentication", async () => {
 			const { db, counts, stored } = labelsDb(seeded());
 			const target = await start(db);

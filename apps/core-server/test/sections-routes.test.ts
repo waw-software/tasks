@@ -726,6 +726,37 @@ describe("sections routes", () => {
 			expect(sectionStatements(statements)).toStrictEqual([]);
 		});
 
+		it("DELETE /sections/:id with text/plain is 415", async () => {
+			const { db, statements } = sectionsDb({ sections: twoSections });
+
+			const res = await send(
+				await start(db),
+				"DELETE",
+				`/sections/${firstSection}`,
+				{ ...bearer, "content-type": "text/plain" },
+				"Shopping",
+			);
+
+			expect(res.statusCode).toBe(415);
+			expect(sectionStatements(statements)).toStrictEqual([]);
+		});
+
+		it("DELETE /sections/:id: 1025 bytes are 413 before authentication", async () => {
+			const { db, counts, statements } = sectionsDb({ sections: twoSections });
+
+			const res = await send(
+				await start(db),
+				"DELETE",
+				`/sections/${firstSection}`,
+				json,
+				paddedBody("{}", 1025),
+			);
+
+			expect(res.statusCode).toBe(413);
+			expect(counts.lookups).toBe(0);
+			expect(sectionStatements(statements)).toStrictEqual([]);
+		});
+
 		it.each(bodyRoutes)(
 			"$title: 4096 bytes pass the limit, 4097 are 413 before authentication",
 			async (route) => {
