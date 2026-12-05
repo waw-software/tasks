@@ -20,6 +20,7 @@ import {
 	View,
 } from "react-native";
 import {
+	archivedTasksFixture,
 	homeRef,
 	homeTasksFixture,
 	moveList,
@@ -1894,9 +1895,26 @@ describe("ConnectFlow navigation", () => {
 		expect(control.current?.nav).toBeUndefined();
 
 		await press("Add task");
-		await addFromSheet(server, "Buy milk");
+		await fireEvent.changeText(screen.getByLabelText("New task"), SAMPLE);
+		await waitFor(() =>
+			expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+				SAMPLE,
+			),
+		);
+		await flush();
+		expect(await screen.findByTestId("chip-recurrence")).toBeOnTheScreen();
+		expect(screen.queryByTestId("segment-project")).toBeNull();
+		expect(screen.queryByText(/#project/)).toBeNull();
+		await fireEvent.press(
+			within(screen.getByTestId("sheet-surface")).getByRole("button", {
+				name: "Add task",
+			}),
+		);
+		await flush();
 
-		expect(server.lastBody("POST /tasks")).toBe('{"title":"Buy milk"}');
+		expect(
+			JSON.parse(server.lastBody("POST /tasks") ?? "null").title,
+		).toContain("#Home");
 		expect(server.sent(PROJECTS)).toBe(0);
 		expect(server.sent(INBOX)).toBe(0);
 		expect(control.current?.nav).toBeUndefined();
@@ -1909,6 +1927,7 @@ describe("ConnectFlow navigation", () => {
 		).toEqual([]);
 		for (const body of server.allBodies()) {
 			expect(body).not.toContain("projectId");
+			expect(body).not.toContain("sectionId");
 		}
 	});
 
@@ -2280,7 +2299,7 @@ describe("ConnectFlow projects editing", () => {
 		given.server.routes[HOME_TASKS] = json(200, homeTasksFixture);
 		given.server.routes[`GET /projects/${OLD_ID}/tasks`] = json(
 			200,
-			homeTasksFixture,
+			archivedTasksFixture,
 		);
 		return given;
 	}
@@ -2338,6 +2357,23 @@ describe("ConnectFlow projects editing", () => {
 		).toBeOnTheScreen();
 		await typeName("Garden");
 		const reads = server.sent(PROJECTS);
+		// After the create the server lists Garden.
+		server.routes[PROJECTS] = json(200, {
+			...navList,
+			projects: [
+				...navList.projects,
+				{
+					id: "00000000-0000-4000-8000-0000000000d1",
+					name: "Garden",
+					color: "black",
+					parentId: null,
+					pinned: false,
+					archivedAt: null,
+					createdAt: "2026-12-02T10:00:00.000Z",
+					openTasks: 0,
+				},
+			],
+		});
 		await press("Add project");
 
 		expect(server.sent("POST /projects")).toBe(1);
@@ -2349,6 +2385,7 @@ describe("ConnectFlow projects editing", () => {
 		expect(server.sent(PROJECTS)).toBeGreaterThan(reads);
 		expect(screen.queryByRole("header", { name: "New project" })).toBeNull();
 		expect(button("Inbox")).toBeOnTheScreen();
+		expect(button("Garden")).toBeOnTheScreen();
 	});
 
 	it("REQ-002 the project's Edit project pencil opens Edit project with no tab bar; Save sends PATCH /projects/:id and the project screen re-reads", async () => {
@@ -2397,9 +2434,10 @@ describe("ConnectFlow projects editing", () => {
 		expect(server.sent(`GET /projects/${homeRef.id}/cascade`)).toBe(1);
 		expect(
 			await screen.findByText(
-				"Delete “Home”? Its 5 tasks, 2 sections and 1 sub-project will be deleted.",
+				/Its 5 tasks, 2 sections and 1 sub-project will be deleted\./,
 			),
 		).toBeOnTheScreen();
+		expect(screen.getByText("Delete “Home”?")).toBeOnTheScreen();
 		expect(server.sent(`DELETE /projects/${homeRef.id}`)).toBe(0);
 		server.routes[PROJECTS] = json(200, withoutHome);
 
@@ -2505,6 +2543,7 @@ describe("ConnectFlow projects editing", () => {
 		await press("Old");
 
 		expect(server.sent(`GET /projects/${OLD_ID}/tasks`)).toBe(1);
+		expect(screen.getByRole("header", { name: "Old" })).toBeOnTheScreen();
 		expect(screen.getByText("This project is archived.")).toBeOnTheScreen();
 		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
 	});
