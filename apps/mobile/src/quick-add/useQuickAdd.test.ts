@@ -1098,6 +1098,24 @@ describe("useQuickAdd", () => {
 			});
 		});
 
+		it.each([
+			["Today", null, { title: GATE }],
+			["a project screen", WORK, { title: GATE, projectId: WORK }],
+		] as const)(
+			"REQ-005 AC-21 a #Home removed after its parse is not sent as the project (from %s)",
+			async (_name, defaultProjectId, expected) => {
+				const text = `${GATE} #Home`;
+				const m = await mountWithProjects(defaultProjectId);
+				await openAndApply(m, text, parsedProject(text, "Home"));
+				await type(m, GATE);
+				await submit(m);
+				await answerParse(m, 1, { ok: false, error: "unreachable" });
+
+				expect(m.create).toHaveBeenCalledTimes(1);
+				expect(m.create.mock.calls[0]?.[0]).toStrictEqual(expected);
+			},
+		);
+
 		it("REQ-005 AC-21 from Today none", async () => {
 			const m = await mountWithProjects(null);
 			await openAndApply(m, GATE, view({ text: GATE, title: GATE }));

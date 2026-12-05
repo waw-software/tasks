@@ -290,7 +290,10 @@ function createMachine(
 
 	const create = () => {
 		const { text, manual, view } = m.state;
-		const matched = matchedOf(m.options, view);
+		const matched = matchedOf(
+			m.options,
+			view !== null && view.text === text ? view : null,
+		);
 		const input = taskInputOf(
 			matched.view,
 			text,
