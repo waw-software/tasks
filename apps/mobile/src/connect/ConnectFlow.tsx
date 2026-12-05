@@ -32,6 +32,7 @@ import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
 import {
 	type TaskDetailActions,
 	TaskDetailHost,
+	type TaskDetailMove,
 } from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
 import { Banner } from "../ui/Banner";
@@ -245,6 +246,28 @@ function ShellWithNav({
 				: null,
 		[detail, bump, reportFailure],
 	);
+	const listRef = useRef(nav.snapshot.projects);
+	listRef.current = nav.snapshot.projects;
+	const move = useMemo<TaskDetailMove>(
+		() => ({
+			list: () => listRef.current,
+			sections: projects,
+			onMove: async (taskId, to) => {
+				const r = await answered(() =>
+					projects.move(taskId, to, localTodayNow()),
+				);
+				if (!r.ok) {
+					if (r.error === "unreachable" || r.error === "invalid-response")
+						reportFailure(r.error);
+					if (r.error === "unauthorized") void onUnauthorized();
+				}
+				todayActions.current?.refresh();
+				bump();
+				return r;
+			},
+		}),
+		[projects, reportFailure, onUnauthorized, todayActions, bump],
+	);
 	const qa = useQuickAdd({
 		tasks: navTasks,
 		hasCapability,
@@ -301,6 +324,7 @@ function ShellWithNav({
 			{navDetail && openTaskId !== null ? (
 				<TaskDetailHost
 					bridge={navDetail}
+					move={move}
 					id={openTaskId}
 					today={localTodayNow}
 					onChanged={() => todayActions.current?.refresh()}
