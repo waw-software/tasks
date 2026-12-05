@@ -216,6 +216,55 @@ describe("request recorder", () => {
 		expect(recorder.requests()).toStrictEqual([]);
 	});
 
+	it("REQ-010 AC-34 records /projects, /sections/:id and /inbox with body keys, no headers", async () => {
+		const up = await upstream();
+		const recorder = await recording(up.url);
+
+		await json(recorder.url, "GET", "/projects?date=2026-11-22");
+		await send(recorder.url, "POST", "/projects", {
+			headers: {
+				authorization: "Bearer TOKEN",
+				cookie: "waw_session=SESSION",
+				"content-type": "application/json",
+			},
+			body: '{"name":"Home","color":"red"}',
+		});
+		await json(recorder.url, "PATCH", `/sections/${ID}`, { name: "Bills" });
+		await json(recorder.url, "DELETE", `/sections/${ID}`);
+		await json(recorder.url, "GET", `/sections?after=${ID}&limit=2`);
+		await json(recorder.url, "GET", "/inbox");
+		await json(recorder.url, "GET", "/projectsx");
+		await json(recorder.url, "GET", "/inboxes");
+
+		expect(recorder.requests()).toStrictEqual([
+			{ method: "GET", path: "/projects", bodyKeys: null, titleHasAt: null },
+			{
+				method: "POST",
+				path: "/projects",
+				bodyKeys: ["name", "color"],
+				titleHasAt: null,
+			},
+			{
+				method: "PATCH",
+				path: `/sections/${ID}`,
+				bodyKeys: ["name"],
+				titleHasAt: null,
+			},
+			{
+				method: "DELETE",
+				path: `/sections/${ID}`,
+				bodyKeys: null,
+				titleHasAt: null,
+			},
+			{ method: "GET", path: "/sections", bodyKeys: null, titleHasAt: null },
+			{ method: "GET", path: "/inbox", bodyKeys: null, titleHasAt: null },
+		]);
+		const dump = JSON.stringify(recorder.requests());
+		for (const secret of ["TOKEN", "SESSION", "Home", "Bills"]) {
+			expect(dump).not.toContain(secret);
+		}
+	});
+
 	it("REQ-010 AC-34 records no header, cookie or body value", async () => {
 		const up = await upstream();
 		const recorder = await recording(up.url);

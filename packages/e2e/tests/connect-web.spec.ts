@@ -399,7 +399,7 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 			await withRestartedServer(
 				databaseUrl,
 				origin,
-				["connect", "today", "quick-add", "task-detail"],
+				["connect", "today", "quick-add", "task-detail", "projects"],
 				async () => {
 					await page
 						.getByRole("button", { name: "Check again", exact: true })

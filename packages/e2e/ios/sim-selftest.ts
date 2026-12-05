@@ -480,6 +480,7 @@ async function sharedCases(): Promise<void> {
 				"today",
 				"quick-add",
 				"task-detail",
+				"projects",
 			]);
 			await send("up-no-today", "state up-no-today");
 			await checkCapabilities(port, ["connect"]);
@@ -489,6 +490,7 @@ async function sharedCases(): Promise<void> {
 				"today",
 				"quick-add",
 				"task-detail",
+				"projects",
 			]);
 		},
 		"seed-mixed": async () => {

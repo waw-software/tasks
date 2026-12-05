@@ -296,12 +296,127 @@ describe("manifest", () => {
 			"task-detail.electron",
 			"task-edit.electron",
 			"quick-add-labels.electron",
+			"main.electron",
+			"project-edit.electron",
+			"quick-add-project.electron",
 		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
 		for (const mockup of mockups) {
 			expect(mockup).toMatch(/\.png$/);
 			expect(existsSync(resolve(repoRoot, mockup)), mockup).toBe(true);
+		}
+	});
+
+	it("REQ-004 every M8 id is in the manifest with its mockup path or null, and every M8 gallery hash needs a gallery build", () => {
+		const shots = "docs/design/screens/";
+		const w390 = { width: 390, height: 844 };
+		const w1440 = { width: 1440, height: 900 };
+		const web = (
+			id: string,
+			viewport: { width: number; height: number },
+			readyHeading: string,
+			mockup: string | null,
+		): Screen => ({
+			id,
+			surface: "web",
+			route: `/#/gallery/${id.split(".")[0]}`,
+			viewport,
+			readyHeading,
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const electron = (id: string, mockup: string | null): Screen => ({
+			id,
+			surface: "electron",
+			hash: `#/gallery/${id.split(".")[0]}`,
+			readyHeading: id.startsWith("quick-add") ? "New task" : "WAW Tasks",
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const ios = (id: string, mockup: string | null): Screen => ({
+			id,
+			surface: "ios",
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const expected: readonly Screen[] = [
+			web("main.web-1440", w1440, "WAW Tasks", "desktop/Main.png"),
+			electron("main.electron", "desktop/Main.png"),
+			web("today-tabs.web-390", w390, "WAW Tasks", "mobile/Main.png"),
+			ios("today-tabs.ios", "mobile/Main.png"),
+			web("browse.web-390", w390, "WAW Tasks", "mobile/Browse.png"),
+			ios("browse.ios", "mobile/Browse.png"),
+			web("status-menu.web-1440", w1440, "WAW Tasks", null),
+			web("inbox.web-390", w390, "WAW Tasks", "mobile/Inbox.png"),
+			web("inbox.web-1440", w1440, "WAW Tasks", null),
+			ios("inbox.ios", "mobile/Inbox.png"),
+			web("project.web-390", w390, "WAW Tasks", "mobile/Project.png"),
+			ios("project.ios", "mobile/Project.png"),
+			web("archived.web-1440", w1440, "WAW Tasks", null),
+			ios("archived.ios", null),
+			web("move-picker.web-390", w390, "Move to", null),
+			web("move-picker.web-1440", w1440, "Move to", null),
+			ios("move-picker.ios", null),
+			web("project-edit.web-1440", w1440, "WAW Tasks", "desktop/Project.png"),
+			electron("project-edit.electron", "desktop/Project.png"),
+			web(
+				"edit-project.web-390",
+				w390,
+				"Edit project",
+				"mobile/EditProject.png",
+			),
+			ios("edit-project.ios", "mobile/EditProject.png"),
+			web("delete-project.web-1440", w1440, "Delete “Home”?", null),
+			ios("delete-project.ios", null),
+			web("edit-label.web-390", w390, "Edit label", null),
+			web("edit-label.web-1440", w1440, "Edit label", null),
+			ios("edit-label.ios", null),
+			web("quick-add-project.web-390", w390, "New task", "mobile/QuickAdd.png"),
+			web(
+				"quick-add-project.web-1440",
+				w1440,
+				"New task",
+				"desktop/QuickAdd.png",
+			),
+			electron("quick-add-project.electron", "desktop/QuickAdd.png"),
+			ios("quick-add-project.ios", "mobile/QuickAdd.png"),
+		];
+		expect(expected).toHaveLength(30);
+		for (const entry of expected) {
+			expect(
+				realScreens.find((s) => s.id === entry.id),
+				entry.id,
+			).toStrictEqual(entry);
+			expect(needsGalleryBuild([entry]), entry.id).toBe(
+				entry.surface !== "ios",
+			);
+		}
+		for (const hash of [
+			"#/gallery/main",
+			"#/gallery/browse",
+			"#/gallery/today-tabs",
+			"#/gallery/status-menu",
+			"#/gallery/inbox",
+			"#/gallery/project",
+			"#/gallery/archived",
+			"#/gallery/move-picker",
+			"#/gallery/project-edit",
+			"#/gallery/edit-project",
+			"#/gallery/delete-project",
+			"#/gallery/edit-label",
+			"#/gallery/quick-add-project",
+		]) {
+			expect(
+				needsGalleryBuild([
+					{
+						id: "x.web-390",
+						surface: "web",
+						route: `/${hash}`,
+						viewport: { width: 390, height: 844 },
+						readyHeading: "H",
+						mockup: null,
+					},
+				]),
+				hash,
+			).toBe(true);
 		}
 	});
 
@@ -396,8 +511,38 @@ describe("manifest", () => {
 			"quick-add-labels.web-1440",
 			"quick-add-labels.electron",
 			"quick-add-labels.ios",
+			"main.web-1440",
+			"main.electron",
+			"today-tabs.web-390",
+			"today-tabs.ios",
+			"browse.web-390",
+			"browse.ios",
+			"status-menu.web-1440",
+			"inbox.web-390",
+			"inbox.web-1440",
+			"inbox.ios",
+			"project.web-390",
+			"project.ios",
+			"archived.web-1440",
+			"archived.ios",
+			"move-picker.web-390",
+			"move-picker.web-1440",
+			"move-picker.ios",
+			"project-edit.web-1440",
+			"project-edit.electron",
+			"edit-project.web-390",
+			"edit-project.ios",
+			"delete-project.web-1440",
+			"delete-project.ios",
+			"edit-label.web-390",
+			"edit-label.web-1440",
+			"edit-label.ios",
+			"quick-add-project.web-390",
+			"quick-add-project.web-1440",
+			"quick-add-project.electron",
+			"quick-add-project.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(89);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(119);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -444,6 +589,23 @@ describe("manifest", () => {
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 390, height: 844 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
@@ -548,6 +710,34 @@ describe("manifest", () => {
 			["quick-add-labels.web-390", "/#/gallery/quick-add-labels", "New task"],
 			["quick-add-labels.web-1440", "/#/gallery/quick-add-labels", "New task"],
 			["quick-add-labels.electron", "#/gallery/quick-add-labels", "New task"],
+			["main.web-1440", "/#/gallery/main", "WAW Tasks"],
+			["main.electron", "#/gallery/main", "WAW Tasks"],
+			["today-tabs.web-390", "/#/gallery/today-tabs", "WAW Tasks"],
+			["browse.web-390", "/#/gallery/browse", "WAW Tasks"],
+			["status-menu.web-1440", "/#/gallery/status-menu", "WAW Tasks"],
+			["inbox.web-390", "/#/gallery/inbox", "WAW Tasks"],
+			["inbox.web-1440", "/#/gallery/inbox", "WAW Tasks"],
+			["project.web-390", "/#/gallery/project", "WAW Tasks"],
+			["archived.web-1440", "/#/gallery/archived", "WAW Tasks"],
+			["move-picker.web-390", "/#/gallery/move-picker", "Move to"],
+			["move-picker.web-1440", "/#/gallery/move-picker", "Move to"],
+			["project-edit.web-1440", "/#/gallery/project-edit", "WAW Tasks"],
+			["project-edit.electron", "#/gallery/project-edit", "WAW Tasks"],
+			["edit-project.web-390", "/#/gallery/edit-project", "Edit project"],
+			[
+				"delete-project.web-1440",
+				"/#/gallery/delete-project",
+				"Delete “Home”?",
+			],
+			["edit-label.web-390", "/#/gallery/edit-label", "Edit label"],
+			["edit-label.web-1440", "/#/gallery/edit-label", "Edit label"],
+			["quick-add-project.web-390", "/#/gallery/quick-add-project", "New task"],
+			[
+				"quick-add-project.web-1440",
+				"/#/gallery/quick-add-project",
+				"New task",
+			],
+			["quick-add-project.electron", "#/gallery/quick-add-project", "New task"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -599,6 +789,30 @@ describe("manifest", () => {
 			["quick-add-labels.web-1440", "docs/design/screens/desktop/QuickAdd.png"],
 			["quick-add-labels.electron", "docs/design/screens/desktop/QuickAdd.png"],
 			["quick-add-labels.ios", "docs/design/screens/mobile/QuickAdd.png"],
+			["main.web-1440", "docs/design/screens/desktop/Main.png"],
+			["main.electron", "docs/design/screens/desktop/Main.png"],
+			["today-tabs.web-390", "docs/design/screens/mobile/Main.png"],
+			["today-tabs.ios", "docs/design/screens/mobile/Main.png"],
+			["browse.web-390", "docs/design/screens/mobile/Browse.png"],
+			["browse.ios", "docs/design/screens/mobile/Browse.png"],
+			["inbox.web-390", "docs/design/screens/mobile/Inbox.png"],
+			["inbox.ios", "docs/design/screens/mobile/Inbox.png"],
+			["project.web-390", "docs/design/screens/mobile/Project.png"],
+			["project.ios", "docs/design/screens/mobile/Project.png"],
+			["project-edit.web-1440", "docs/design/screens/desktop/Project.png"],
+			["project-edit.electron", "docs/design/screens/desktop/Project.png"],
+			["edit-project.web-390", "docs/design/screens/mobile/EditProject.png"],
+			["edit-project.ios", "docs/design/screens/mobile/EditProject.png"],
+			["quick-add-project.web-390", "docs/design/screens/mobile/QuickAdd.png"],
+			[
+				"quick-add-project.web-1440",
+				"docs/design/screens/desktop/QuickAdd.png",
+			],
+			[
+				"quick-add-project.electron",
+				"docs/design/screens/desktop/QuickAdd.png",
+			],
+			["quick-add-project.ios", "docs/design/screens/mobile/QuickAdd.png"],
 		]);
 	});
 });
