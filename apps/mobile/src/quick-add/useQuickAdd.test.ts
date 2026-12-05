@@ -1218,6 +1218,27 @@ describe("useQuickAdd", () => {
 				expect(m.current().sheet.pending).toBe(false);
 			});
 
+			it("REQ-005 a project re-read that settles after the sheet was reopened leaves the new draft alone", async () => {
+				let settle: (live: boolean | null) => void = () => undefined;
+				const m = await mountWithProjects(
+					null,
+					() =>
+						new Promise<boolean | null>((resolve) => {
+							settle = resolve;
+						}),
+				);
+				await openAndApply(m, TEXT, parsedProject(TEXT, "Home"));
+				await submit(m);
+				await answerCreate(m, 0, { ok: false, error: "invalid-response" });
+				await open(m);
+				await type(m, "Water the plants");
+				await flush(() => settle(false));
+
+				expect(m.current().sheet.text).toBe("Water the plants");
+				expect(m.current().sheet.error).toBeUndefined();
+				expect(m.current().sheet.pending).toBe(false);
+			});
+
 			it("REQ-005 an unreachable create does not re-read the projects", async () => {
 				const m = await refused(async () => false, "unreachable");
 

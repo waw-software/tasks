@@ -341,11 +341,14 @@ function createMachine(
 					isLive(projectId).then(
 						(live) => {
 							if (m.live) {
-								fail(live === false ? PROJECT_GONE_TEXT : FAILED_TEXT, current);
+								fail(
+									live === false ? PROJECT_GONE_TEXT : FAILED_TEXT,
+									current && mine === m.gen,
+								);
 							}
 						},
 						() => {
-							if (m.live) fail(FAILED_TEXT, current);
+							if (m.live) fail(FAILED_TEXT, current && mine === m.gen);
 						},
 					);
 				}
