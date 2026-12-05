@@ -66,7 +66,7 @@ const LABELS: LabelCountView[] = [
 ];
 
 const LABELS2: LabelCountView[] = [
-	{ id: "l-home", name: "home", color: "red", openTasks: 1, tasks: 1 },
+	{ id: "l-home", name: "home", color: "blue", openTasks: 1, tasks: 1 },
 ];
 
 type ListResult = ConnectResult<ProjectListView>;
@@ -456,7 +456,14 @@ function loaderSetup() {
 }
 
 /** Drains all pending promise work: one macrotask. */
-const drain = () => new Promise<void>((r) => setTimeout(r, 0));
+const drain = () =>
+	new Promise<void>((resolve) => {
+		(
+			globalThis as unknown as {
+				setTimeout(f: () => void, ms: number): unknown;
+			}
+		).setTimeout(resolve, 0);
+	});
 
 describe("the section loader", () => {
 	it("REQ-002 AC-12 the section loader requests pages one at a time with after = next, appends them and stops on next null", async () => {
