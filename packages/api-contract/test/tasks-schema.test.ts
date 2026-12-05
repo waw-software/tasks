@@ -15,11 +15,15 @@ import {
 	LabelWithCountSchema,
 	ListTaskSchema,
 	ProjectIdParamsSchema,
+	ProjectListQuerySchema,
 	ProjectListSchema,
+	ProjectRefSchema,
+	ProjectSchema,
 	ProjectTasksSchema,
 	SectionIdParamsSchema,
 	SectionPageQuerySchema,
 	SectionPageSchema,
+	SectionSchema,
 	TaskDetailQuerySchema,
 	TaskDetailSchema,
 	TaskSchema,
@@ -283,6 +287,31 @@ describe("task schemas", () => {
 		expect(
 			Value.Check(ProjectTasksSchema, {
 				...projectTasks,
+				tasks: many(listTask, 500),
+				count: 500,
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				completed: { tasks: many(listTask, 200), count: 200 },
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
+				sections: many(section, 200),
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectListSchema, {
+				projects: many(project, 500),
+				counts: { inbox: 0, today: 0 },
+			}),
+		).toBe(true);
+		expect(
+			Value.Check(ProjectTasksSchema, {
+				...projectTasks,
 				tasks: many(listTask, 501),
 			}),
 		).toBe(false);
@@ -304,6 +333,94 @@ describe("task schemas", () => {
 				counts: { inbox: 0, today: 0 },
 			}),
 		).toBe(false);
+	});
+
+	it("REQ-002 ProjectListQuerySchema takes an optional date", () => {
+		expect(Value.Check(ProjectListQuerySchema, {})).toBe(true);
+		expect(Value.Check(ProjectListQuerySchema, { date: "2026-12-05" })).toBe(
+			true,
+		);
+		expect(Value.Check(ProjectListQuerySchema, { date: "2026-12-5" })).toBe(
+			false,
+		);
+		expect(Value.Check(ProjectListQuerySchema, { date: 5 })).toBe(false);
+	});
+
+	it.each([
+		"id",
+		"name",
+		"color",
+		"parentId",
+		"pinned",
+		"archivedAt",
+		"createdAt",
+		"openTasks",
+	])("REQ-002 ProjectSchema refuses a project without %s", (key) => {
+		const { [key]: _removed, ...rest } = project as Record<string, unknown>;
+
+		expect(Value.Check(ProjectSchema, project)).toBe(true);
+		expect(Value.Check(ProjectSchema, rest)).toBe(false);
+		expect(Value.Check(ProjectSchema, { ...project, openTasks: -1 })).toBe(
+			false,
+		);
+		expect(Value.Check(ProjectSchema, { ...project, pinned: "yes" })).toBe(
+			false,
+		);
+	});
+
+	it.each(["id", "projectId", "name", "createdAt"])(
+		"REQ-002 SectionSchema refuses a section without %s",
+		(key) => {
+			const { [key]: _removed, ...rest } = section as Record<string, unknown>;
+
+			expect(Value.Check(SectionSchema, section)).toBe(true);
+			expect(Value.Check(SectionSchema, rest)).toBe(false);
+		},
+	);
+
+	it("REQ-002 ProjectRefSchema", () => {
+		const ref = { id, name: "Home", color: "black" };
+
+		expect(Value.Check(ProjectRefSchema, ref)).toBe(true);
+		for (const key of ["id", "name", "color"]) {
+			const { [key]: _removed, ...rest } = ref as Record<string, unknown>;
+
+			expect(Value.Check(ProjectRefSchema, rest), key).toBe(false);
+		}
+		expect(Value.Check(ProjectRefSchema, { ...ref, color: "pink" })).toBe(
+			false,
+		);
+		expect(
+			Value.Check(TaskSchema, { ...task, project: { id, name: "Home" } }),
+		).toBe(false);
+	});
+
+	it("REQ-002 list replies require their counts and cursors", () => {
+		const projectTasks = {
+			project,
+			sections: [section],
+			tasks: [listTask],
+			count: 1,
+			completed: { tasks: [listTask], count: 1 },
+		};
+		const { counts: _counts, ...noCounts } = {
+			projects: [project],
+			counts: { inbox: 1, today: 2 },
+		};
+		const { completed: _completed, ...noCompleted } = projectTasks;
+		const { count: _count, ...noCount } = projectTasks;
+
+		expect(Value.Check(ProjectListSchema, noCounts)).toBe(false);
+		expect(
+			Value.Check(ProjectListSchema, {
+				projects: [project],
+				counts: { inbox: 1 },
+			}),
+		).toBe(false);
+		expect(Value.Check(SectionPageSchema, { sections: [section] })).toBe(false);
+		expect(Value.Check(ProjectTasksSchema, noCompleted)).toBe(false);
+		expect(Value.Check(ProjectTasksSchema, noCount)).toBe(false);
+		expect(Value.Check(InboxListSchema, { tasks: [listTask] })).toBe(false);
 	});
 
 	it("REQ-002 ListTaskSchema is the Today task shape", () => {

@@ -999,7 +999,7 @@ describe("task write routes", () => {
 		expect(body.sectionId).toBeNull();
 	});
 
-	it("REQ-005 complete and uncomplete answer the four default keys", async () => {
+	it("REQ-005 complete and uncomplete answer the default keys", async () => {
 		const { db, seed } = completionDb();
 		seed(taskId);
 		const target = await start(db);
@@ -1013,7 +1013,11 @@ describe("task write routes", () => {
 				parentId: null,
 				labels: [],
 				subtasks: { done: 0, total: 0 },
+				project: null,
+				sectionId: null,
 			});
+			expect("project" in res.json(), action).toBe(true);
+			expect("sectionId" in res.json(), action).toBe(true);
 		}
 	});
 

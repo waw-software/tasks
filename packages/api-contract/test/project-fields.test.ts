@@ -50,9 +50,15 @@ describe("project fields", () => {
 	});
 
 	it("REQ-002 checkSectionName follows the project name rule", () => {
-		for (const raw of ["  Bills  ", "", "🏠".repeat(121)]) {
-			expect(checkSectionName(raw)).toStrictEqual(checkProjectName(raw));
-		}
+		expect(checkSectionName("")).toStrictEqual({ ok: false, error: "blank" });
+		expect(checkSectionName("🏠".repeat(121))).toStrictEqual({
+			ok: false,
+			error: "too-long",
+		});
+		expect(checkSectionName("a\nb")).toStrictEqual({
+			ok: false,
+			error: "control-character",
+		});
 		expect(checkSectionName("  Bills  ")).toStrictEqual({
 			ok: true,
 			name: "Bills",

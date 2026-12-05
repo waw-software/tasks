@@ -183,7 +183,7 @@ describe("labels store", () => {
 		expect(statements.filter(isInsert)).toHaveLength(1);
 	});
 
-	it("openTasks counts live open top-level tasks only", async () => {
+	it("openTasks and tasks count live open top-level tasks", async () => {
 		const { db, statements } = sqlDb(() => [
 			{
 				id: "33333333-3333-4333-8333-333333333333",
@@ -197,9 +197,10 @@ describe("labels store", () => {
 		const text = statements[0]?.text ?? "";
 		expect(text).toContain('left join "task_labels"');
 		expect(text).toContain('left join "tasks"');
-		expect(text).toMatch(
-			/count\("tasks"\."id"\) filter \(where \(?"tasks"\."completed_at" is null and "tasks"\."deleted_at" is null and "tasks"\."parent_id" is null\)?\)/,
-		);
+		const counted =
+			/count\("tasks"\."id"\) filter \(where \(?"tasks"\."completed_at" is null and "tasks"\."deleted_at" is null and "tasks"\."parent_id" is null\)?\)/;
+		expect(text).toMatch(counted);
+		expect(text.match(new RegExp(counted.source, "g"))).toHaveLength(2);
 		expect(result).toEqual([
 			{
 				id: "33333333-3333-4333-8333-333333333333",
