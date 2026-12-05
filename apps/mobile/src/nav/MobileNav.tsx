@@ -1,40 +1,86 @@
 // The tab bar, Today and the Browse stack of the connected app (the server lists projects).
-import type { ProjectsBridge, TasksBridge } from "@waw/api-contract/connect";
-import { type ReactNode, useEffect, useState } from "react";
+import type {
+	ConnectResult,
+	ProjectsBridge,
+	TasksBridge,
+} from "@waw/api-contract/connect";
+import {
+	type LabelCountView,
+	nameKey,
+	type ProjectListView,
+	projectRows,
+} from "@waw/api-contract/today";
+import {
+	type MutableRefObject,
+	type ReactNode,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { StyleSheet, View } from "react-native";
 import {
 	ConnectedShell,
 	type ConnectedShellProps,
 } from "../connect/ConnectedShell";
+import {
+	type EditLabelActions,
+	EditLabelSheet,
+} from "../labels/EditLabelSheet";
+import type { DeleteProjectActions } from "../projects/DeleteProjectConfirm";
+import { EditProjectScreen } from "../projects/EditProjectScreen";
 import { InboxScreen } from "../projects/InboxScreen";
 import { ProjectScreen } from "../projects/ProjectScreen";
 import { TabBar, type TabId } from "../ui/TabBar";
 import { BrowseScreen } from "./BrowseScreen";
 import type { NavHandle } from "./useNav";
 
+type StackEntry =
+	| "inbox"
+	| { project: string }
+	| { edit: string; deleting?: boolean }
+	| { newProject: true };
+
 export type NavState =
 	| { tab: "today" }
-	| { tab: "browse"; stack: ("inbox" | { project: string })[] };
+	| { tab: "browse"; stack: StackEntry[] };
 
 export const NAV_TABS: readonly TabId[] = ["today", "browse"];
+
+/** What the dev routes drive; false = the target is not found or not possible. */
+export type NavActions = {
+	openBrowse(): void;
+	openInbox(): void;
+	openProject(name: string): boolean;
+	moveFirstInbox(project: string, section: string): boolean;
+	addSection(name: string): boolean;
+	archiveOpenProject(): boolean;
+	unarchiveOpenProject(): boolean;
+	deleteOpenProject(): boolean;
+	renameLabel(from: string, to: string): boolean;
+	deleteLabel(name: string): boolean;
+};
 
 export function NavFrame(p: {
 	tab: "today" | "browse";
 	onTabChange(tab: "today" | "browse"): void;
 	onAdd?: () => void;
+	/** The tab bar; default shown. */
+	bar?: boolean;
 	children: ReactNode;
 }): React.JSX.Element {
 	return (
 		<View style={styles.fill}>
 			{p.children}
-			<TabBar
-				tabs={NAV_TABS}
-				activeTab={p.tab}
-				onTabChange={(tab) => {
-					if (tab === "today" || tab === "browse") p.onTabChange(tab);
-				}}
-				{...(p.onAdd ? { onAdd: p.onAdd } : {})}
-			/>
+			{p.bar === false ? null : (
+				<TabBar
+					tabs={NAV_TABS}
+					activeTab={p.tab}
+					onTabChange={(tab) => {
+						if (tab === "today" || tab === "browse") p.onTabChange(tab);
+					}}
+					{...(p.onAdd ? { onAdd: p.onAdd } : {})}
+				/>
+			)}
 		</View>
 	);
 }
@@ -44,6 +90,8 @@ export type MobileNavProps = {
 	projects: ProjectsBridge;
 	/** Not wrapped: Inbox reports its own changes through onChanged. */
 	tasks: TasksBridge;
+	/** The label counts the Delete label confirm reads; none without task detail. */
+	labels?: () => Promise<ConnectResult<LabelCountView[]>>;
 	today: ReactNode;
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask">;
 	onAdd(): void;
@@ -53,11 +101,159 @@ export type MobileNavProps = {
 	onUnauthorized(): Promise<void>;
 	onOpenTask?: (id: string) => void;
 	onPairPhone?: () => void;
+	/** Written with the open live project's id (null elsewhere): quick add's default. */
+	place?: { current: string | null };
+	/** Set while mounted, for the dev actions. */
+	actions?: { current: NavActions | null };
 };
+
+type ActionContext = {
+	p: MobileNavProps;
+	state: () => NavState;
+	setState: (next: (s: NavState) => NavState) => void;
+	labelEdit: () => { id: string; deleting: boolean } | null;
+	setLabelEdit: (next: { id: string; deleting: boolean } | null) => void;
+	editActions: MutableRefObject<DeleteProjectActions | null>;
+	labelActions: MutableRefObject<EditLabelActions | null>;
+};
+
+function openProjectId(state: NavState): string | null {
+	if (state.tab !== "browse") return null;
+	const top = state.stack.at(-1);
+	return typeof top === "object" && "project" in top ? top.project : null;
+}
+
+const liveIn = (list: ProjectListView | null, id: string | null): boolean =>
+	id !== null &&
+	list !== null &&
+	projectRows(list).some((row) => row.id === id);
+
+function makeNavActions(c: ActionContext): NavActions {
+	const list = () => c.p.nav.snapshot.projects;
+	/** A write of a dev action: the views re-read whatever it answers. */
+	function write<T>(call: () => Promise<ConnectResult<T>>): boolean {
+		void call().then(
+			(r) => {
+				if (!r.ok && r.error === "unauthorized") void c.p.onUnauthorized();
+				c.p.onChanged();
+			},
+			() => c.p.onChanged(),
+		);
+		return true;
+	}
+	function onOpenLive(): string | null {
+		const id = openProjectId(c.state());
+		return liveIn(list(), id) ? id : null;
+	}
+	function archive(archived: boolean): boolean {
+		const id = openProjectId(c.state());
+		if (id === null) return false;
+		return write(() => c.p.projects.update(id, { archived }));
+	}
+	async function moveFirst(projectId: string, section: string): Promise<void> {
+		const inbox = await c.p.projects.inbox();
+		const task = inbox.ok ? inbox.value.tasks[0] : undefined;
+		if (task === undefined) return;
+		let after: string | null = null;
+		for (;;) {
+			const page = await c.p.projects.sections(after);
+			if (!page.ok) return;
+			const found = page.value.sections.find(
+				(s) => s.projectId === projectId && s.name === section,
+			);
+			if (found !== undefined) {
+				await c.p.projects.move(
+					task.id,
+					{ projectId, sectionId: found.id },
+					c.p.completionDate(),
+				);
+				return;
+			}
+			if (page.value.next === null) return;
+			after = page.value.next;
+		}
+	}
+	return {
+		openBrowse: () => c.setState(() => ({ tab: "browse", stack: [] })),
+		openInbox: () => c.setState(() => ({ tab: "browse", stack: ["inbox"] })),
+		openProject: (name) => {
+			const found = list()?.projects.find(
+				(row) => nameKey(row.name) === nameKey(name),
+			);
+			if (found === undefined) return false;
+			c.setState(() => ({ tab: "browse", stack: [{ project: found.id }] }));
+			return true;
+		},
+		moveFirstInbox: (project, section) => {
+			const current = list();
+			const row = current
+				? projectRows(current).find((r) => nameKey(r.name) === nameKey(project))
+				: undefined;
+			if (row === undefined) return false;
+			void moveFirst(row.id, section).then(
+				() => c.p.onChanged(),
+				() => c.p.onChanged(),
+			);
+			return true;
+		},
+		addSection: (name) => {
+			const id = onOpenLive();
+			if (id === null) return false;
+			return write(() => c.p.projects.createSection(id, name));
+		},
+		archiveOpenProject: () => archive(true),
+		unarchiveOpenProject: () => archive(false),
+		deleteOpenProject: () => {
+			const state = c.state();
+			const top = state.tab === "browse" ? state.stack.at(-1) : undefined;
+			if (typeof top === "object" && "edit" in top && top.deleting) {
+				return c.editActions.current?.confirmDelete() ?? false;
+			}
+			const id = openProjectId(state);
+			if (id === null) return false;
+			c.setState((s) =>
+				s.tab === "browse"
+					? { tab: "browse", stack: [...s.stack, { edit: id, deleting: true }] }
+					: s,
+			);
+			return true;
+		},
+		renameLabel: (from, to) => {
+			const label = c.p.nav.snapshot.labels.find(
+				(l) => nameKey(l.name) === nameKey(from),
+			);
+			if (label === undefined) return false;
+			return write(() => c.p.projects.updateLabel(label.id, { name: to }));
+		},
+		deleteLabel: (name) => {
+			const open = c.labelEdit();
+			if (open === null || !open.deleting) {
+				const label = c.p.nav.snapshot.labels.find(
+					(l) => nameKey(l.name) === nameKey(name),
+				);
+				if (label === undefined) return false;
+				c.setLabelEdit({ id: label.id, deleting: true });
+				return true;
+			}
+			return c.labelActions.current?.confirmDelete() ?? false;
+		},
+	};
+}
 
 export function MobileNav(p: MobileNavProps): React.JSX.Element {
 	const [state, setState] = useState<NavState>({ tab: "today" });
+	const [labelEdit, setLabelEdit] = useState<{
+		id: string;
+		deleting: boolean;
+	} | null>(null);
+	const editActions = useRef<DeleteProjectActions | null>(null);
+	const labelActions = useRef<EditLabelActions | null>(null);
+	const stateRef = useRef(state);
+	stateRef.current = state;
+	const labelEditRef = useRef(labelEdit);
+	labelEditRef.current = labelEdit;
 	const { refresh } = p.nav;
+	const list = p.nav.snapshot.projects;
 
 	// On mount and after every change, on any tab: the status is known before Browse opens.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `changes` is the trigger
@@ -66,7 +262,38 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 	}, [p.changes, refresh]);
 
 	const top = state.tab === "browse" ? state.stack.at(-1) : undefined;
-	const showsAdd = state.tab === "today" || top === "inbox";
+	const openProject =
+		typeof top === "object" && "project" in top ? top.project : null;
+	const projectLive = liveIn(list, openProject);
+	const full =
+		typeof top === "object" && ("edit" in top || "newProject" in top);
+	const showsAdd =
+		state.tab === "today" ||
+		top === "inbox" ||
+		// Quick add needs the place to default into the open project.
+		(p.place !== undefined && projectLive && !full);
+
+	const { place, actions } = p;
+	const placeId = projectLive ? openProject : null;
+	useEffect(() => {
+		if (place) place.current = placeId;
+	}, [place, placeId]);
+
+	useEffect(() => {
+		if (!actions) return;
+		actions.current = makeNavActions({
+			p,
+			state: () => stateRef.current,
+			setState,
+			labelEdit: () => labelEditRef.current,
+			setLabelEdit,
+			editActions,
+			labelActions,
+		});
+		return () => {
+			actions.current = null;
+		};
+	});
 
 	function changeTab(tab: "today" | "browse") {
 		if (tab === "today") {
@@ -83,16 +310,43 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 		);
 	}
 
-	function push(entry: "inbox" | { project: string }) {
+	function push(entry: StackEntry) {
 		setState((s) =>
 			s.tab === "browse" ? { tab: "browse", stack: [...s.stack, entry] } : s,
 		);
 	}
 
+	function setDeleting(deleting: boolean) {
+		setState((s) =>
+			s.tab === "browse"
+				? {
+						tab: "browse",
+						stack: s.stack.map((entry, i) =>
+							i === s.stack.length - 1 &&
+							typeof entry === "object" &&
+							"edit" in entry
+								? { edit: entry.edit, deleting }
+								: entry,
+						),
+					}
+				: s,
+		);
+	}
+
+	const editing =
+		typeof top === "object" && "edit" in top
+			? list?.projects.find((row) => row.id === top.edit)
+			: undefined;
+	const label =
+		labelEdit === null
+			? undefined
+			: p.nav.snapshot.labels.find((l) => l.id === labelEdit.id);
+
 	return (
 		<NavFrame
 			tab={state.tab}
 			onTabChange={changeTab}
+			bar={!full}
 			{...(showsAdd ? { onAdd: p.onAdd } : {})}
 		>
 			<ConnectedShell {...p.shell} nav>
@@ -104,6 +358,8 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 						snapshot={p.nav.snapshot}
 						onOpenInbox={() => push("inbox")}
 						onOpenProject={(id) => push({ project: id })}
+						onNewProject={() => push({ newProject: true })}
+						onEditLabel={(id) => setLabelEdit({ id, deleting: false })}
 						onRetry={refresh}
 						onSignOut={p.shell.onSignOut}
 						signOutPending={p.shell.signOutPending}
@@ -127,22 +383,72 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 						{...(p.onOpenTask ? { onOpenTask: p.onOpenTask } : {})}
 					/>
 				) : null}
-				{typeof top === "object" ? (
+				{openProject !== null ? (
 					<ProjectScreen
-						key={top.project}
-						id={top.project}
+						key={openProject}
+						id={openProject}
 						projects={p.projects}
 						tasks={p.tasks}
 						changes={p.changes}
 						today={p.completionDate}
 						onBack={pop}
 						onChanged={p.onChanged}
+						onEdit={(id) => push({ edit: id })}
 						onLoadFailed={(error) => {
 							p.nav.reportFailure(error);
 							refresh();
 						}}
 						onUnauthorized={p.onUnauthorized}
 						{...(p.onOpenTask ? { onOpenTask: p.onOpenTask } : {})}
+					/>
+				) : null}
+				{list && editing && typeof top === "object" && "edit" in top ? (
+					<EditProjectScreen
+						key={editing.id}
+						mode={{ kind: "edit", project: editing }}
+						list={list}
+						projects={p.projects}
+						deleting={top.deleting === true}
+						onDeletingChange={setDeleting}
+						onBack={pop}
+						onSaved={pop}
+						onDeleted={() => setState({ tab: "browse", stack: [] })}
+						onChanged={p.onChanged}
+						onUnauthorized={p.onUnauthorized}
+						actions={editActions}
+					/>
+				) : null}
+				{list && typeof top === "object" && "newProject" in top ? (
+					<EditProjectScreen
+						mode={{ kind: "new", existing: list.projects.length }}
+						list={list}
+						projects={p.projects}
+						deleting={false}
+						onDeletingChange={() => {}}
+						onBack={pop}
+						onSaved={pop}
+						onDeleted={pop}
+						onChanged={p.onChanged}
+						onUnauthorized={p.onUnauthorized}
+					/>
+				) : null}
+				{labelEdit !== null && label ? (
+					<EditLabelSheet
+						key={label.id}
+						open
+						label={label}
+						bridge={p.projects}
+						labels={p.labels ?? (async () => ({ ok: true, value: [] }))}
+						deleting={labelEdit.deleting}
+						onDeletingChange={(deleting) =>
+							setLabelEdit({ id: labelEdit.id, deleting })
+						}
+						onClose={() => setLabelEdit(null)}
+						onSaved={() => setLabelEdit(null)}
+						onDeleted={() => setLabelEdit(null)}
+						onChanged={p.onChanged}
+						onUnauthorized={p.onUnauthorized}
+						actions={labelActions}
 					/>
 				) : null}
 			</ConnectedShell>

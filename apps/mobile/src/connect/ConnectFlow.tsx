@@ -12,7 +12,7 @@ import {
 	type TaskDetailBridge,
 	type TasksBridge,
 } from "@waw/api-contract/connect";
-import { localToday } from "@waw/api-contract/today";
+import { localToday, projectRows } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import {
 	type MutableRefObject,
@@ -25,7 +25,7 @@ import {
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
-import { MobileNav } from "../nav/MobileNav";
+import { MobileNav, type NavActions } from "../nav/MobileNav";
 import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
@@ -77,6 +77,8 @@ export type FlowControl = {
 	quickAdd?: QuickAddActions;
 	/** Present only while a task detail is open; for the dev actions. */
 	detail?: TaskDetailActions;
+	/** Present only while the shell has the capability projects; for the dev actions. */
+	nav?: NavActions;
 };
 
 type Screen =
@@ -200,6 +202,7 @@ function ShellWithNav({
 	todayActions,
 	quickAddActions,
 	detailActions,
+	navActions,
 	openTaskId,
 	onOpenTask,
 	shell,
@@ -214,6 +217,7 @@ function ShellWithNav({
 	todayActions: RefObject<TodayActions | null>;
 	quickAddActions: MutableRefObject<QuickAddActions | null>;
 	detailActions: MutableRefObject<TaskDetailActions | null>;
+	navActions: MutableRefObject<NavActions | null>;
 	openTaskId: string | null;
 	onOpenTask(id: string | null): void;
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
@@ -246,6 +250,7 @@ function ShellWithNav({
 				: null,
 		[detail, bump, reportFailure],
 	);
+	const placeRef = useRef<string | null>(null);
 	const listRef = useRef(nav.snapshot.projects);
 	listRef.current = nav.snapshot.projects;
 	const move = useMemo<TaskDetailMove>(
@@ -275,6 +280,21 @@ function ShellWithNav({
 		onUnauthorized,
 		onAdded: () => todayActions.current?.refresh(),
 		...(navDetail ? { detail: navDetail } : {}),
+		projects: {
+			choices: () =>
+				listRef.current
+					? projectRows(listRef.current).map(({ id, name, color }) => ({
+							id,
+							name,
+							color,
+						}))
+					: [],
+			defaultProjectId: () => placeRef.current,
+			isLive: async (id) => {
+				const r = await answered(() => projects.list(localTodayNow()));
+				return r.ok ? projectRows(r.value).some((row) => row.id === id) : null;
+			},
+		},
 	});
 	useEffect(() => {
 		quickAddActions.current = qa.actions;
@@ -290,6 +310,11 @@ function ShellWithNav({
 					nav={nav}
 					projects={projects}
 					tasks={inboxTasks}
+					labels={
+						detail ? detail.labels : async () => ({ ok: true, value: [] })
+					}
+					place={placeRef}
+					actions={navActions}
 					today={
 						<TodayScreen
 							tasks={navTasks}
@@ -357,6 +382,7 @@ export function ConnectFlow({
 	const todayActions = useRef<TodayActions | null>(null);
 	const quickAddActions = useRef<QuickAddActions | null>(null);
 	const detailActions = useRef<TaskDetailActions | null>(null);
+	const navActions = useRef<NavActions | null>(null);
 	// Held here, not in the shell: the control the dev actions read follows it.
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	// A ref: a second code or press can come before the next render.
@@ -625,6 +651,29 @@ export function ConnectFlow({
 								}),
 					}
 				: {}),
+			...(showsToday(screen) &&
+			screen.name === "shell" &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("projects")
+				? {
+						nav: {
+							openBrowse: () => navActions.current?.openBrowse(),
+							openInbox: () => navActions.current?.openInbox(),
+							openProject: (n) => navActions.current?.openProject(n) ?? false,
+							moveFirstInbox: (p, s) =>
+								navActions.current?.moveFirstInbox(p, s) ?? false,
+							addSection: (n) => navActions.current?.addSection(n) ?? false,
+							archiveOpenProject: () =>
+								navActions.current?.archiveOpenProject() ?? false,
+							unarchiveOpenProject: () =>
+								navActions.current?.unarchiveOpenProject() ?? false,
+							deleteOpenProject: () =>
+								navActions.current?.deleteOpenProject() ?? false,
+							renameLabel: (f, t) =>
+								navActions.current?.renameLabel(f, t) ?? false,
+							deleteLabel: (n) => navActions.current?.deleteLabel(n) ?? false,
+						},
+					}
+				: {}),
 		});
 	});
 
@@ -735,6 +784,7 @@ export function ConnectFlow({
 							todayActions={todayActions}
 							quickAddActions={quickAddActions}
 							detailActions={detailActions}
+							navActions={navActions}
 							openTaskId={openTaskId}
 							onOpenTask={setOpenTaskId}
 							shell={shellProps}
