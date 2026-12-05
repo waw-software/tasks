@@ -3,7 +3,9 @@ import {
 	cleanup,
 	fireEvent,
 	render,
+	renderHook,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import type {
@@ -16,7 +18,7 @@ import type {
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type { ProjectListView } from "@waw/api-contract/today";
-import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
 import { galleryLabels } from "../task-detail/task-detail-fixtures.ts";
 import {
@@ -27,6 +29,7 @@ import {
 	projectsData,
 } from "../today/today-fixtures.ts";
 import { AppShell, type AppShellProps } from "./AppShell.tsx";
+import { type Nav, useNav } from "./useNav.ts";
 
 // jsdom has no AnimationEvent, and without it React DOM listens only for the
 // webkit-prefixed name. Defined before React DOM loads, as in a browser.
@@ -371,4 +374,104 @@ test("REQ-004 AC-20 a completed Today task refreshes the counts", async () => {
 		await screen.findByRole("link", { name: "Inbox, 2 tasks" }),
 	).toBeTruthy();
 	expect(list).toHaveBeenCalledTimes(2);
+});
+
+// Every inner call answers `reply`; `list` and `labels` answer what a refresh needs.
+function navRig(reply: unknown) {
+	const answer = () => Promise.resolve(reply) as never;
+	const tasks: TasksBridge = {
+		today: answer,
+		parse: answer,
+		cancelParse: async () => {},
+		create: answer,
+		setCompleted: answer,
+	};
+	const bridge: TaskDetailBridge = {
+		get: answer,
+		update: answer,
+		remove: answer,
+		complete: answer,
+		addSubtask: answer,
+		labels: async () => ok(galleryLabels),
+		createLabel: answer,
+	};
+	const list = scriptedList(ok(galleryProjectList));
+	const projects = fakeProjects(list);
+	const detail = { bridge, today: () => FIXTURE_DATE };
+	const hook = renderHook(() =>
+		useNav({
+			projects,
+			tasks,
+			detail,
+			host: "home-server",
+			today: () => FIXTURE_DATE,
+			onUnauthorized: () => {},
+		}),
+	);
+	return { hook, list };
+}
+
+const writes: [string, (nav: Nav) => Promise<unknown>][] = [
+	["tasks.create", (nav) => nav.tasks.create({ title: "New" } as never)],
+	[
+		"tasks.setCompleted",
+		(nav) => nav.tasks.setCompleted("id", true, "2026-11-22"),
+	],
+	[
+		"detail.update",
+		(nav) =>
+			nav.detail?.bridge.update("id", { title: "New" }, "2026-11-22") as never,
+	],
+	["detail.remove", (nav) => nav.detail?.bridge.remove("id") as never],
+	[
+		"detail.complete",
+		(nav) => nav.detail?.bridge.complete("id", true, "2026-11-22") as never,
+	],
+	[
+		"detail.addSubtask",
+		(nav) => nav.detail?.bridge.addSubtask("id", "Step") as never,
+	],
+	[
+		"detail.createLabel",
+		(nav) => nav.detail?.bridge.createLabel("new") as never,
+	],
+];
+
+const replies: [string, unknown][] = [
+	["success", { ok: true, value: { id: "reply" } }],
+	["failure", { ok: false, error: "unreachable" }],
+];
+
+describe.each(writes)("REQ-004 AC-20 %s", (_, call) => {
+	test.each(replies)(
+		"every write through the nav bridges refreshes the counts, after success and after failure: %s",
+		async (_outcome, reply) => {
+			const { hook, list } = navRig(reply);
+			await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+
+			let returned: unknown;
+			await act(async () => {
+				returned = await call(hook.result.current);
+			});
+
+			expect(returned).toBe(reply);
+			await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		},
+	);
+});
+
+test("REQ-004 AC-20 reads through the nav bridges do not refresh", async () => {
+	const { hook, list } = navRig({ ok: true, value: [] });
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+
+	await act(async () => {
+		const { tasks, detail } = hook.result.current;
+		await tasks.today({ date: "2026-11-22", tz: "UTC" });
+		await tasks.parse({ text: "Buy milk", date: "2026-11-22" });
+		await tasks.cancelParse();
+		await detail?.bridge.get("id", "2026-11-22");
+		await detail?.bridge.labels();
+	});
+
+	expect(list).toHaveBeenCalledTimes(1);
 });
