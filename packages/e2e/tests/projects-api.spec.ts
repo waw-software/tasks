@@ -1193,9 +1193,13 @@ const labelsAdvisoryLock: Lock = {
 };
 
 /**
- * Holds `lock`, sends both requests, polls until exactly the two request backends are
- * blocked by the barrier, releases the lock and awaits both replies. A round in which the two
- * requests did not both reach the lock within 3 s fails, after the lock is released.
+ * Holds `lock`, sends both requests, polls until the two request backends are blocked by the
+ * barrier, releases the lock and awaits both replies. A round in which the two requests did not
+ * both reach the lock within 3 s fails, after the lock is released.
+ *
+ * The blocking chain is followed: with a row lock, the first waiter holds the tuple lock and
+ * waits on the barrier's transaction, and the second waits on that tuple lock, so
+ * `pg_blocking_pids` of the second names the first waiter, not the barrier.
  */
 async function raceRound(
 	barrier: Barrier,
@@ -1210,7 +1214,7 @@ async function raceRound(
 		const deadline = Date.now() + 3_000;
 		for (;;) {
 			const { rows } = await barrier.watcher.query(
-				"select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+				"with recursive chain(pid) as (select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) union select a.pid from pg_stat_activity a join chain c on c.pid = any(pg_blocking_pids(a.pid))) select count(*)::int as n from chain",
 				[barrier.pid],
 			);
 			if ((rows[0] as { n: number }).n >= 2) {
