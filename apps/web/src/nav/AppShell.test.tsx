@@ -18,6 +18,7 @@ import type {
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type { ProjectListView } from "@waw/api-contract/today";
+import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
 import { galleryLabels } from "../task-detail/task-detail-fixtures.ts";
@@ -287,9 +288,40 @@ test("REQ-004 AC-20 the status button closes its open menu, and a press outside 
 
 	press(status);
 	expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	// The menu listens for outside clicks from the next task on.
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
 	press(screen.getByRole("heading", { level: 2, name: "Today" }));
 	expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
 	expect(status.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("REQ-004 AC-20 one native click on the status row opens the menu and it stays open", async () => {
+	stubViewport(1440);
+	await show(props(scriptedList(ok(galleryProjectList))));
+	const flags = globalThis as {
+		IS_REACT_ACT_ENVIRONMENT?: boolean | undefined;
+	};
+	const before = flags.IS_REACT_ACT_ENVIRONMENT;
+	const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+	// Outside act React runs the effects before the click reaches the document, as in a browser.
+	flags.IS_REACT_ACT_ENVIRONMENT = false;
+	// A script-dispatched event has no microtask checkpoint between listeners, a native one has:
+	// flushSync on the way to the document runs the effects React has pending, as that checkpoint does.
+	const checkpoint = () => flushSync(() => {});
+	document.body.addEventListener("click", checkpoint);
+	try {
+		screen
+			.getByRole("button", { name: STATUS })
+			.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		await tick();
+		await tick();
+		expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+	} finally {
+		document.body.removeEventListener("click", checkpoint);
+		flags.IS_REACT_ACT_ENVIRONMENT = before;
+	}
 });
 
 test("REQ-010 AC-34 without projects renders the M7 Shell with no sidebar, tab bar or hash change", async () => {

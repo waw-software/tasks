@@ -40,9 +40,14 @@ function Panel({
 				close.current();
 			}
 		};
+		// React runs this effect before the click that opened the menu reaches the
+		// document, so the listener waits until that event is over.
+		const timer = window.setTimeout(() => {
+			document.addEventListener("click", onClick);
+		}, 0);
 		document.addEventListener("keydown", onKey);
-		document.addEventListener("click", onClick);
 		return () => {
+			window.clearTimeout(timer);
 			document.removeEventListener("keydown", onKey);
 			document.removeEventListener("click", onClick);
 		};
