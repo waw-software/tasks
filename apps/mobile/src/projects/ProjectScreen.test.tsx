@@ -339,6 +339,61 @@ test("REQ-002 AC-07 a failed section delete followed by a failed re-read keeps t
 	expect(removeSection).toHaveBeenLastCalledWith(SECTION_IDS.bills);
 });
 
+test("REQ-002 AC-07 while a section save is pending the name field and Cancel are disabled", async () => {
+	const { createSection, renameSection, props } = fakes();
+	let finishRename: (result: Reply<SectionView>) => void = () => {};
+	renameSection.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				finishRename = resolve;
+			}),
+	);
+	let finishAdd: (result: Reply<SectionView>) => void = () => {};
+	createSection.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				finishAdd = resolve;
+			}),
+	);
+	await render(<ProjectScreen {...props} />);
+	await screen.findByText("5 tasks");
+
+	await fireEvent.press(button("Section actions for Bills"));
+	await fireEvent.press(button("Rename"));
+	await fireEvent.changeText(field(), "Paperwork");
+	await fireEvent.press(button("Save"));
+
+	await waitFor(() => expect(isDisabled("Save")).toBe(true));
+	expect(field().props.editable).toBe(false);
+	expect(isDisabled("Cancel")).toBe(true);
+
+	await act(async () => {
+		finishRename(sectionOk);
+	});
+
+	await waitFor(() =>
+		expect(screen.queryByLabelText("Section name")).toBeNull(),
+	);
+	expect(renameSection).toHaveBeenCalledTimes(1);
+
+	await fireEvent.press(button("Add section"));
+	await fireEvent.changeText(field(), "Errands");
+	await fireEvent.press(button("Add section"));
+
+	await waitFor(() => expect(createSection).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(isDisabled("Add section")).toBe(true));
+	expect(field().props.editable).toBe(false);
+	expect(isDisabled("Cancel")).toBe(true);
+
+	await act(async () => {
+		finishAdd(sectionOk);
+	});
+
+	await waitFor(() =>
+		expect(screen.queryByLabelText("Section name")).toBeNull(),
+	);
+});
+
 test("REQ-002 archived project: no checkboxes, banner, Unarchive calls update {archived:false}", async () => {
 	const onOpenTask = jest.fn();
 	const onEdit = jest.fn();
