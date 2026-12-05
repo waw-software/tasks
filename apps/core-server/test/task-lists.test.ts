@@ -67,6 +67,21 @@ const T1 = "11111111-1111-4111-8111-111111111111";
 const T2 = "22222222-2222-4222-8222-222222222222";
 const T3 = "33333333-3333-4333-8333-333333333333";
 
+type Kind = "project" | "sections" | "counts" | "open" | "completed" | "other";
+
+/** Tells the statements of listProjectTasks apart by what they read, not by their exact shape. */
+function kindOf(text: string): Kind {
+	if (text.includes('from "projects"') && !text.includes("visible_project"))
+		return "project";
+	if (text.includes('from "sections"')) return "sections";
+	if (text.includes("count(") && text.includes('"tasks"."project_id" = '))
+		return "counts";
+	if (text.includes('from "tasks"') && text.includes(" limit ")) {
+		return text.includes('"completed_at" is not null') ? "completed" : "open";
+	}
+	return "other";
+}
+
 const HOME = {
 	id: PA,
 	name: "Home",
@@ -117,13 +132,9 @@ describe("task lists", () => {
 
 	it("REQ-002 AC-07 listProjectTasks answers the project, its live sections, open tasks in T7 order and completed newest first ≤ 200, without description", async () => {
 		const { db, statements } = sqlDb((s) => {
-			if (
-				/left join "tasks" on "tasks"."project_id" = "projects"."id"/.test(
-					s.text,
-				)
-			)
-				return [HOME];
-			if (/from "sections"/.test(s.text))
+			const kind = kindOf(s.text);
+			if (kind === "project") return [HOME];
+			if (kind === "sections")
 				return [
 					{
 						id: SA,
@@ -138,23 +149,21 @@ describe("task lists", () => {
 						createdAt: "2026-12-01T12:00:00.000Z",
 					},
 				];
-			if (/^select count\(\*\)/.test(s.text) || /filter \(where/.test(s.text))
-				return [{ open: 3, completed: 250 }];
-			if (/^select "id", "title"/.test(s.text)) {
-				if (s.text.includes('order by "tasks"."completed_at" desc'))
-					return [
-						taskRow({
-							id: T3,
-							completedAt: "2026-12-04T08:00:00.000Z",
-							projectId: PA,
-							sectionId: null,
-						}),
-					];
+			if (kind === "counts") return [{ open: 3, completed: 250 }];
+			if (kind === "completed")
+				return [
+					taskRow({
+						id: T3,
+						completedAt: "2026-12-04T08:00:00.000Z",
+						projectId: PA,
+						sectionId: null,
+					}),
+				];
+			if (kind === "open")
 				return [
 					taskRow({ id: T1, projectId: PA, sectionId: SA }),
 					taskRow({ id: T2, projectId: PA, sectionId: null }),
 				];
-			}
 			return [];
 		});
 
@@ -186,16 +195,22 @@ describe("task lists", () => {
 			},
 		]);
 
-		const projectSelect = statements.find((s) =>
-			/left join "tasks" on "tasks"."project_id" = "projects"."id"/.test(
-				s.text,
-			),
-		) as Statement;
-		expect(projectSelect.params[0]).toBe(PA);
+		const of = (kind: Kind) =>
+			statements.filter((s) => kindOf(s.text) === kind);
+		const [projectSelect] = of("project");
+		const [sections] = of("sections");
+		const [counts] = of("counts");
+		const open = of("open")[0];
+		const completed = of("completed")[0];
+		if (!projectSelect || !sections || !counts || !open || !completed)
+			throw new Error("a statement is missing");
 
-		const sections = statements.find((s) =>
-			/from "sections"/.test(s.text),
-		) as Statement;
+		expect(projectSelect.params[0]).toBe(PA);
+		expect(projectSelect.text).toContain('"projects"."deleted_at" is null');
+		expect(projectSelect.text).not.toContain('"projects"."archived_at"');
+
+		expect(sections.text).toContain('"sections"."project_id" = $1');
+		expect(sections.text).toContain('"sections"."deleted_at" is null');
 		expect(
 			sections.text.endsWith(
 				'order by "sections"."position" asc, "sections"."created_at" asc, "sections"."id" asc limit $2',
@@ -203,27 +218,23 @@ describe("task lists", () => {
 		).toBe(true);
 		expect(sections.params).toEqual([PA, 200]);
 
-		const listed = statements.filter(
-			(s) => /^select "id", "title"/.test(s.text) && / limit /.test(s.text),
-		);
-		const completed = listed.find((s) =>
-			s.text.includes('order by "tasks"."completed_at" desc'),
-		) as Statement;
-		const open = listed.find(
-			(s) => !s.text.includes('order by "tasks"."completed_at" desc'),
-		) as Statement;
 		expect(open.text.endsWith(`${T7} limit $2`)).toBe(true);
 		expect(open.params).toEqual([PA, 500]);
+		expect(open.text).toContain('"tasks"."completed_at" is null');
+		expect(open.text).not.toContain('"tasks"."completed_at" is not null');
 		expect(
 			completed.text.endsWith(
 				'order by "tasks"."completed_at" desc, "tasks"."id" asc limit $2',
 			),
 		).toBe(true);
 		expect(completed.params).toEqual([PA, 200]);
-		for (const statement of [open, completed]) {
-			expect(statement.text).not.toContain("visible_project");
+		expect(completed.text).toContain('"tasks"."completed_at" is not null');
+		for (const statement of [open, completed, counts]) {
+			expect(statement.text).toContain('"tasks"."project_id" = ');
+			expect(statement.params).toContain(PA);
 			expect(statement.text).toContain('"tasks"."parent_id" is null');
 			expect(statement.text).toContain('"tasks"."deleted_at" is null');
+			expect(statement.text).not.toContain("visible_project");
 		}
 
 		const ref = { id: PA, name: "Home", color: "red" };
@@ -241,24 +252,14 @@ describe("task lists", () => {
 	it("REQ-002 AC-07 listProjectTasks: null for a deleted project; an archived one is listed", async () => {
 		const gone = sqlDb(() => []);
 		expect(await listProjectTasks(gone.db, PA)).toBeNull();
-		for (const statement of gone.statements) {
-			expect(statement.text).not.toMatch(/from "tasks"(?! on)/);
-			expect(statement.text).not.toContain('from "sections"');
-		}
+		expect(gone.statements.map((s) => kindOf(s.text))).toEqual(["project"]);
 
 		const archived = sqlDb((s) => {
-			if (
-				/left join "tasks" on "tasks"."project_id" = "projects"."id"/.test(
-					s.text,
-				)
-			)
+			const kind = kindOf(s.text);
+			if (kind === "project")
 				return [{ ...HOME, archivedAt: "2026-12-02T09:00:00.000Z" }];
-			if (/^select count\(\*\)/.test(s.text) || /filter \(where/.test(s.text))
-				return [{ open: 1, completed: 0 }];
-			if (/^select "id", "title"/.test(s.text))
-				return s.text.includes('order by "tasks"."completed_at" desc')
-					? []
-					: [taskRow({ id: T1, projectId: PA })];
+			if (kind === "counts") return [{ open: 1, completed: 0 }];
+			if (kind === "open") return [taskRow({ id: T1, projectId: PA })];
 			return [];
 		});
 		const result = await listProjectTasks(archived.db, PA);

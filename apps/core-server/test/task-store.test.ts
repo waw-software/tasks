@@ -7,12 +7,14 @@ import type { AppDb } from "../src/auth/device-store.js";
 import * as schema from "../src/db/schema.js";
 import { tasks } from "../src/db/schema.js";
 import { firstOccurrence } from "../src/quick-add/recurrence.js";
+import { refusalReply } from "../src/tasks/task-input.js";
 import {
 	createTaskFull,
 	deleteTask,
 	getTaskDetail,
 	type NewTaskFull,
 	projectRefsOf,
+	type StoreRefusal,
 	type TaskChanges,
 	toTask,
 	updateTask,
@@ -522,6 +524,10 @@ describe("task store", () => {
 			project_id: PA,
 			section_id: null,
 		});
+		const clause = children?.text.split(" where ")[1] ?? "";
+		expect(clause).toMatch(/"tasks"\."parent_id" = \$\d+/);
+		expect(clause).toContain('"tasks"."deleted_at" is null');
+		expect(children?.params).toContain(taskId);
 
 		const placed = sqlDb(
 			world({
@@ -1498,12 +1504,12 @@ describe("task store, task detail", () => {
 		const refs = await projectRefsOf(db, [taskId]);
 
 		expect(refs).toStrictEqual(new Map([[taskId, homeRef]]));
-		expect(statements).toStrictEqual([
-			{
-				text: 'select "tasks"."id", "projects"."id", "projects"."name", "projects"."color" from "projects" inner join "tasks" on "tasks"."project_id" = "projects"."id" where ("tasks"."id" in ($1) and "projects"."deleted_at" is null)',
-				params: [taskId],
-			},
-		]);
+		expect(statements).toHaveLength(1);
+		const [refsQuery] = statements;
+		expect(refsQuery?.text).toMatch(/from "projects" inner join "tasks"/);
+		expect(refsQuery?.text).toContain('"projects"."deleted_at" is null');
+		expect(refsQuery?.text).not.toContain("archived_at");
+		expect(refsQuery?.params).toStrictEqual([taskId]);
 
 		const none = sqlDb(world({}));
 
@@ -1679,4 +1685,41 @@ describe("task store, task detail", () => {
 		).toStrictEqual({ refused: "subtask-field", field: "projectId" });
 		expect(moved.statements).toStrictEqual([]);
 	});
+});
+
+describe("refusalReply", () => {
+	const bad = (message: string) => ({
+		status: 400,
+		body: {
+			statusCode: 400,
+			code: "FST_ERR_VALIDATION",
+			error: "Bad Request",
+			message,
+		},
+	});
+
+	it.each([
+		[
+			{ refused: "project-missing" },
+			bad("body/projectId must name a live project"),
+		],
+		[
+			{ refused: "section-missing" },
+			bad("body/sectionId must name a section of the project"),
+		],
+		[
+			{ refused: "section-needs-project" },
+			bad("body/sectionId must not be set without body/projectId"),
+		],
+		[{ refused: "conflict" }, { status: 409, body: { error: "conflict" } }],
+		[
+			{ refused: "subtask-field", field: "projectId" },
+			bad("body/projectId is not allowed on a subtask"),
+		],
+	] as [StoreRefusal, unknown][])(
+		"REQ-002 AC-12 refusalReply maps the project refusals",
+		(refusal, reply) => {
+			expect(refusalReply(refusal)).toStrictEqual(reply);
+		},
+	);
 });
