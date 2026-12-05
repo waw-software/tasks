@@ -244,6 +244,11 @@ export const SectionSchema = Type.Object({
 	createdAt: Type.String(),
 });
 
+export const ProjectSectionSchema = Type.Object({
+	...SectionSchema.properties,
+	tasks: Type.Integer({ minimum: 0 }),
+});
+
 export const ProjectListSchema = Type.Object({
 	projects: Type.Array(ProjectSchema, { maxItems: PROJECTS_MAX }),
 	counts: Type.Object({
@@ -272,7 +277,7 @@ export const ListTaskSchema = TodayTaskSchema;
 
 export const ProjectTasksSchema = Type.Object({
 	project: ProjectSchema,
-	sections: Type.Array(SectionSchema, { maxItems: SECTIONS_MAX }),
+	sections: Type.Array(ProjectSectionSchema, { maxItems: SECTIONS_MAX }),
 	tasks: Type.Array(ListTaskSchema, { maxItems: OPEN_LISTED_MAX }),
 	count: Type.Integer({ minimum: 0 }),
 	completed: Type.Object({
@@ -349,6 +354,7 @@ export type TodayGroup = Static<typeof TodayGroupSchema>;
 export type TodayResponse = Static<typeof TodayResponseSchema>;
 export type Project = Static<typeof ProjectSchema>;
 export type Section = Static<typeof SectionSchema>;
+export type ProjectSection = Static<typeof ProjectSectionSchema>;
 export type ProjectRef = Static<typeof ProjectRefSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;
 export type SectionPage = Static<typeof SectionPageSchema>;

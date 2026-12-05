@@ -76,7 +76,7 @@ const CASCADE = { tasks: 5, sections: 2, subProjects: 1 };
 const INBOX = { tasks: [], count: 0 };
 const PROJECT_TASKS = {
 	project: PROJECT,
-	sections: [SECTION],
+	sections: [{ ...SECTION, tasks: 2 }],
 	tasks: [],
 	count: 0,
 	completed: { tasks: [], count: 0 },
@@ -152,6 +152,40 @@ describe("projects decoders", () => {
 		expect("x" in (hostile ?? {})).toBe(false);
 	});
 
+	it("decodeProjectTasks keeps each section's tasks count", () => {
+		const sections = [
+			{ ...SECTION, tasks: 0 },
+			{ ...SECTION, id: ID, name: "Repairs", tasks: 3 },
+		];
+
+		expect(
+			decodeProjectTasks({ ...PROJECT_TASKS, sections })?.sections,
+		).toStrictEqual(sections);
+	});
+
+	it("refuses a section without tasks or with a negative count", () => {
+		for (const bad of [{}, { tasks: -1 }, { tasks: 1.5 }, { tasks: "3" }]) {
+			expect(
+				decodeProjectTasks({
+					...PROJECT_TASKS,
+					sections: [{ ...SECTION, ...bad }],
+				}),
+			).toBeNull();
+			expect(
+				decodeProjectTasks({
+					...PROJECT_TASKS,
+					sections: [
+						{ ...SECTION, tasks: 2 },
+						{ ...SECTION, ...bad },
+					],
+				}),
+			).toBeNull();
+		}
+		expect(
+			decodeSectionPage({ sections: [SECTION], next: null }),
+		).toStrictEqual({ sections: [SECTION], next: null });
+	});
+
 	it.each<[string, Record<string, unknown>]>([
 		["colour pink", { color: "pink" }],
 		["colour Blue", { color: "Blue" }],
@@ -200,10 +234,10 @@ describe("projects decoders", () => {
 		expect(
 			decodeCascadeCounts({ tasks: 5, sections: 2, subProjects: 1, added: 1 }),
 		).toStrictEqual({ tasks: 5, sections: 2, subProjects: 1 });
-		const tooManySections = Array.from(
-			{ length: SECTIONS_MAX + 1 },
-			() => SECTION,
-		);
+		const tooManySections = Array.from({ length: SECTIONS_MAX + 1 }, () => ({
+			...SECTION,
+			tasks: 0,
+		}));
 		expect(
 			decodeProjectTasks({ ...PROJECT_TASKS, sections: tooManySections }),
 		).toBeNull();
@@ -870,7 +904,10 @@ describe("projects client limits", () => {
 		};
 		const projectTasks = {
 			project: { ...worstProject(1), parentId: null },
-			sections: Array.from({ length: 200 }, (_, i) => worstSection(i)),
+			sections: Array.from({ length: 200 }, (_, i) => ({
+				...worstSection(i),
+				tasks: 500,
+			})),
 			tasks: Array.from({ length: 500 }, (_, i) => worstTask(i)),
 			count: 500,
 			completed: {

@@ -47,6 +47,7 @@ export type SectionView = {
 	name: string;
 	createdAt: string;
 };
+export type ProjectSectionView = SectionView & { tasks: number };
 export type ProjectListView = {
 	projects: ProjectView[];
 	counts: { inbox: number; today: number };
@@ -59,7 +60,7 @@ export type CascadeCountsView = {
 };
 export type ProjectTasksView = {
 	project: ProjectView;
-	sections: SectionView[];
+	sections: ProjectSectionView[];
 	tasks: TaskView[];
 	count: number;
 	completed: { tasks: TaskView[]; count: number };
@@ -154,6 +155,17 @@ export function decodeSection(value: unknown): SectionView | null {
 	return { id, projectId, name, createdAt };
 }
 
+/** A section of a project's task list: its own keys and the count of its tasks. */
+export function decodeProjectSection(
+	value: unknown,
+): ProjectSectionView | null {
+	if (!isObject(value)) return null;
+	const section = decodeSection(value);
+	const tasks = decodeCount(value.tasks);
+	if (section === null || tasks === null) return null;
+	return { ...section, tasks };
+}
+
 /** The project list: at most PROJECTS_MAX projects and the two counts. */
 export function decodeProjectList(value: unknown): ProjectListView | null {
 	if (!isObject(value) || !isObject(value.counts)) return null;
@@ -187,7 +199,11 @@ export function decodeCascadeCounts(value: unknown): CascadeCountsView | null {
 export function decodeProjectTasks(value: unknown): ProjectTasksView | null {
 	if (!isObject(value)) return null;
 	const project = decodeProject(value.project);
-	const sections = decodeList(value.sections, SECTIONS_MAX, decodeSection);
+	const sections = decodeList(
+		value.sections,
+		SECTIONS_MAX,
+		decodeProjectSection,
+	);
 	const open = decodeTaskGroup(value, OPEN_LISTED_MAX);
 	const completed = decodeTaskGroup(value.completed, COMPLETED_LISTED_MAX);
 	if (
