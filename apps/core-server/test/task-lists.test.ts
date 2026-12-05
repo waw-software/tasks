@@ -141,12 +141,14 @@ describe("task lists", () => {
 						projectId: PA,
 						name: "Bills",
 						createdAt: "2026-12-01T11:00:00.000Z",
+						tasks: 2,
 					},
 					{
 						id: SB,
 						projectId: PA,
 						name: "Repairs",
 						createdAt: "2026-12-01T12:00:00.000Z",
+						tasks: 0,
 					},
 				];
 			if (kind === "counts") return [{ open: 3, completed: 250 }];
@@ -186,12 +188,14 @@ describe("task lists", () => {
 				projectId: PA,
 				name: "Bills",
 				createdAt: "2026-12-01T11:00:00.000Z",
+				tasks: 2,
 			},
 			{
 				id: SB,
 				projectId: PA,
 				name: "Repairs",
 				createdAt: "2026-12-01T12:00:00.000Z",
+				tasks: 0,
 			},
 		]);
 

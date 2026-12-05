@@ -13,6 +13,7 @@ import {
 } from "../src/nav-model.js";
 import type {
 	ProjectListView,
+	ProjectSectionView,
 	ProjectTasksView,
 	ProjectView,
 	SectionView,
@@ -478,17 +479,24 @@ function task(id: string, sectionId?: string | null): TaskView {
 	return sectionId === undefined ? base : { ...base, sectionId };
 }
 
-const ERRANDS = SECTIONS[0] as SectionView;
-const BILLS = SECTIONS[1] as SectionView;
-const EMPTY_SECTION: SectionView = {
+const ERRANDS: ProjectSectionView = {
+	...(SECTIONS[0] as SectionView),
+	tasks: 0,
+};
+const BILLS: ProjectSectionView = {
+	...(SECTIONS[1] as SectionView),
+	tasks: 0,
+};
+const EMPTY_SECTION: ProjectSectionView = {
 	id: "s-e",
 	projectId: "home",
 	name: "Empty",
 	createdAt: "2026-11-12T09:00:00.000Z",
+	tasks: 0,
 };
 
 function view(
-	sections: SectionView[],
+	sections: ProjectSectionView[],
 	tasks: TaskView[],
 	completed: TaskView[] = [],
 ): ProjectTasksView {
@@ -539,17 +547,19 @@ describe("projectGroups", () => {
 });
 
 describe("section order tie-breaker", () => {
-	const ZED: SectionView = {
+	const ZED: ProjectSectionView = {
 		id: "s-z",
 		projectId: "home",
 		name: "Zed",
 		createdAt: "2026-11-10T09:00:00.000Z",
+		tasks: 0,
 	};
-	const YARD: SectionView = {
+	const YARD: ProjectSectionView = {
 		id: "s-y",
 		projectId: "home",
 		name: "Yard",
 		createdAt: "2026-11-10T09:00:00.000Z",
+		tasks: 0,
 	};
 
 	it("moveRows and projectGroups order sections with the same createdAt by id", () => {

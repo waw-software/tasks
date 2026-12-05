@@ -113,6 +113,10 @@ export async function listProjectTasks(
 						projectId: sections.projectId,
 						name: sections.name,
 						createdAt: sections.createdAt,
+						tasks:
+							sql<number>`(select count(*) from ${tasks} where ${tasks.projectId} = ${sections.projectId} and ${tasks.sectionId} = ${sections.id} and ${tasks.parentId} is null and ${tasks.deletedAt} is null)`.mapWith(
+								Number,
+							),
 					})
 					.from(sections)
 					.where(and(eq(sections.projectId, pid), isNull(sections.deletedAt)))
@@ -172,6 +176,7 @@ export async function listProjectTasks(
 				projectId: section.projectId,
 				name: section.name,
 				createdAt: section.createdAt.toISOString(),
+				tasks: section.tasks,
 			})),
 			tasks: openRows.map((task) => toRow(task, ref)),
 			count: open,

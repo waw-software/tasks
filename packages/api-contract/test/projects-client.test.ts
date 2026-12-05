@@ -76,7 +76,7 @@ const CASCADE = { tasks: 5, sections: 2, subProjects: 1 };
 const INBOX = { tasks: [], count: 0 };
 const PROJECT_TASKS = {
 	project: PROJECT,
-	sections: [SECTION],
+	sections: [{ ...SECTION, tasks: 2 }],
 	tasks: [],
 	count: 0,
 	completed: { tasks: [], count: 0 },
@@ -234,10 +234,10 @@ describe("projects decoders", () => {
 		expect(
 			decodeCascadeCounts({ tasks: 5, sections: 2, subProjects: 1, added: 1 }),
 		).toStrictEqual({ tasks: 5, sections: 2, subProjects: 1 });
-		const tooManySections = Array.from(
-			{ length: SECTIONS_MAX + 1 },
-			() => SECTION,
-		);
+		const tooManySections = Array.from({ length: SECTIONS_MAX + 1 }, () => ({
+			...SECTION,
+			tasks: 0,
+		}));
 		expect(
 			decodeProjectTasks({ ...PROJECT_TASKS, sections: tooManySections }),
 		).toBeNull();
@@ -904,7 +904,10 @@ describe("projects client limits", () => {
 		};
 		const projectTasks = {
 			project: { ...worstProject(1), parentId: null },
-			sections: Array.from({ length: 200 }, (_, i) => worstSection(i)),
+			sections: Array.from({ length: 200 }, (_, i) => ({
+				...worstSection(i),
+				tasks: 500,
+			})),
 			tasks: Array.from({ length: 500 }, (_, i) => worstTask(i)),
 			count: 500,
 			completed: {

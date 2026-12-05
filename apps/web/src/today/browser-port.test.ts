@@ -346,7 +346,7 @@ const section = {
 const noTasks = { tasks: [], count: 0 };
 const projectTasks = {
 	project,
-	sections: [section],
+	sections: [{ ...section, tasks: 0 }],
 	...noTasks,
 	completed: noTasks,
 };
