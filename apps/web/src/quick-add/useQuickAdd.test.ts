@@ -814,6 +814,31 @@ test("REQ-005 AC-23 chip @money and the saved body has labels ['money'] and a ti
 	});
 });
 
+test("REQ-010 AC-34 a server listing projects keeps #Home in the title with no project chip, highlight or #project hint", async () => {
+	const detail = fakeDetail();
+	const s = setup([...M7_CAPS, "projects"], { detail: detail.bridge });
+	s.type(SAMPLE);
+	await reply(s, 0, sampleReply());
+	const view = s.result.current.view;
+	expect(view.chips.filter((chip) => chip.kind === "project")).toEqual([]);
+	expect(view.segments.filter((segment) => segment.kind === "project")).toEqual(
+		[],
+	);
+	expect(view.hintText).toBe(
+		"Type it the way you say it: dates, p1 to p4, @label.",
+	);
+	await s.submit();
+	expect(s.create.mock.calls).toHaveLength(1);
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Pay rent #Home",
+		dueDate: "2026-12-01",
+		dueTime: "09:00",
+		recurrence: "FREQ=MONTHLY;BYMONTHDAY=1",
+		priority: 1,
+		labels: ["money"],
+	});
+});
+
 test("REQ-005 AC-24 Set labels adds 'calls' to the body", async () => {
 	const detail = fakeDetail();
 	const s = setup(M7_CAPS, { detail: detail.bridge });

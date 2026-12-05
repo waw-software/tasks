@@ -12,7 +12,13 @@ const reachable: ProbeReply = {
 		serverUrl: origin,
 		health: {
 			apiVersion: 1,
-			capabilities: ["connect", "today", "quick-add", "task-detail"],
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
 		},
 	},
 };
