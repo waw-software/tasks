@@ -3,7 +3,6 @@ import { DEVICE_TOKEN_ID_PATTERN } from "./credential-patterns.js";
 import {
 	COMPLETED_LISTED_MAX,
 	OPEN_LISTED_MAX,
-	PROJECT_COLORS,
 	PROJECTS_MAX,
 	SECTIONS_MAX,
 	SECTIONS_PAGE_MAX,
@@ -39,9 +38,15 @@ const LabelColorSchema = Type.Union([
 	Type.Literal("violet"),
 ]);
 
-const ProjectColorSchema = Type.Union(
-	PROJECT_COLORS.map((color) => Type.Literal(color)),
-);
+// Written out, as a mapped array would infer `never`; the order is PROJECT_COLORS'.
+const ProjectColorSchema = Type.Union([
+	Type.Literal("red"),
+	Type.Literal("blue"),
+	Type.Literal("green"),
+	Type.Literal("amber"),
+	Type.Literal("violet"),
+	Type.Literal("black"),
+]);
 
 // The routes apply checkProjectName; the schema only bounds the body.
 const ProjectNameSchema = Type.String({ maxLength: 1024 });
