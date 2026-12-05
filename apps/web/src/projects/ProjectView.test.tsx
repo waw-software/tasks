@@ -13,7 +13,11 @@ import type {
 	TaskDetailBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import type { ProjectTasksView, SectionView } from "@waw/api-contract/today";
+import type {
+	ProjectView as ProjectData,
+	ProjectTasksView,
+	SectionView,
+} from "@waw/api-contract/today";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
 	archivedTasksFixture,
@@ -556,6 +560,67 @@ test("Add section shows pending and a failure keeps the text, reloads, refreshes
 
 	expect(createSection).toHaveBeenCalledTimes(2);
 	expect(createSection).toHaveBeenLastCalledWith(PROJECT_IDS.home, "Errands");
+});
+
+test("REQ-002 AC-07 an archived project's rows do not open the detail", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const get = vi.fn<TaskDetailBridge["get"]>(async () => ok(payRentInHome));
+	const bridge: TaskDetailBridge = {
+		get,
+		update: never,
+		remove: never,
+		complete: never,
+		addSubtask: never,
+		labels: async () => ok(galleryLabels),
+		createLabel: never,
+	};
+	await show(
+		props(fakeProjects({ tasks: async () => ok(archivedWithSectionFixture) }), {
+			id: PROJECT_IDS.old,
+			detail: { bridge, today: () => FIXTURE_DATE },
+		}),
+	);
+
+	const title = await screen.findByText("Close the old account");
+	expect(
+		screen.queryByRole("button", { name: "Close the old account" }),
+	).toBeNull();
+	await user.click(title);
+
+	expect(get).not.toHaveBeenCalled();
+	expect(screen.queryByRole("dialog", { name: "Move to" })).toBeNull();
+	expect(screen.queryByRole("button", { name: /^Home \// })).toBeNull();
+});
+
+test("a second Unarchive press while the first is pending sends nothing", async () => {
+	stubViewport(1440);
+	const user = setup();
+	const tasks = vi
+		.fn<ProjectsBridge["tasks"]>()
+		.mockResolvedValue(ok(archivedTasksFixture));
+	let answer: (reply: ConnectResult<ProjectData>) => void = () => {};
+	const update = vi.fn<ProjectsBridge["update"]>(
+		() =>
+			new Promise<ConnectResult<ProjectData>>((resolve) => {
+				answer = resolve;
+			}),
+	);
+	const all = props(fakeProjects({ tasks, update }), { id: PROJECT_IDS.old });
+	await show(all);
+
+	const press = await screen.findByRole("button", { name: "Unarchive" });
+	await user.click(press);
+	await user.click(screen.getByRole("button", { name: "Unarchive" }));
+
+	expect(update).toHaveBeenCalledTimes(1);
+
+	await act(async () => {
+		answer(ok({ ...archivedTasksFixture.project, archivedAt: null }));
+	});
+
+	await waitFor(() => expect(tasks).toHaveBeenCalledTimes(2));
+	expect(update).toHaveBeenCalledTimes(1);
 });
 
 test("a failed Unarchive shows the error and re-sends", async () => {

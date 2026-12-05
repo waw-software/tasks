@@ -5,7 +5,7 @@ import type {
 } from "@waw/api-contract/connect";
 import type { ProjectListView, TaskView } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { routeHash } from "../nav/route.ts";
 import { TaskDetailHost } from "../task-detail/TaskDetailHost.tsx";
 import { SAVE_ERROR_TEXT } from "../task-detail/useTaskDetail.ts";
@@ -51,11 +51,9 @@ const muted: React.CSSProperties = {
 function ReadOnlyRow({
 	task,
 	today,
-	onOpen,
 }: {
 	task: TaskView;
 	today: string;
-	onOpen?: () => void;
 }): React.JSX.Element {
 	const titleStyle: React.CSSProperties = {
 		fontSize: theme.type.bodyMax,
@@ -75,25 +73,7 @@ function ReadOnlyRow({
 				borderBottom: `1px solid ${theme.color.divider}`,
 			}}
 		>
-			{onOpen ? (
-				<button
-					type="button"
-					onClick={onOpen}
-					style={{
-						...titleStyle,
-						border: "none",
-						backgroundColor: "transparent",
-						padding: 0,
-						textAlign: "start",
-						fontFamily: "inherit",
-						cursor: "pointer",
-					}}
-				>
-					{task.title}
-				</button>
-			) : (
-				<span style={titleStyle}>{task.title}</span>
-			)}
+			<span style={titleStyle}>{task.title}</span>
 			<div
 				style={{
 					display: "flex",
@@ -132,6 +112,7 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 	const [openId, setOpenId] = useState<string | null>(null);
 	const [toggleError, setToggleError] = useState<string | null>(null);
 	const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+	const unarchiving = useRef(false);
 	const { state } = pv;
 
 	async function toggle(id: string, completed: boolean): Promise<void> {
@@ -139,7 +120,13 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 	}
 
 	async function unarchive(): Promise<void> {
-		setUnarchiveError(await pv.unarchive());
+		if (unarchiving.current) return;
+		unarchiving.current = true;
+		try {
+			setUnarchiveError(await pv.unarchive());
+		} finally {
+			unarchiving.current = false;
+		}
 	}
 
 	function body(): React.JSX.Element {
@@ -251,12 +238,7 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 							/>
 							{group.tasks.map((task) =>
 								archived ? (
-									<ReadOnlyRow
-										key={task.id}
-										task={task}
-										today={today}
-										{...(open ? { onOpen: open(task.id) } : {})}
-									/>
+									<ReadOnlyRow key={task.id} task={task} today={today} />
 								) : (
 									<TaskRow
 										key={task.id}
@@ -304,12 +286,7 @@ export function ProjectView(p: ProjectViewProps): React.JSX.Element {
 						{showCompleted
 							? view.completed.tasks.map((task) =>
 									archived ? (
-										<ReadOnlyRow
-											key={task.id}
-											task={task}
-											today={today}
-											{...(open ? { onOpen: open(task.id) } : {})}
-										/>
+										<ReadOnlyRow key={task.id} task={task} today={today} />
 									) : (
 										<TaskRow
 											key={task.id}
