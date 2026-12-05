@@ -266,8 +266,8 @@ describe("labels routes", () => {
 	it("REQ-002 GET /labels sorted with openTasks", async () => {
 		const { db, statements, setList } = labelsDb();
 		const rows = [
-			{ id: homeId, name: "home", color: "blue", openTasks: 0 },
-			{ id: moneyId, name: "Money", color: "green", openTasks: 3 },
+			{ id: homeId, name: "home", color: "blue", openTasks: 0, tasks: 0 },
+			{ id: moneyId, name: "Money", color: "green", openTasks: 3, tasks: 3 },
 		];
 		setList(rows);
 
@@ -276,6 +276,9 @@ describe("labels routes", () => {
 		expect(res.statusCode).toBe(200);
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(res.json()).toStrictEqual({ labels: rows });
+		for (const label of res.json().labels) {
+			expect(typeof label.tasks).toBe("number");
+		}
 		const list = statements.find((s) => /from "labels" left join/.test(s.text));
 		expect(list?.text).toContain('lower("labels"."name")');
 		expect(list?.text).toContain('completed_at" is null');
@@ -309,7 +312,9 @@ describe("labels routes", () => {
 
 	it("REQ-002 a cookie POST /labels without the server Origin is 403", async () => {
 		const { db, counts, statements, setList } = labelsDb();
-		setList([{ id: moneyId, name: "money", color: "green", openTasks: 1 }]);
+		setList([
+			{ id: moneyId, name: "money", color: "green", openTasks: 1, tasks: 1 },
+		]);
 		const target = await start(db);
 		const cookiePost = (extra: Record<string, string>) =>
 			send(
@@ -330,7 +335,9 @@ describe("labels routes", () => {
 		const read = await send(target, "GET", { cookie: sessionCookie });
 		expect(read.statusCode).toBe(200);
 		expect(read.json()).toStrictEqual({
-			labels: [{ id: moneyId, name: "money", color: "green", openTasks: 1 }],
+			labels: [
+				{ id: moneyId, name: "money", color: "green", openTasks: 1, tasks: 1 },
+			],
 		});
 	});
 

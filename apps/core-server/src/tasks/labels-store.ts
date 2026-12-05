@@ -122,6 +122,10 @@ export function listLabels(db: AppDb): Promise<LabelWithCount[]> {
 				sql<number>`count(${tasks.id}) filter (where ${tasks.completedAt} is null and ${tasks.deletedAt} is null and ${tasks.parentId} is null)`.mapWith(
 					Number,
 				),
+			tasks:
+				sql<number>`count(${tasks.id}) filter (where ${tasks.completedAt} is null and ${tasks.deletedAt} is null and ${tasks.parentId} is null)`.mapWith(
+					Number,
+				),
 		})
 		.from(labels)
 		.leftJoin(taskLabels, eq(taskLabels.labelId, labels.id))

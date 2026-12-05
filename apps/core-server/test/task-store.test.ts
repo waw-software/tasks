@@ -266,6 +266,8 @@ describe("task store", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 		expect(tasks.priority.default).toBe(4);
 		expect(tasks.priority.notNull).toBe(true);
@@ -315,6 +317,8 @@ describe("task store", () => {
 			parentId: null,
 			labels: [],
 			subtasks: { done: 0, total: 0 },
+			project: null,
+			sectionId: null,
 		});
 
 		const untimed = sqlDb(
@@ -878,6 +882,9 @@ describe("task store, task detail", () => {
 			labels: [{ id: labelOne, name: "Home", color: "blue" }],
 			subtasks: { done: 1, total: 2 },
 			nextDueDate: null,
+			project: null,
+			sectionId: null,
+			section: null,
 		});
 		expect(detail?.subtaskItems.map((item) => item.id)).toEqual([S, G]);
 
@@ -1035,5 +1042,26 @@ describe("task store, task detail", () => {
 			expect(detail?.id, id).toBe(id);
 			expect(detail?.nextDueDate, id).toBeNull();
 		}
+	});
+
+	it("REQ-002 the detail of a subtask answers section null and project null", async () => {
+		const { db } = sqlDb(
+			world({
+				rows: {
+					[P]: taskRow({ id: P }),
+					[S]: taskRow({ id: S, parentId: P }),
+				},
+			}),
+		);
+
+		const detail = await getTaskDetail(db, S, "2027-02-10");
+
+		expect(detail?.parentId).toBe(P);
+		expect(detail?.section).toBeNull();
+		expect(detail?.project).toBeNull();
+		expect(detail?.sectionId).toBeNull();
+		expect(detail && "section" in detail).toBe(true);
+		expect(detail && "project" in detail).toBe(true);
+		expect(detail && "sectionId" in detail).toBe(true);
 	});
 });
