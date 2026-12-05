@@ -290,7 +290,7 @@ function Popover(p: MovePickerProps): React.JSX.Element | null {
 				boxShadow: theme.overlay.dialogShadow,
 			}}
 		>
-			<h2
+			<h1
 				id={titleId}
 				style={{
 					margin: 0,
@@ -301,7 +301,7 @@ function Popover(p: MovePickerProps): React.JSX.Element | null {
 				}}
 			>
 				Move to
-			</h2>
+			</h1>
 			<Body {...p} />
 		</div>
 	);
