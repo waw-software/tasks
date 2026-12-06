@@ -35,6 +35,15 @@ import { InboxList } from "./projects/InboxScreen";
 import { MoveSheet } from "./projects/MoveSheet";
 import { ProjectList } from "./projects/ProjectScreen";
 import { QUICK_ADD_HINT, QuickAddSheet } from "./quick-add/QuickAddSheet";
+import { ChipSheet } from "./search/ChipSheet";
+import { SearchScreen } from "./search/SearchScreen";
+import {
+	browseFilters,
+	fixedSearchStore,
+	SEARCH_NOW,
+	SEARCH_TZ,
+	searchReadySnapshot,
+} from "./search/search-fixtures";
 import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
 import { PriorityLabelsScreen } from "./task-detail/PriorityLabelsScreen";
@@ -55,13 +64,12 @@ import {
 	FIXTURE_DATE,
 	inboxData,
 	mixedData,
+	navLabels,
 	navList,
 	navSnapshot,
 	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures";
-import { upcomingWeek } from "./upcoming/upcoming-fixtures";
-import { UpcomingView } from "./upcoming/UpcomingView";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -75,6 +83,8 @@ import { SegmentedChoice } from "./ui/SegmentedChoice";
 import { TabBar, type TabId } from "./ui/TabBar";
 import { TaskRow, type TaskRowProps } from "./ui/TaskRow";
 import { TextInput } from "./ui/TextInput";
+import { UpcomingView } from "./upcoming/UpcomingView";
+import { upcomingWeek } from "./upcoming/upcoming-fixtures";
 
 const projects: readonly { color: ProjectColor; name: string }[] = [
 	{ color: "red", name: "Home" },
@@ -220,6 +230,8 @@ export type GallerySection =
 	| "today-tabs"
 	| "upcoming"
 	| "browse"
+	| "search"
+	| "search-picker"
 	| "inbox"
 	| "project"
 	| "archived"
@@ -251,6 +263,8 @@ const titles: Record<GallerySection, string> = {
 	"today-tabs": "Today",
 	upcoming: "Upcoming",
 	browse: "Browse",
+	search: "Search",
+	"search-picker": "Search",
 	inbox: "Inbox",
 	project: "Project",
 	archived: "Project",
@@ -664,6 +678,10 @@ export default function Gallery({
 		return <NavGallery section={section} />;
 	}
 
+	if (section === "search" || section === "search-picker") {
+		return <SearchGallery picker={section === "search-picker"} />;
+	}
+
 	if (section === "navigation") {
 		return <NavigationExample header={header} />;
 	}
@@ -751,6 +769,51 @@ const sectionsPort: SectionsPort = {
 	},
 };
 
+const searchClock = {
+	now: () => new Date(SEARCH_NOW),
+	timeZone: () => SEARCH_TZ,
+};
+
+function SearchGallery({ picker }: { picker: boolean }) {
+	const [store] = useState(() => fixedSearchStore(searchReadySnapshot));
+	return (
+		<NavFrame
+			tab="search"
+			hasUpcoming
+			hasFilters
+			onTabChange={() => {}}
+			onAdd={() => {}}
+		>
+			<ConnectedShell
+				limited={false}
+				persisted
+				onSignOut={() => {}}
+				signOutPending={false}
+				onCheckAgain={() => {}}
+				nav
+			>
+				<SearchScreen
+					store={store}
+					list={navList}
+					labels={navLabels}
+					clock={searchClock}
+					onSaveAsFilter={() => {}}
+				/>
+			</ConnectedShell>
+			{picker ? (
+				<ChipSheet
+					kind="project"
+					draft={searchReadySnapshot.draft}
+					list={navList}
+					labels={navLabels}
+					onChoose={() => {}}
+					onClose={() => {}}
+				/>
+			) : null}
+		</NavFrame>
+	);
+}
+
 function NavGallery({
 	section,
 }: {
@@ -793,7 +856,8 @@ function NavGallery({
 	return (
 		<NavFrame
 			tab={section === "today-tabs" ? "today" : "browse"}
-			hasUpcoming={section === "today-tabs"}
+			hasUpcoming={section === "today-tabs" || section === "browse"}
+			hasFilters={section === "today-tabs" || section === "browse"}
 			onTabChange={() => {}}
 			{...(section === "browse" ||
 			section === "project" ||
@@ -822,6 +886,7 @@ function NavGallery({
 				{section === "browse" ? (
 					<BrowseScreen
 						snapshot={navSnapshot}
+						filters={browseFilters}
 						onOpenInbox={() => {}}
 						onRetry={() => {}}
 						onSignOut={() => {}}

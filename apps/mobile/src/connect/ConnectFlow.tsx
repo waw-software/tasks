@@ -8,12 +8,21 @@ import {
 	type ConnectResult,
 	capabilitiesFromHealth,
 	evaluateServerCompatibility,
+	type FiltersBridge,
 	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
 	type UpcomingBridge,
 } from "@waw/api-contract/connect";
-import { localToday, projectRows } from "@waw/api-contract/today";
+import {
+	createSearchStore,
+	isActiveDraft,
+	localToday,
+	projectRows,
+	type SearchDraft,
+	type SearchStore,
+	type TodayClock,
+} from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import {
 	type MutableRefObject,
@@ -24,24 +33,25 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { AppState, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { MobileNav, type NavActions } from "../nav/MobileNav";
 import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
+import { SearchScreen } from "../search/SearchScreen";
 import {
 	type TaskDetailActions,
 	TaskDetailHost,
 	type TaskDetailMove,
 } from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
+import { Banner } from "../ui/Banner";
+import { Button } from "../ui/Button";
 import {
 	type UpcomingActions,
 	UpcomingScreen,
 } from "../upcoming/UpcomingScreen";
-import { Banner } from "../ui/Banner";
-import { Button } from "../ui/Button";
 import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
 import { Brand, ConnectScreen } from "./ConnectScreen";
 import type { CameraPort } from "./camera-port";
@@ -218,12 +228,22 @@ function ShellWithToday({
 	);
 }
 
+const searchClock: TodayClock = {
+	now: () => new Date(),
+	timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+	setTimer: (ms, run) => {
+		const timer = setTimeout(run, ms);
+		return () => clearTimeout(timer);
+	},
+};
+
 /** With the capability projects: Today and Browse under a tab bar. */
 function ShellWithNav({
 	tasks,
 	projects,
 	serverUrl,
 	upcoming,
+	filters,
 	detail,
 	hasCapability,
 	onUnauthorized,
@@ -241,6 +261,8 @@ function ShellWithNav({
 	upcomingRefs: UpcomingRefs;
 	/** Present only with the capability upcoming. */
 	upcoming: UpcomingBridge | null;
+	/** Present only with the capability filters. */
+	filters: FiltersBridge | null;
 	serverUrl: string;
 	/** Present only with the capability task-detail. */
 	detail: TaskDetailBridge | null;
@@ -255,16 +277,80 @@ function ShellWithNav({
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
 }): React.JSX.Element {
 	// One write bumps once: the wrapped bridges bump, the Inbox bumps through onChanged.
-	const [changes, setChanges] = useState(0);
-	const bump = useCallback(() => setChanges((c) => c + 1), []);
+	// `external` counts writes made outside Search, `own` those of its toggles: Search reads
+	// again only after an external one, so its struck-through row stays until a reload.
+	const [external, setExternal] = useState(0);
+	const [own, setOwn] = useState(0);
+	const bump = useCallback(() => setExternal((c) => c + 1), []);
+	const changes = external + own;
 	const nav = useNav({
 		projects,
 		labels: detail ? detail.labels : async () => ({ ok: true, value: [] }),
 		serverUrl,
 		today: localTodayNow,
 		onUnauthorized: () => void onUnauthorized(),
+		...(filters ? { filters: filters.list } : {}),
 	});
 	const { reportFailure } = nav;
+	const searchTasks = useMemo(
+		() =>
+			withNavReports(tasks, {
+				onWrite: () => setOwn((c) => c + 1),
+				onFailure: reportFailure,
+			}),
+		[tasks, reportFailure],
+	);
+	const [search, setSearch] = useState<SearchStore | null>(null);
+	const searchRef = useRef<SearchStore | null>(null);
+	const latestUnauthorized = useRef(onUnauthorized);
+	latestUnauthorized.current = onUnauthorized;
+	useEffect(() => {
+		if (filters === null) return;
+		let live = true;
+		const make = (seed: SearchDraft | null): void => {
+			const created: SearchStore = createSearchStore(
+				{
+					search: filters.search,
+					setCompleted: async (id, completed, date) => {
+						const result = await searchTasks.setCompleted(id, completed, date);
+						todayActions.current?.refresh();
+						return result;
+					},
+				},
+				searchClock,
+				{
+					onUnauthorized: () => {
+						void latestUnauthorized.current().then(() => {
+							if (!live || searchRef.current !== created) return;
+							created.dispose();
+							make(created.getSnapshot().draft);
+						});
+					},
+				},
+			);
+			if (seed !== null && isActiveDraft(seed)) created.setDraft(seed);
+			searchRef.current = created;
+			setSearch(created);
+		};
+		make(null);
+		const subscription = AppState.addEventListener("change", (state) => {
+			if (state === "active") searchRef.current?.onResume();
+		});
+		return () => {
+			live = false;
+			subscription.remove();
+			searchRef.current?.dispose();
+			searchRef.current = null;
+			setSearch(null);
+		};
+	}, [filters, searchTasks, todayActions]);
+	// Skips the first render: the store reads when its draft is set, not when it mounts.
+	const seenExternal = useRef(external);
+	useEffect(() => {
+		if (seenExternal.current === external) return;
+		seenExternal.current = external;
+		void searchRef.current?.refresh();
+	}, [external]);
 	const navTasks = useMemo(
 		() => withNavReports(tasks, { onWrite: bump, onFailure: reportFailure }),
 		[tasks, bump, reportFailure],
@@ -368,6 +454,20 @@ function ShellWithNav({
 								: {})}
 						/>
 					}
+					{...(filters && search
+						? {
+								search: (
+									<SearchScreen
+										store={search}
+										list={nav.snapshot.projects}
+										labels={nav.snapshot.labels}
+										clock={searchClock}
+										{...(detail ? { onOpenTask } : {})}
+									/>
+								),
+								filters: nav.snapshot.filters ?? null,
+							}
+						: {})}
 					{...(upcoming
 						? {
 								upcoming: (
@@ -882,6 +982,11 @@ export function ConnectFlow({
 							upcoming={
 								hasCapability("upcoming")
 									? (startup.current.connection.upcoming ?? null)
+									: null
+							}
+							filters={
+								hasCapability("filters")
+									? (startup.current.connection.filters ?? null)
 									: null
 							}
 							serverUrl={screen.view.serverUrl}
