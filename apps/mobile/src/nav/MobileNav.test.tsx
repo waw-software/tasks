@@ -472,7 +472,8 @@ test("REQ-004 the search text and chips survive a tab change", async () => {
 
 	await fireEvent.changeText(screen.getByLabelText("Search tasks"), "rent");
 	await press("Project");
-	await press("Home");
+	await fireEvent.press(screen.getByRole("radio", { name: "Home" }));
+	await act(async () => {});
 	await press("Today");
 	await press("Search");
 

@@ -171,8 +171,10 @@ test("REQ-004 AC-19 pressing the Project chip opens its sheet with Any first; pr
 
 	await fireEvent.press(screen.getByRole("button", { name: "Project" }));
 
-	expect(screen.getByRole("radiogroup", { name: "Project" })).toBeOnTheScreen();
-	expect(screen.getAllByRole("radio")[0]).toHaveAccessibleName("Any");
+	const radios = screen.getAllByRole("radio");
+	expect(radios.length).toBeGreaterThan(0);
+	expect(radios[0]).toHaveAccessibleName("Any");
+	expect(radios[0]?.props.accessibilityHint).toBe("Project");
 
 	await fireEvent.press(screen.getByRole("radio", { name: "Home" }));
 	await act(async () => {
@@ -180,7 +182,7 @@ test("REQ-004 AC-19 pressing the Project chip opens its sheet with Any first; pr
 	});
 	await act(async () => {});
 
-	expect(screen.queryByRole("radiogroup", { name: "Project" })).toBeNull();
+	expect(screen.queryAllByRole("radio")).toHaveLength(0);
 	expect(
 		screen.getByRole("button", { name: "Project: Home" }),
 	).toBeOnTheScreen();

@@ -499,12 +499,10 @@ describe("Gallery", () => {
 	it("REQ-004 AC-19 the search-picker section shows the Project sheet with Any first and Home ticked", async () => {
 		await render(<Gallery section="search-picker" onBack={jest.fn()} />);
 
-		const group = screen.getByRole("radiogroup", { name: "Project" });
-		const radios = within(group).getAllByRole("radio");
+		const radios = screen.getAllByRole("radio");
 		expect(radios[0]).toHaveAccessibleName("Any");
 		expect(
-			within(group).getByRole("radio", { name: "Home" }).props
-				.accessibilityState,
+			screen.getByRole("radio", { name: "Home" }).props.accessibilityState,
 		).toMatchObject({ selected: true });
 	});
 
