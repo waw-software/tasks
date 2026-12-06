@@ -131,7 +131,15 @@ function finalChips(
 	defaultDueDate: string | null,
 ): QuickAddChip[] {
 	if (!quickAdd) return [];
-	const input = taskInputOf(applied, text, manual, shown, true);
+	const input = taskInputOf(
+		applied,
+		text,
+		manual,
+		shown,
+		true,
+		undefined,
+		defaultDueDate,
+	);
 	if ("error" in input) return [];
 	const base =
 		applied !== null && applied.text === text

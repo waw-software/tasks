@@ -1546,3 +1546,28 @@ test("REQ-005 the default day is read at show and kept for the session", async (
 	await reply(none, 0, parseReply("Call Anna"));
 	expect(none.result.current.view.chips).toEqual([]);
 });
+
+test("REQ-005 AC-23 a typed time with the default day shows both chips Thu 26 Nov and 09:00 and saves both", async () => {
+	const s = setup(M6_CAPS, { dueDates: { defaultDueDate: () => THURSDAY } });
+	s.type("Call Anna at 9:00");
+	await reply(
+		s,
+		0,
+		parseReply("Call Anna at 9:00", {
+			title: "Call Anna",
+			dueTime: "09:00",
+			tokens: [{ kind: "time", start: 10, end: 17 }],
+		}),
+	);
+
+	expect(s.result.current.view.chips.map((chip) => chip.text)).toEqual([
+		"Thu 26 Nov",
+		"09:00",
+	]);
+	await s.submit();
+	expect(s.create.mock.calls[0]?.[0]).toStrictEqual({
+		title: "Call Anna",
+		dueDate: THURSDAY,
+		dueTime: "09:00",
+	});
+});

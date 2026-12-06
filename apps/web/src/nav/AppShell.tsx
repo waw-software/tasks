@@ -274,7 +274,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			<>
 				{host(() => setUpcomingVersion((version) => version + 1))}
 				<UpcomingScreen
-					key={`upcoming:${upcomingVersion}`}
+					refreshSignal={upcomingVersion}
 					upcoming={upcomingBridge}
 					tasks={nav.tasks}
 					narrow={narrow}

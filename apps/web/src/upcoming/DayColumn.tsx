@@ -52,6 +52,7 @@ function Card({
 	selected,
 	onPointerDown,
 	lifted,
+	offset,
 }: {
 	row: UpcomingRow;
 	onToggle(id: string, completed: boolean): void;
@@ -59,6 +60,8 @@ function Card({
 	selected: boolean;
 	onPointerDown?: (e: React.PointerEvent) => void;
 	lifted: boolean;
+	/** The lifted card follows the pointer by this much. */
+	offset: { x: number; y: number } | null;
 }): React.JSX.Element {
 	const { task, checked } = row;
 	const schedule = upcomingScheduleText(task);
@@ -78,6 +81,14 @@ function Card({
 			{...(onPointerDown && !row.pending ? { onPointerDown } : {})}
 			style={{
 				userSelect: lifted ? "none" : undefined,
+				// Off the pointer's way, so elementFromPoint finds the column below.
+				pointerEvents: lifted ? "none" : undefined,
+				transform:
+					lifted && offset !== null
+						? `translate(${offset.x}px, ${offset.y}px)`
+						: undefined,
+				position: lifted ? "relative" : undefined,
+				zIndex: lifted ? 2 : undefined,
 				boxShadow: lifted
 					? `0 0 0 2px ${theme.color["accent-text"]}`
 					: undefined,
@@ -246,6 +257,7 @@ export function DayColumn({
 							onOpen={onOpen}
 							selected={row.task.id === openId}
 							lifted={drag?.dragging === row.task.id}
+							offset={drag?.offset ?? null}
 							{...(drag
 								? {
 										onPointerDown: (e: React.PointerEvent) =>

@@ -21,6 +21,23 @@ vi.hoisted(() => {
 	Object.assign(window, { AnimationEvent: class extends Event {} });
 });
 
+// jsdom has no PointerEvent: a MouseEvent that carries the pointer fields the drag hook reads.
+vi.hoisted(() => {
+	class FakePointerEvent extends MouseEvent {
+		readonly pointerType: string;
+		readonly pointerId: number;
+		constructor(
+			type: string,
+			init: MouseEventInit & { pointerType?: string; pointerId?: number } = {},
+		) {
+			super(type, init);
+			this.pointerType = init.pointerType ?? "mouse";
+			this.pointerId = init.pointerId ?? 1;
+		}
+	}
+	Object.assign(window, { PointerEvent: FakePointerEvent });
+});
+
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
@@ -336,6 +353,47 @@ test("REQ-003 the notice Moved to Mon 30 Nov is in a polite live region", () => 
 
 	renderView(ready(), { onMove: vi.fn() });
 	expect(screen.queryByText(/^Moved to /)).toBeNull();
+});
+
+test("REQ-003 the dragged card follows the pointer and lets the column below be found", async () => {
+	const onMove = vi.fn();
+	renderView(ready(), { onMove });
+	const thursday = column("2026-11-26");
+	Object.assign(document, { elementFromPoint: () => thursday });
+	const card = within(column("2026-11-24"))
+		.getByText("Book the car service")
+		.closest<HTMLElement>('[data-part="card"]');
+	if (card === null) throw new Error("no card");
+
+	const fire = (
+		type: string,
+		x: number,
+		y: number,
+		on: Element | Document = document,
+	) =>
+		act(() => {
+			fireEvent(
+				on,
+				new PointerEvent(type, {
+					bubbles: true,
+					clientX: x,
+					clientY: y,
+					pointerType: "mouse",
+				} as PointerEventInit),
+			);
+		});
+	fire("pointerdown", 100, 100, card);
+	expect(card.style.transform).toBe("");
+	fire("pointermove", 130, 120);
+	expect(card.style.transform).toBe("translate(30px, 20px)");
+	expect(card.style.pointerEvents).toBe("none");
+	fire("pointermove", 200, 90);
+	expect(card.style.transform).toBe("translate(100px, -10px)");
+	fire("pointerup", 200, 90);
+	expect(card.style.transform).toBe("");
+	expect(onMove).toHaveBeenCalledOnce();
+	// The click that follows a drag is swallowed until the next task of the loop.
+	await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 test("the drag hint shows only when drag is on", () => {

@@ -58,6 +58,9 @@ function Harness(options: Options): React.JSX.Element {
 				/>
 			</div>
 			<div data-day={THURSDAY} data-testid="thursday" />
+			<output data-testid="offset">
+				{drag.offset === null ? "-" : `${drag.offset.x},${drag.offset.y}`}
+			</output>
 			<output data-testid="state">{`${drag.dragging ?? "-"}|${drag.over ?? "-"}`}</output>
 		</div>
 	);
@@ -91,7 +94,7 @@ function options(over: Partial<Options> = {}): Options {
 function pointer(
 	type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
 	at: { x: number; y: number },
-	over: { pointerType?: string; button?: number } = {},
+	over: { pointerType?: string; button?: number; pointerId?: number } = {},
 	on: Element | Document = document,
 ) {
 	act(() => {
@@ -103,6 +106,7 @@ function pointer(
 				clientX: at.x,
 				clientY: at.y,
 				button: over.button ?? 0,
+				pointerId: over.pointerId ?? 1,
 				...(over.pointerType !== undefined
 					? { pointerType: over.pointerType }
 					: { pointerType: "mouse" }),
@@ -255,4 +259,37 @@ test("REQ-003 a press on the checkbox never starts a drag", () => {
 	expect(state()).toBe("-|-");
 	pointer("pointerup", { x: 300, y: 100 });
 	expect(o.onDrop).not.toHaveBeenCalled();
+});
+
+test("REQ-003 the offset follows the pointer while dragging and clears at the end", () => {
+	render(<Harness {...options()} />);
+	target = screen.getByTestId("thursday");
+	const offset = () => screen.getByTestId("offset").textContent;
+
+	press();
+	pointer("pointermove", { x: 104, y: 100 });
+	expect(offset()).toBe("-");
+	pointer("pointermove", { x: 130, y: 120 });
+	expect(offset()).toBe("30,20");
+	pointer("pointermove", { x: 300, y: 90 });
+	expect(offset()).toBe("200,-10");
+	pointer("pointerup", { x: 300, y: 90 });
+	expect(offset()).toBe("-");
+});
+
+test("REQ-003 a second pointer neither drops nor ends the drag", () => {
+	const o = options();
+	render(<Harness {...o} />);
+	target = screen.getByTestId("thursday");
+
+	press();
+	pointer("pointermove", { x: 300, y: 100 });
+	expect(state()).toBe(`task-1|${THURSDAY}`);
+	pointer("pointermove", { x: 500, y: 500 }, { pointerId: 2 });
+	pointer("pointerup", { x: 300, y: 100 }, { pointerId: 2 });
+	pointer("pointercancel", { x: 300, y: 100 }, { pointerId: 2 });
+	expect(state()).toBe(`task-1|${THURSDAY}`);
+	expect(o.onDrop).not.toHaveBeenCalled();
+	pointer("pointerup", { x: 300, y: 100 });
+	expect(o.onDrop).toHaveBeenCalledExactlyOnceWith("task-1", THURSDAY);
 });

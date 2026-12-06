@@ -34,6 +34,8 @@ export type UpcomingScreenProps = {
 	onAddToDay?: (date: string) => void;
 	/** The narrow strip's pressed day: the day the add button uses. */
 	onPressedDay?: (date: string) => void;
+	/** A change of the number re-reads the week shown, in place: the page and the open task stay. */
+	refreshSignal?: number;
 };
 
 const clock: TodayClock = {
@@ -58,6 +60,7 @@ export function UpcomingScreen({
 	detail,
 	onAddToDay,
 	onPressedDay,
+	refreshSignal,
 }: UpcomingScreenProps): React.JSX.Element {
 	const detailBridge = detail?.bridge;
 	const [store, setStore] = useState<UpcomingStore | null>(null);
@@ -109,6 +112,13 @@ export function UpcomingScreen({
 			created.dispose();
 		};
 	}, [upcoming, tasks, detailBridge]);
+
+	const seenSignal = useRef(refreshSignal);
+	useEffect(() => {
+		if (seenSignal.current === refreshSignal) return;
+		seenSignal.current = refreshSignal;
+		void store?.refresh();
+	}, [refreshSignal, store]);
 
 	const subscribe = useCallback(
 		(listener: () => void) => (store ? store.subscribe(listener) : () => {}),

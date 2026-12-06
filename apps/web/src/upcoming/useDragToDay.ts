@@ -7,6 +7,8 @@ export type DragHandlers = {
 	onPointerDown(e: React.PointerEvent, id: string, from: string): void;
 	dragging: string | null;
 	over: string | null;
+	/** How far the pointer has moved since the press, while a drag runs. */
+	offset: { x: number; y: number } | null;
 };
 
 type Options = {
@@ -28,6 +30,7 @@ type Session = {
 export function useDragToDay(options: Options): DragHandlers {
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [over, setOver] = useState<string | null>(null);
+	const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
 	const latest = useRef(options);
 	latest.current = options;
 	const session = useRef<Session | null>(null);
@@ -37,6 +40,7 @@ export function useDragToDay(options: Options): DragHandlers {
 		session.current = null;
 		setDragging(null);
 		setOver(null);
+		setOffset(null);
 	}, []);
 
 	useEffect(() => stop, [stop]);
@@ -63,7 +67,7 @@ export function useDragToDay(options: Options): DragHandlers {
 			};
 			const onMove = (event: PointerEvent) => {
 				const current = session.current;
-				if (current === null) return;
+				if (current === null || event.pointerId !== current.pointerId) return;
 				if (!current.started) {
 					if (
 						Math.hypot(event.clientX - current.x, event.clientY - current.y) <
@@ -81,11 +85,15 @@ export function useDragToDay(options: Options): DragHandlers {
 					}
 					setDragging(id);
 				}
+				setOffset({
+					x: event.clientX - current.x,
+					y: event.clientY - current.y,
+				});
 				setOver(dayAt(event.clientX, event.clientY));
 			};
 			const onUp = (event: PointerEvent) => {
 				const current = session.current;
-				if (current === null) return;
+				if (current === null || event.pointerId !== current.pointerId) return;
 				const date = current.started
 					? dayAt(event.clientX, event.clientY)
 					: null;
@@ -107,7 +115,10 @@ export function useDragToDay(options: Options): DragHandlers {
 			};
 			document.addEventListener("pointermove", onMove);
 			document.addEventListener("pointerup", onUp);
-			document.addEventListener("pointercancel", stop);
+			const onCancel = (event: PointerEvent) => {
+				if (event.pointerId === session.current?.pointerId) stop();
+			};
+			document.addEventListener("pointercancel", onCancel);
 			document.addEventListener("keydown", onKey);
 
 			const target = e.currentTarget as Element;
@@ -120,7 +131,7 @@ export function useDragToDay(options: Options): DragHandlers {
 				end: () => {
 					document.removeEventListener("pointermove", onMove);
 					document.removeEventListener("pointerup", onUp);
-					document.removeEventListener("pointercancel", stop);
+					document.removeEventListener("pointercancel", onCancel);
 					document.removeEventListener("keydown", onKey);
 					try {
 						target.releasePointerCapture?.(e.pointerId);
@@ -133,5 +144,5 @@ export function useDragToDay(options: Options): DragHandlers {
 		[stop],
 	);
 
-	return { onPointerDown, dragging, over };
+	return { onPointerDown, dragging, over, offset };
 }
