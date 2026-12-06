@@ -1,6 +1,7 @@
 // Test support for the desktop connection tests: an in-memory credential store and
 // a scripted server behind a Transport.
 import type {
+	FiltersBridge,
 	HealthResponse,
 	ProjectsBridge,
 	UpcomingBridge,
@@ -69,6 +70,18 @@ export function unusedProjects(): ProjectsBridge {
 /** An upcoming bridge for tests that never call it: every call rejects. */
 export function unusedUpcoming(): UpcomingBridge {
 	return { week: () => Promise.reject(new Error("unused")) };
+}
+
+/** A filters bridge for tests that never call it: every call rejects. */
+export function unusedFilters(): FiltersBridge {
+	const unused = () => Promise.reject(new Error("unused"));
+	return {
+		search: unused,
+		list: unused,
+		tasks: unused,
+		create: unused,
+		update: unused,
+	};
 }
 
 /** Only the stored fields, detached from the caller's object, as a file would be. */

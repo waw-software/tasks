@@ -1,6 +1,6 @@
 import type { UpcomingBridge } from "@waw/api-contract/connect";
 import { describe, expect, it } from "vitest";
-import { unusedProjects } from "./connection.fakes";
+import { unusedFilters, unusedProjects } from "./connection.fakes";
 import type { IpcEventLike, IpcMainLike } from "./ipc";
 import type { DesktopConnection } from "./types";
 import { registerUpcomingHandlers } from "./upcoming-ipc";
@@ -190,6 +190,7 @@ describe("wireConnection: upcoming", () => {
 			},
 			projects: unusedProjects(),
 			upcoming,
+			filters: unusedFilters(),
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({

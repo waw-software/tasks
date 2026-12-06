@@ -9,6 +9,15 @@ import {
 	DEVICE_TOKEN_PATTERN,
 	PAIRING_TOKEN_PATTERN,
 } from "./credential-patterns.js";
+import type {
+	FilterPatch,
+	FilterSummaryView,
+	FilterTasksView,
+	FilterView,
+	NewFilterInput,
+	SearchQuery,
+	SearchView,
+} from "./filters-client.js";
 import type { HealthResponse } from "./health.js";
 import type { PairingResult } from "./pairing-client.js";
 import type {
@@ -82,7 +91,7 @@ export type ConnectError =
 	| "not-found"
 	| "conflict"
 	| "name-taken" // 409 name_taken
-	| "limit-reached" // 409 too_many_projects or too_many_sections
+	| "limit-reached" // 409 too_many_projects, too_many_sections or too_many_filters
 	| "invalid-input";
 
 export type ConnectResult<T> =
@@ -187,6 +196,17 @@ export type ProjectsBridge = {
 	removeLabel(id: string): Promise<ConnectResult<null>>;
 };
 
+/** Search and saved-filter calls bound to the active credential: no token crosses this boundary. */
+export type FiltersBridge = {
+	search(query: SearchQuery): Promise<ConnectResult<SearchView>>;
+	list(date: string): Promise<ConnectResult<FilterSummaryView[]>>;
+	tasks(id: string, date: string): Promise<ConnectResult<FilterTasksView>>;
+	create(input: NewFilterInput): Promise<ConnectResult<FilterView>>;
+	update(id: string, patch: FilterPatch): Promise<ConnectResult<FilterView>>;
+	/** P10; absent → no Delete filter in the UI. */
+	remove?(id: string): Promise<ConnectResult<null>>;
+};
+
 /** The pairing call bound to the active credential: no token crosses this boundary. */
 export type PairingBridge = { issue(): Promise<PairingResult> };
 
@@ -204,6 +224,8 @@ export type DesktopBridge = {
 	taskDetail?: TaskDetailBridge;
 	/** Absent on a preload without projects calls. */
 	projects?: ProjectsBridge;
+	/** Absent on a preload without filters. */
+	filters?: FiltersBridge;
 	/** Absent on a preload without pairing. */
 	pairing?: PairingBridge;
 	/**

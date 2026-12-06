@@ -4,6 +4,7 @@ import type {
 	ConnectError,
 	ConnectReply,
 	DesktopBridge,
+	FiltersBridge,
 	HealthResponse,
 	LimitedAck,
 	PairingBridge,
@@ -88,6 +89,8 @@ export type ClientConnection = DesktopBridge["connect"] & {
 	taskDetail: TaskDetailBridge;
 	/** Projects calls with the active credential. */
 	projects: ProjectsBridge;
+	/** Filter and search calls with the active credential. */
+	filters: FiltersBridge;
 	/** The pairing call with the active credential. */
 	pairing: PairingBridge;
 };

@@ -5,6 +5,7 @@ import {
 	type ConnectResult,
 	capabilityKey,
 	connect,
+	type FiltersBridge,
 	type HealthResponse,
 	type LimitedAck,
 	normalizeServerOrigin,
@@ -29,6 +30,13 @@ import type {
 	Transport,
 } from "./connection-types.js";
 import { currentDevice, mintDevice, revokeDevice } from "./device-api.js";
+import {
+	createFilter,
+	getFilterTasks,
+	listFilters,
+	searchTasks,
+	updateFilter,
+} from "./filters-client.js";
 import { issuePairingLink } from "./pairing-client.js";
 import {
 	createProject,
@@ -501,6 +509,39 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 				bound(
 					(request, signal, serverUrl, auth) =>
 						deleteLabel(request, signal, serverUrl, auth, id),
+					{ refuseToken: true },
+				),
+		}),
+
+		filters: Object.freeze<FiltersBridge>({
+			search: (query) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						searchTasks(request, signal, serverUrl, auth, query),
+					{ refuseToken: true },
+				),
+			list: (date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						listFilters(request, signal, serverUrl, auth, date),
+					{ refuseToken: true },
+				),
+			tasks: (id, date) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						getFilterTasks(request, signal, serverUrl, auth, id, date),
+					{ refuseToken: true },
+				),
+			create: (input) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						createFilter(request, signal, serverUrl, auth, input),
+					{ refuseToken: true },
+				),
+			update: (id, patch) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						updateFilter(request, signal, serverUrl, auth, id, patch),
 					{ refuseToken: true },
 				),
 		}),

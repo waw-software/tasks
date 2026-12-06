@@ -1,6 +1,6 @@
 import type { ProjectsBridge } from "@waw/api-contract/connect";
 import { describe, expect, it } from "vitest";
-import { unusedUpcoming } from "./connection.fakes";
+import { unusedFilters, unusedUpcoming } from "./connection.fakes";
 import type { IpcEventLike, IpcMainLike } from "./ipc";
 import { parseProjectPatch, registerProjectsHandlers } from "./projects-ipc";
 import type { DesktopConnection } from "./types";
@@ -630,6 +630,7 @@ describe("wireConnection: projects calls", () => {
 			},
 			projects,
 			upcoming: unusedUpcoming(),
+			filters: unusedFilters(),
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({

@@ -9,6 +9,7 @@ import {
 	MINTED,
 	memoryStore,
 	ORIGIN,
+	unusedFilters,
 	unusedProjects,
 	unusedUpcoming,
 } from "./connection.fakes";
@@ -723,6 +724,7 @@ describe("wireConnection: task calls", () => {
 			},
 			projects: unusedProjects(),
 			upcoming: unusedUpcoming(),
+			filters: unusedFilters(),
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({
