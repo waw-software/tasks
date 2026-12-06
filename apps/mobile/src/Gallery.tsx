@@ -22,9 +22,19 @@ import {
 	type ProjectColor,
 	theme,
 } from "@waw/design-tokens";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ConnectedShell } from "./connect/ConnectedShell";
+import {
+	type FilterEditActions,
+	FilterEditScreen,
+} from "./filters/FilterEditScreen";
+import { FilterScreen } from "./filters/FilterScreen";
+import {
+	fakeFiltersBridge,
+	manualClock,
+	THIS_WEEK_ID,
+} from "./filters/filters-fixtures";
 import { fontFamilies } from "./fonts";
 import { EditLabelSheet } from "./labels/EditLabelSheet";
 import { BrowseScreen } from "./nav/BrowseScreen";
@@ -43,6 +53,7 @@ import {
 	SEARCH_NOW,
 	SEARCH_TZ,
 	searchReadySnapshot,
+	WORK_ID,
 } from "./search/search-fixtures";
 import { DateSheet } from "./task-detail/DateSheet";
 import { DeleteTaskConfirm } from "./task-detail/DeleteTaskConfirm";
@@ -232,6 +243,8 @@ export type GallerySection =
 	| "browse"
 	| "search"
 	| "search-picker"
+	| "filter-edit"
+	| "filter-view"
 	| "inbox"
 	| "project"
 	| "archived"
@@ -265,6 +278,8 @@ const titles: Record<GallerySection, string> = {
 	browse: "Browse",
 	search: "Search",
 	"search-picker": "Search",
+	"filter-edit": "New filter",
+	"filter-view": "Browse",
 	inbox: "Inbox",
 	project: "Project",
 	archived: "Project",
@@ -443,6 +458,7 @@ function EditLabelGallery() {
 				onSaved={() => {}}
 				onDeleted={() => {}}
 				onChanged={() => {}}
+				onShowTasks={() => {}}
 				onUnauthorized={async () => {}}
 			/>
 		</>
@@ -682,6 +698,14 @@ export default function Gallery({
 		return <SearchGallery picker={section === "search-picker"} />;
 	}
 
+	if (section === "filter-edit") {
+		return <FilterEditGallery />;
+	}
+
+	if (section === "filter-view") {
+		return <FilterViewGallery />;
+	}
+
 	if (section === "navigation") {
 		return <NavigationExample header={header} />;
 	}
@@ -810,6 +834,75 @@ function SearchGallery({ picker }: { picker: boolean }) {
 					onClose={() => {}}
 				/>
 			) : null}
+		</NavFrame>
+	);
+}
+
+const FILTER_GALLERY_NAME = "This week at work";
+
+// Fixed clock: its timers never fire, so the photographed day stays 2026-11-22.
+const filtersClock = manualClock().clock;
+
+function FilterEditGallery() {
+	const [{ bridge }] = useState(() => fakeFiltersBridge());
+	const [actions] = useState<{ current: FilterEditActions | null }>(() => ({
+		current: null,
+	}));
+	useEffect(() => {
+		actions.current?.setName(FILTER_GALLERY_NAME);
+	}, [actions]);
+	return (
+		<FilterEditScreen
+			mode={{
+				kind: "new",
+				draft: { text: "", conditions: { project: WORK_ID, due: "this-week" } },
+			}}
+			filters={bridge}
+			list={navList}
+			labels={navLabels}
+			hasMcp
+			clock={filtersClock}
+			onBack={() => {}}
+			onSaved={() => {}}
+			onUnauthorized={async () => {}}
+			actions={actions}
+		/>
+	);
+}
+
+function FilterViewGallery() {
+	const [{ bridge }] = useState(() => fakeFiltersBridge());
+	return (
+		<NavFrame
+			tab="browse"
+			hasUpcoming
+			hasFilters
+			onTabChange={() => {}}
+			onAdd={() => {}}
+		>
+			<ConnectedShell
+				limited={false}
+				persisted
+				onSignOut={() => {}}
+				signOutPending={false}
+				onCheckAgain={() => {}}
+				nav
+			>
+				<FilterScreen
+					id={THIS_WEEK_ID}
+					filters={bridge}
+					tasks={{
+						setCompleted: async () => {
+							throw new Error("gallery fixture");
+						},
+					}}
+					clock={filtersClock}
+					onBack={() => {}}
+					onEdit={() => {}}
+					onChanged={() => {}}
+					onUnauthorized={async () => {}}
+				/>
+			</ConnectedShell>
 		</NavFrame>
 	);
 }
