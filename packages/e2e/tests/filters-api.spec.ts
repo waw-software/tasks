@@ -330,7 +330,7 @@ test("REQ-004 AC-19 50% and _ are literal", async () => {
 });
 
 test("REQ-004 AC-19 a subtask row, a deleted task and the tasks of a deleted or an archived project are never listed", async () => {
-	await withSetupServer(async ({ origin, setupCode }) => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
 		const auth = await claim(origin, setupCode);
 		const trip = await createTask(origin, auth, { title: "Plan trip" });
 		await createTask(origin, auth, {
@@ -341,7 +341,12 @@ test("REQ-004 AC-19 a subtask row, a deleted task and the tasks of a deleted or 
 		await remove(origin, auth, `/tasks/${deleted.id}`);
 		const old = await createProject(origin, auth, { name: "Old" });
 		await createTask(origin, auth, { title: "Plan old", projectId: old.id });
-		await remove(origin, auth, `/projects/${old.id}`);
+		// The API delete also deletes the project's tasks; only the project is marked here.
+		await runSql(
+			databaseUrl,
+			"update projects set deleted_at = now(), updated_at = now() where id = $1",
+			[old.id],
+		);
 		const shelf = await createProject(origin, auth, { name: "Shelf" });
 		await createTask(origin, auth, {
 			title: "Plan shelf",
@@ -363,6 +368,9 @@ test("REQ-004 AC-19 a subtask row, a deleted task and the tasks of a deleted or 
 		expect(text.completed?.count).toBe(0);
 		expect(openTitles(all)).toEqual(["Plan trip"]);
 		expect(all.open.count).toBe(1);
+		const inOld = await search(origin, auth, { project: old.id });
+		expect(inOld.open.count).toBe(0);
+		expect(inOld.completed?.count).toBe(0);
 	});
 });
 
