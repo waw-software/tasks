@@ -22,7 +22,7 @@ import {
 	type ProjectTasksView,
 } from "@waw/api-contract/today";
 import { Text, View } from "react-native";
-import { SearchScreen } from "../search/SearchScreen";
+import { type SearchControls, SearchScreen } from "../search/SearchScreen";
 import {
 	browseFilters,
 	fakeSearchPort,
@@ -543,6 +543,7 @@ function filtersProps() {
 	const fakeBridge = fakeFiltersBridge();
 	const openNewFilter: { current: (() => void) | null } = { current: null };
 	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
+	const searchControls: { current: SearchControls | null } = { current: null };
 	const props: MobileNavProps = {
 		...given.props,
 		projects: {
@@ -552,6 +553,7 @@ function filtersProps() {
 		} as unknown as ProjectsBridge,
 		upcoming: upcomingScreen,
 		filters: browseFilters,
+		searchControls,
 		filtersKit: {
 			bridge: fakeBridge.bridge,
 			store,
@@ -568,6 +570,7 @@ function filtersProps() {
 				clock={timers.clock}
 				onOpenTask={jest.fn()}
 				onSaveAsFilter={() => openNewFilter.current?.()}
+				controls={searchControls}
 			/>
 		),
 	};
@@ -674,4 +677,84 @@ test("REQ-004 the openToday action switches to the Today tab", async () => {
 
 	expect(back).toBe(true);
 	expect(screen.getByLabelText("Search tasks").props.value).toBe("rent");
+});
+
+/** Calls a nav action inside act, as a dev link does. */
+async function run<T>(call: () => T): Promise<T> {
+	let result: T | undefined;
+	await act(async () => {
+		result = call();
+	});
+	return result as T;
+}
+
+test("label-show-tasks: the first call opens Edit label, the second presses Show tasks", async () => {
+	const given = filtersProps();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	const nav = () => given.actions.current;
+
+	expect(await run(() => nav()?.showLabelTasks("nosuch"))).toBe(false);
+	expect(screen.queryByText("Edit label")).toBeNull();
+	expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+
+	expect(await run(() => nav()?.showLabelTasks("money"))).toBe(true);
+
+	expect(screen.getByText("Edit label")).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Browse" })).toBeSelected();
+	expect(screen.queryByLabelText("Search tasks")).toBeNull();
+
+	expect(await run(() => nav()?.showLabelTasks("money"))).toBe(true);
+
+	expect(screen.getByRole("button", { name: "Search" })).toBeSelected();
+	expect(
+		screen.getByRole("button", { name: "Label: @money" }),
+	).toBeOnTheScreen();
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("");
+	expect(screen.queryByText("Edit label")).toBeNull();
+});
+
+test("the search actions are no-target off the Search tab and with no sheet open", async () => {
+	const given = filtersProps();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	const nav = () => given.actions.current;
+
+	expect(await run(() => nav()?.tapChip("project"))).toBe(false);
+	expect(await run(() => nav()?.pickOption("Home"))).toBe(false);
+
+	expect(await run(() => nav()?.openSearch())).toBe(true);
+
+	expect(await run(() => nav()?.pickOption("Home"))).toBe(false);
+	expect(screen.getByRole("button", { name: "Project" })).toBeOnTheScreen();
+
+	expect(await run(() => nav()?.tapChip("project"))).toBe(true);
+	expect(await run(() => nav()?.pickOption("Home"))).toBe(true);
+
+	expect(
+		screen.getByRole("button", { name: "Project: Home" }),
+	).toBeOnTheScreen();
+});
+
+test("REQ-010 AC-34 without the filters kit every filters action returns false", async () => {
+	const given = fakes();
+	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
+	await render(<MobileNav {...given.props} actions={actions} />);
+	await act(async () => {});
+	const nav = () => actions.current;
+
+	expect(await run(() => nav()?.openSearch())).toBe(false);
+	expect(await run(() => nav()?.searchText("rent"))).toBe(false);
+	expect(await run(() => nav()?.tapChip("project"))).toBe(false);
+	expect(await run(() => nav()?.pickOption("Home"))).toBe(false);
+	expect(await run(() => nav()?.saveAsFilter("Rent"))).toBe(false);
+	expect(await run(() => nav()?.openFilter("Priority 1"))).toBe(false);
+	expect(await run(() => nav()?.editFilterOpen())).toBe(false);
+	expect(await run(() => nav()?.editFilterSave(null))).toBe(false);
+	expect(await run(() => nav()?.showLabelTasks("money"))).toBe(false);
+	expect(await run(() => nav()?.sheetState())).toBeNull();
+	expect(await run(() => nav()?.searchState())).toBeNull();
+	expect(screen.getByTestId("today")).toBeOnTheScreen();
 });
