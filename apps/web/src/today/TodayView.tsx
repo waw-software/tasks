@@ -25,6 +25,8 @@ export type TodayViewProps = {
 	projectMarkers?: boolean;
 	/** With it, the all-done card offers Plan the week. */
 	onPlanWeek?: () => void;
+	/** With it, the header has a Search field; Enter with a text calls it. */
+	onSearch?: (text: string) => void;
 };
 
 const LOADING = "Loading…";
@@ -394,6 +396,67 @@ function Content(props: ContentProps): React.JSX.Element {
 	);
 }
 
+const SEARCH_PATH = "M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4-4";
+
+function SearchField({
+	onSearch,
+}: {
+	onSearch: (text: string) => void;
+}): React.JSX.Element {
+	const [text, setText] = useState("");
+	return (
+		<label
+			style={{
+				boxSizing: "border-box",
+				display: "flex",
+				alignItems: "center",
+				gap: theme.space.sidebarChipGap,
+				minHeight: theme.size.touchTarget,
+				paddingInline: theme.space.sidebarInline,
+				border: `${theme.size.controlBorder}px solid ${theme.color["border-strong"]}`,
+				borderRadius: theme.radius.input,
+				background: theme.color.bg,
+				color: theme.color.muted,
+			}}
+		>
+			<svg
+				aria-hidden="true"
+				focusable="false"
+				width={theme.size.navIcon}
+				height={theme.size.navIcon}
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth={1.8}
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			>
+				<path d={SEARCH_PATH} />
+			</svg>
+			<input
+				type="search"
+				aria-label="Search tasks"
+				placeholder="Search"
+				value={text}
+				onChange={(event) => setText(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Enter" && text.trim() !== "") onSearch(text);
+				}}
+				style={{
+					flex: 1,
+					minWidth: 0,
+					border: "none",
+					outline: "none",
+					background: "transparent",
+					color: theme.color.ink,
+					font: "inherit",
+					fontSize: theme.type.bodyMin,
+				}}
+			/>
+		</label>
+	);
+}
+
 export function TodayView(props: TodayViewProps): React.JSX.Element {
 	const [leaving, onLeft] = useLeavingRow(props.snapshot, props.showCompleted);
 	return (
@@ -408,15 +471,25 @@ export function TodayView(props: TodayViewProps): React.JSX.Element {
 				fontFamily: `${theme.font.body}, system-ui, sans-serif`,
 			}}
 		>
-			<h2
+			<div
 				style={{
-					margin: 0,
-					fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
-					fontSize: theme.type.screen,
+					display: "flex",
+					alignItems: "center",
+					justifyContent: "space-between",
+					gap: theme.space.sidebarGroupGap,
 				}}
 			>
-				Today
-			</h2>
+				<h2
+					style={{
+						margin: 0,
+						fontFamily: `"${theme.font.heading}", system-ui, sans-serif`,
+						fontSize: theme.type.screen,
+					}}
+				>
+					Today
+				</h2>
+				{props.onSearch ? <SearchField onSearch={props.onSearch} /> : null}
+			</div>
 			<Content {...props} leaving={leaving} onLeft={onLeft} />
 		</section>
 	);

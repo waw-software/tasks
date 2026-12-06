@@ -47,6 +47,8 @@ export type TodayScreenProps = {
 	projectMarkers?: boolean;
 	/** With it, the all-done card offers Plan the week. */
 	onPlanWeek?: () => void;
+	/** With it, the header shows a Search field. */
+	onSearch?: (text: string) => void;
 };
 
 export type QuickAddHostProps = {
@@ -118,6 +120,7 @@ export function TodayScreen({
 	move,
 	projectMarkers,
 	onPlanWeek,
+	onSearch,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -164,6 +167,7 @@ export function TodayScreen({
 			onRetry={refresh}
 			{...(projectMarkers ? { projectMarkers } : {})}
 			{...(onPlanWeek ? { onPlanWeek } : {})}
+			{...(onSearch ? { onSearch } : {})}
 			{...(detail ? { onOpen: setOpenId, openId } : {})}
 		/>
 	);
