@@ -126,3 +126,20 @@ test("a short or a vertical release does not page", async () => {
 	expect(props.onNextWeek).not.toHaveBeenCalled();
 	expect(props.onPreviousWeek).not.toHaveBeenCalled();
 });
+
+test("REQ-004 AC-18 a swipe that starts on a day button pages the week", async () => {
+	const props = await renderStrip(firstPage);
+	const strip = screen.getByTestId("week-strip");
+	const capture = (strip.props as Record<string, unknown>)
+		.onMoveShouldSetResponderCapture as
+		| ((event: unknown) => boolean)
+		| undefined;
+
+	// A tap's small move stays with the button; a horizontal move is taken from it.
+	expect(capture?.(touchEvent(200, 40, 195, 40, true, 5))).toBe(false);
+	expect(capture?.(touchEvent(200, 40, 140, 42, true, 6))).toBe(true);
+
+	await drag([200, 40], [140, 42]);
+
+	expect(props.onNextWeek).toHaveBeenCalledTimes(1);
+});

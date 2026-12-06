@@ -5,7 +5,7 @@ import {
 	type UpcomingSnapshot,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, SectionList, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
 import { Banner } from "../ui/Banner";
@@ -40,6 +40,11 @@ type DayList = SectionList<UpcomingDayRows["rows"][number], DaySection>;
 /** What the list reports about the rows and headers on the screen. */
 type Viewable = { viewableItems: readonly { section?: unknown }[] };
 
+/** What the list reports when a jump lands on a row it has not measured. */
+type ScrollFailure = { index: number; averageItemLength: number };
+// The wait for the layout of the rows the first scroll brought in.
+const RETRY_JUMP_MS = 50;
+
 const dayTitle = ({ day, rows }: UpcomingDayRows): string => {
 	const notes = [
 		...(day.note !== null ? [day.note] : []),
@@ -57,10 +62,12 @@ function Content({
 	pressed,
 	list,
 	onViewable,
+	onScrollFailed,
 }: UpcomingViewProps & {
 	pressed: string | null;
 	list: React.RefObject<DayList | null>;
 	onViewable(info: Viewable): void;
+	onScrollFailed(info: ScrollFailure): void;
 }): React.JSX.Element {
 	const retry = { label: RETRY, onPress: onRetry };
 	if (
@@ -89,10 +96,14 @@ function Content({
 			<SectionList
 				ref={list}
 				sections={sections}
-				keyExtractor={(row) => row.task.id}
+				// The list also asks for the key of a section, for a visible header or footer.
+				keyExtractor={(item) =>
+					"task" in item ? item.task.id : `day:${(item as DaySection).date}`
+				}
 				extraData={pressed}
 				initialNumToRender={DRAWN_AT_ONCE}
 				onViewableItemsChanged={onViewable}
+				onScrollToIndexFailed={onScrollFailed}
 				stickySectionHeadersEnabled={false}
 				renderSectionHeader={({ section }) => (
 					<Text accessibilityRole="header" style={styles.dayHeader}>
@@ -154,14 +165,39 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 	const list = useRef<DayList>(null);
 	const open = page.days.filter((day) => day.state === "open");
 
+	const target = useRef(0);
+	const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(
+		() => () => {
+			if (retry.current !== null) clearTimeout(retry.current);
+		},
+		[],
+	);
+	const jump = useCallback(
+		() =>
+			list.current?.scrollToLocation({
+				sectionIndex: target.current,
+				itemIndex: 0,
+				viewPosition: 0,
+			}),
+		[],
+	);
 	const pressDay = (date: string) => {
 		setChosen(date);
-		list.current?.scrollToLocation({
-			sectionIndex: open.findIndex((day) => day.date === date),
-			itemIndex: 0,
-			viewPosition: 0,
-		});
+		target.current = open.findIndex((day) => day.date === date);
+		jump();
 	};
+	// A row that is not measured yet: scroll toward it, then jump once the rows around it have a layout.
+	const onScrollFailed = useCallback(
+		({ index, averageItemLength }: ScrollFailure) => {
+			list.current
+				?.getScrollResponder()
+				?.scrollTo({ y: averageItemLength * index, animated: false });
+			if (retry.current !== null) clearTimeout(retry.current);
+			retry.current = setTimeout(jump, RETRY_JUMP_MS);
+		},
+		[jump],
+	);
 	// The list wants one callback for its whole life.
 	const onViewable = useCallback(({ viewableItems }: Viewable) => {
 		const section = viewableItems[0]?.section as DaySection | undefined;
@@ -212,6 +248,7 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 				pressed={pressed}
 				list={list}
 				onViewable={onViewable}
+				onScrollFailed={onScrollFailed}
 			/>
 		</View>
 	);

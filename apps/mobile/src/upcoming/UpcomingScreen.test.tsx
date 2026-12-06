@@ -520,3 +520,112 @@ test("REQ-004 an unauthorized toggle calls onUnauthorized", async () => {
 	expect(onUnauthorized).toHaveBeenCalledTimes(1);
 	expect(screen.queryByRole("checkbox")).toBeNull();
 });
+
+type RenderedList = {
+	props: { onScrollToIndexFailed?: (info: ScrollFailure) => void };
+	_wrapperListRef: {
+		_onViewableItemsChanged(info: {
+			viewableItems: unknown[];
+			changed: unknown[];
+		}): void;
+	};
+};
+type ScrollFailure = {
+	index: number;
+	highestMeasuredFrameIndex: number;
+	averageItemLength: number;
+};
+
+/** The SectionList instance the screen renders, read as it renders. */
+function captureList() {
+	const found: { list: RenderedList | null } = { list: null };
+	const render = SectionList.prototype.render;
+	jest.spyOn(SectionList.prototype, "render").mockImplementation(function (
+		this: SectionList<unknown>,
+	) {
+		found.list = this as unknown as RenderedList;
+		return render.call(this);
+	});
+	return () => {
+		if (found.list === null) throw new Error("the SectionList did not render");
+		return found.list;
+	};
+}
+
+test("REQ-004 AC-18 a visible empty day's header presses its day without crashing", async () => {
+	const list = captureList();
+	await mount(fakes());
+
+	// The list's own conversion of a visible header: the item is the section, at flat index 7
+	// (Monday: header, 2 rows, footer; Tuesday: header, 1 row, footer; Wednesday's header).
+	const wednesday = (
+		list().props as unknown as {
+			sections: { date: string }[];
+		}
+	).sections[2];
+	await act(async () => {
+		list()._wrapperListRef._onViewableItemsChanged({
+			viewableItems: [
+				{ item: wednesday, index: 7, key: "x", isViewable: true },
+			],
+			changed: [],
+		});
+	});
+
+	expect(
+		screen.getByRole("button", { name: "Wednesday 25 November" }),
+	).toBeSelected();
+});
+
+test("REQ-004 AC-18 tapping a day beyond the rendered rows still scrolls to it", async () => {
+	const scrollTo = jest.fn();
+	jest
+		.spyOn(SectionList.prototype, "getScrollResponder")
+		.mockReturnValue({ scrollTo } as never);
+	const scrollToLocation = jest
+		.spyOn(SectionList.prototype, "scrollToLocation")
+		.mockImplementation(() => {});
+	const list = captureList();
+	const given = fakes();
+	const crowded: UpcomingView = {
+		...upcomingWeek,
+		days: upcomingWeek.days.map((day, index) =>
+			index === 0
+				? {
+						...day,
+						count: 70,
+						tasks: Array.from({ length: 70 }, (_, n) =>
+							upcomingTask({
+								id: `00000000-0000-4000-8000-00000000${String(n).padStart(4, "0")}`,
+								title: `Crowded ${n}`,
+								dueDate: "2026-11-23",
+							}),
+						),
+					}
+				: day,
+		),
+	};
+	given.answers.week = () => ({ ok: true, value: crowded });
+	await mount(given);
+
+	await fireEvent.press(
+		screen.getByRole("button", { name: "Thursday 26 November" }),
+	);
+	expect(scrollToLocation).toHaveBeenCalledTimes(1);
+	await act(async () => {
+		list().props.onScrollToIndexFailed?.({
+			index: 80,
+			highestMeasuredFrameIndex: 40,
+			averageItemLength: 50,
+		});
+	});
+
+	expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ y: 4000 }));
+	await act(async () => {
+		jest.advanceTimersByTime(100);
+	});
+	expect(scrollToLocation).toHaveBeenCalledTimes(2);
+	expect(scrollToLocation).toHaveBeenLastCalledWith(
+		expect.objectContaining({ sectionIndex: 3, itemIndex: 0 }),
+	);
+});

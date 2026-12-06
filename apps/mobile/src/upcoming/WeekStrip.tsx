@@ -23,11 +23,12 @@ export function WeekStrip({
 }: WeekStripProps): React.JSX.Element {
 	const latest = useRef({ onPreviousWeek, onNextWeek });
 	latest.current = { onPreviousWeek, onNextWeek };
-	// A day button is deeper and takes a tap first; a swipe that starts on one moves up here.
+	// A day button is deeper and takes a tap first.
 	const responder = useRef(
 		PanResponder.create({
 			onStartShouldSetPanResponder: () => true,
-			onMoveShouldSetPanResponder: (_event, gesture) =>
+			// Captured: a horizontal move on a day button is taken from the button; a tap stays its own.
+			onMoveShouldSetPanResponderCapture: (_event, gesture) =>
 				swipeStep(gesture.dx, gesture.dy) !== 0,
 			onPanResponderRelease: (_event, gesture) => {
 				const step = swipeStep(gesture.dx, gesture.dy);
