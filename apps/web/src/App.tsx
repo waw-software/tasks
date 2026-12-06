@@ -1,6 +1,7 @@
 import type { SetupClaimResponse } from "@waw/api-contract";
 import type {
 	DesktopBridge,
+	FiltersBridge,
 	PairingBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
@@ -9,9 +10,12 @@ import type {
 } from "@waw/api-contract/connect";
 import {
 	breadcrumbText,
+	type ChipKind,
 	type LabelCountView,
 	type ManualFields,
 	quickAddHint,
+	type SearchDraft,
+	type SearchSnapshot,
 	type TodayData,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
@@ -57,6 +61,12 @@ import {
 } from "./quick-add/quick-add-fixtures.ts";
 import type { QuickAddRequests } from "./quick-add/useQuickAdd.ts";
 import { Setup } from "./Setup.tsx";
+import {
+	galleryFilters,
+	readySearch,
+	rentDraft,
+	searchReply,
+} from "./search/search-fixtures.ts";
 import { DeleteTaskDialog } from "./task-detail/DeleteTaskDialog.tsx";
 import { LabelPicker } from "./task-detail/LabelPicker.tsx";
 import { RepeatPicker } from "./task-detail/RepeatPicker.tsx";
@@ -188,11 +198,17 @@ function NavGallery({
 	menuOpen,
 	initialMoveTaskId,
 	initialPanel,
+	search,
 }: {
 	route?: Route;
 	menuOpen?: boolean;
 	initialMoveTaskId?: string;
 	initialPanel?: ShellPanel;
+	search?: {
+		draft: SearchDraft;
+		picker?: ChipKind;
+		snapshot?: SearchSnapshot;
+	};
 }) {
 	const [tasks] = useState<TasksBridge>(() => ({
 		today: async () => ({ ok: true, value: { ...projectsData } }),
@@ -245,6 +261,13 @@ function NavGallery({
 	const [upcoming] = useState<UpcomingBridge>(() => ({
 		week: async (query) => ({ ok: true, value: weekReply(query) }),
 	}));
+	const [filters] = useState<FiltersBridge>(() => ({
+		search: async (query) => ({ ok: true, value: searchReply(query) }),
+		list: async () => ({ ok: true, value: galleryFilters }),
+		tasks: () => never(),
+		create: () => never(),
+		update: () => never(),
+	}));
 	return (
 		<AppShell
 			host="home-server"
@@ -256,14 +279,15 @@ function NavGallery({
 			quickAdd={{ requests, open: () => {} }}
 			pairing={pairing}
 			upcoming={upcoming}
+			filters={filters}
 			onUnauthorized={async () => {}}
 			onSignOut={() => {}}
 			signOutPending={false}
 			limited={false}
 			onCheckAgain={() => {}}
-			{...(initialPanel
+			{...(initialPanel ? { initialPanel } : {})}
+			{...(initialPanel || search
 				? {
-						initialPanel,
 						panelSeed: {
 							list: galleryProjectList,
 							labels: galleryLabels,
@@ -273,6 +297,7 @@ function NavGallery({
 			{...(route ? { route } : {})}
 			{...(menuOpen ? { initialStatusMenuOpen: true } : {})}
 			{...(initialMoveTaskId ? { initialMoveTaskId } : {})}
+			{...(search ? { initialSearch: search } : {})}
 		/>
 	);
 }
@@ -749,6 +774,31 @@ export default function App() {
 	if (galleryEnabled && hash === "#/gallery/archived") {
 		return (
 			<NavGallery key={hash} route={{ name: "project", id: PROJECT_IDS.old }} />
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/search") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "search" }}
+				search={{ draft: rentDraft, snapshot: readySearch() }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/search-idle") {
+		return <NavGallery key={hash} route={{ name: "search" }} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/search-picker") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "search" }}
+				search={{
+					draft: rentDraft,
+					picker: "project",
+					snapshot: readySearch(),
+				}}
+			/>
 		);
 	}
 	if (galleryEnabled && hash === "#/gallery/move-picker") {

@@ -3,6 +3,7 @@ import {
 	type ConnectionView,
 	type ConnectResult,
 	capabilitiesFromHealth,
+	type FiltersBridge,
 	type HealthResponse,
 	needsServerUpdate,
 	type PairingBridge,
@@ -21,6 +22,7 @@ import { PairPhoneDialog } from "../pair/PairPhoneDialog.tsx";
 import { pairingClock, usePairing } from "../pair/usePairing.ts";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
 import {
+	createBrowserFiltersPort,
 	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
@@ -32,9 +34,11 @@ import { Button } from "../ui/Button.tsx";
 import { ConnectView } from "./ConnectView.tsx";
 import { DesktopConnectView } from "./DesktopConnectView.tsx";
 import {
+	createDesktopFiltersAdapter,
 	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
 	createDesktopUpcomingAdapter,
+	findDesktopFilters,
 	findDesktopProjects,
 	findDesktopTaskDetail,
 	findDesktopUpcoming,
@@ -223,6 +227,16 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 		}
 		const found = findDesktopUpcoming(window as { wawDesktop?: unknown });
 		return found ? createDesktopUpcomingAdapter(found) : null;
+	});
+	const [filters] = useState<FiltersBridge | null>(() => {
+		if ("origin" in props) {
+			return createBrowserFiltersPort(
+				(url, init) => window.fetch(url, init),
+				props.origin,
+			);
+		}
+		const found = findDesktopFilters(window as { wawDesktop?: unknown });
+		return found ? createDesktopFiltersAdapter(found) : null;
 	});
 	const detail = useMemo(
 		() =>
@@ -456,6 +470,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 						}
 						pairing={pair ? pairingPort : null}
 						upcoming={upcoming}
+						filters={filters}
 						onUnauthorized={checkAgain}
 						onSignOut={() =>
 							signOut(screen.limited, screen.health, screen.serverUrl)
