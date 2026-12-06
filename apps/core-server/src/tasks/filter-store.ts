@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
 	checkConditions,
 	checkProjectName,
+	DEVICE_TOKEN_ID_PATTERN,
 	FILTERS_MAX,
 	type Filter,
 	type FilterConditions,
@@ -17,6 +18,8 @@ import type { AppTx } from "./labels-store.ts";
 
 // Serializes the creation and the update of filters: the cap and the conflict check depend on it.
 export const FILTERS_LOCK_KEY = 72_026_209;
+
+const UUID = new RegExp(DEVICE_TOKEN_ID_PATTERN);
 
 export type FilterRefusal = {
 	refused: "not-found" | "name-taken" | "too-many" | "conflict";
@@ -94,7 +97,7 @@ function toFilter(row: FilterRow): Filter {
 	const labelKey = stored.label;
 
 	let project: Filter["project"] = null;
-	if (typeof projectKey === "string" && projectKey !== "inbox") {
+	if (typeof projectKey === "string" && UUID.test(projectKey)) {
 		if (row.projectId === null || row.projectDeletedAt !== null) {
 			project = { state: "deleted", id: projectKey };
 		} else {
@@ -108,7 +111,7 @@ function toFilter(row: FilterRow): Filter {
 	}
 
 	let label: Filter["label"] = null;
-	if (typeof labelKey === "string") {
+	if (typeof labelKey === "string" && UUID.test(labelKey)) {
 		label =
 			row.labelId === null
 				? { state: "deleted", id: labelKey }
