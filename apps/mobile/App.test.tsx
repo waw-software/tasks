@@ -99,6 +99,13 @@ jest.mock("./src/connect/startup", () => ({
 				list: async () => ({ ok: false, error: "unreachable" }),
 				inbox: async () => ({ ok: false, error: "unreachable" }),
 			},
+			filters: {
+				search: async () => ({ ok: false, error: "unreachable" }),
+				list: async () => ({ ok: false, error: "unreachable" }),
+				tasks: async () => ({ ok: false, error: "unreachable" }),
+				create: async () => ({ ok: false, error: "unreachable" }),
+				update: async () => ({ ok: false, error: "unreachable" }),
+			},
 			taskDetail: {
 				get: (id: string, date: string) => mockDetailGet(id, date),
 				update: async () => ({ ok: false, error: "unreachable" }),
@@ -278,6 +285,21 @@ describe("App", () => {
 		expect(galleryRoute(`${base}/browse`)).toBe("browse");
 		expect(galleryRoute(`${base}/inbox`)).toBe("inbox");
 		expect(galleryRoute(`${base}/today`)).toBe("today");
+	});
+
+	it("REQ-004 galleryRoute maps search and search-picker", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/search`)).toBe("search");
+		expect(galleryRoute(`${base}/search-picker`)).toBe("search-picker");
+		for (const url of [
+			`${base}/searchx`,
+			`${base}/search/more`,
+			`${base}/search-pickers`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/search",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
 	});
 
 	it("REQ-004 the gallery link /--/gallery/upcoming opens the Upcoming gallery", () => {

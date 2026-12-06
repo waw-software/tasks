@@ -475,6 +475,52 @@ describe("Gallery", () => {
 		expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
 	});
 
+	it("REQ-004 AC-19 the search section shows rent, Project: Home, 2 open tasks, Completed and Done on 1 Oct · Home", async () => {
+		await render(<Gallery section="search" onBack={jest.fn()} />);
+
+		expect(screen.getByDisplayValue("rent")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Project: Home" }),
+		).toBeOnTheScreen();
+		expect(screen.getByText("2 open tasks")).toBeOnTheScreen();
+		expect(screen.getByText("Completed")).toBeOnTheScreen();
+		expect(screen.getByText("Done on 1 Oct · Home")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Save as filter" }),
+		).toBeOnTheScreen();
+		for (const name of ["Today", "Upcoming", "Browse"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(
+			screen.getByRole("button", { name: "Search" }).props.accessibilityState,
+		).toMatchObject({ selected: true });
+	});
+
+	it("REQ-004 AC-19 the search-picker section shows the Project sheet with Any first and Home ticked", async () => {
+		await render(<Gallery section="search-picker" onBack={jest.fn()} />);
+
+		const group = screen.getByRole("radiogroup", { name: "Project" });
+		const radios = within(group).getAllByRole("radio");
+		expect(radios[0]).toHaveAccessibleName("Any");
+		expect(
+			within(group).getByRole("radio", { name: "Home" }).props
+				.accessibilityState,
+		).toMatchObject({ selected: true });
+	});
+
+	it("REQ-004 AC-20 the browse section shows FILTERS Priority 1 3 and This week at work 5 under four tabs", async () => {
+		await render(<Gallery section="browse" onBack={jest.fn()} />);
+
+		for (const name of ["Today", "Upcoming", "Search", "Browse"]) {
+			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+		}
+		expect(screen.getByText("FILTERS")).toBeOnTheScreen();
+		expect(screen.getByText("Priority 1")).toBeOnTheScreen();
+		expect(screen.getByText("3")).toBeOnTheScreen();
+		expect(screen.getByText("This week at work")).toBeOnTheScreen();
+		expect(screen.getByText("5")).toBeOnTheScreen();
+	});
+
 	it("REQ-002 AC-06 the inbox section shows 3 to sort and No date", async () => {
 		await render(<Gallery section="inbox" onBack={jest.fn()} />);
 

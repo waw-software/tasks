@@ -6,14 +6,30 @@ import type {
 	ProjectsBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
-import type { InboxView, ProjectTasksView } from "@waw/api-contract/today";
+import {
+	createSearchStore,
+	type InboxView,
+	type ProjectTasksView,
+} from "@waw/api-contract/today";
 import { Text, View } from "react-native";
+import { SearchScreen } from "../search/SearchScreen";
+import {
+	browseFilters,
+	fakeSearchPort,
+	manualClock,
+	rentResult,
+} from "../search/search-fixtures";
 import {
 	archivedTasksFixture,
 	homeRef,
 	homeTasksFixture,
 } from "../task-detail/task-detail-fixtures";
-import { inboxData, navSnapshot } from "../today/today-fixtures";
+import {
+	inboxData,
+	navLabels,
+	navList,
+	navSnapshot,
+} from "../today/today-fixtures";
 import { MobileNav, type MobileNavProps, navTabs } from "./MobileNav";
 
 type Nav = MobileNavProps["nav"];
@@ -82,7 +98,11 @@ function tabNames() {
 		.getAllByRole("button")
 		.map((node) => node.props.accessibilityLabel)
 		.filter(
-			(name) => name === "Today" || name === "Upcoming" || name === "Browse",
+			(name) =>
+				name === "Today" ||
+				name === "Upcoming" ||
+				name === "Search" ||
+				name === "Browse",
 		);
 }
 
@@ -102,7 +122,7 @@ async function renderWithUpcoming() {
 test("REQ-004 AC-20 the tab bar has Today, Upcoming, Browse with upcoming", async () => {
 	await renderWithUpcoming();
 
-	expect(navTabs(true)).toEqual(["today", "upcoming", "browse"]);
+	expect(navTabs(true, false)).toEqual(["today", "upcoming", "browse"]);
 	expect(tabNames()).toEqual(["Today", "Upcoming", "Browse"]);
 	expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
 	expect(screen.getByTestId("today")).toBeOnTheScreen();
@@ -160,7 +180,7 @@ test("REQ-004 AC-18 the Upcoming tab is not inside a ScrollView; Today still is"
 test("REQ-010 AC-34 without upcoming the tab bar has Today and Browse", async () => {
 	await renderNav();
 
-	expect(navTabs(false)).toEqual(["today", "browse"]);
+	expect(navTabs(false, false)).toEqual(["today", "browse"]);
 	expect(tabNames()).toEqual(["Today", "Browse"]);
 	for (const other of ["Upcoming", "Search"]) {
 		expect(screen.queryByRole("button", { name: other })).toBeNull();
@@ -367,4 +387,88 @@ test("REQ-004 Today stays mounted under Browse", async () => {
 	await press("Today");
 
 	expect(screen.getByTestId("today")).toBeOnTheScreen();
+});
+
+const searchScreen = <View testID="search" />;
+
+test("REQ-004 AC-20 the tab bar has Today, Upcoming, Search, Browse with filters", async () => {
+	const given = fakes();
+	const props: MobileNavProps = {
+		...given.props,
+		upcoming: upcomingScreen,
+		search: searchScreen,
+		filters: browseFilters,
+	};
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
+
+	expect(navTabs(true, true)).toEqual([
+		"today",
+		"upcoming",
+		"search",
+		"browse",
+	]);
+	expect(tabNames()).toEqual(["Today", "Upcoming", "Search", "Browse"]);
+
+	await press("Search");
+
+	expect(screen.getByTestId("search")).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Search" })).toBeSelected();
+	expect(addButton()).toBeOnTheScreen();
+
+	await press("Browse");
+
+	expect(screen.getByText("Priority 1")).toBeOnTheScreen();
+	expect(screen.getByText("This week at work")).toBeOnTheScreen();
+});
+
+test("REQ-010 AC-34 without filters the tab bar is Today, Upcoming, Browse", async () => {
+	const given = fakes();
+	const props: MobileNavProps = { ...given.props, upcoming: upcomingScreen };
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
+
+	expect(tabNames()).toEqual(["Today", "Upcoming", "Browse"]);
+	expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+
+	await press("Browse");
+
+	expect(screen.queryByText("Filters")).toBeNull();
+	expect(screen.queryByRole("header", { name: "Filters" })).toBeNull();
+});
+
+test("REQ-004 the search text and chips survive a tab change", async () => {
+	const store = createSearchStore(
+		fakeSearchPort({ ok: true, value: rentResult }).port,
+		manualClock().clock,
+	);
+	const given = fakes();
+	const props: MobileNavProps = {
+		...given.props,
+		upcoming: upcomingScreen,
+		filters: browseFilters,
+		search: (
+			<SearchScreen
+				store={store}
+				list={navList}
+				labels={navLabels}
+				clock={manualClock().clock}
+				onOpenTask={jest.fn()}
+			/>
+		),
+	};
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
+	await press("Search");
+
+	await fireEvent.changeText(screen.getByLabelText("Search tasks"), "rent");
+	await press("Project");
+	await press("Home");
+	await press("Today");
+	await press("Search");
+
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("rent");
+	expect(
+		screen.getByRole("button", { name: "Project: Home" }),
+	).toBeOnTheScreen();
 });

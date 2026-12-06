@@ -1,0 +1,182 @@
+// First, so the probe wraps react-native before anything below loads it.
+import "../test-support/react-native-reads";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import {
+	createSearchStore,
+	SAVE_HINT_TEXT,
+	SEARCH_IDLE_TEXT,
+} from "@waw/api-contract/today";
+import { navLabels, navList } from "../today/today-fixtures";
+import { SearchScreen } from "./SearchScreen";
+import {
+	fakeSearchPort,
+	HOME_ID,
+	manualClock,
+	noMatchResult,
+	PAY_RENT_ID,
+	RENEW_ID,
+	SEARCH_NOW,
+} from "./search-fixtures";
+
+type Setup = {
+	fake: ReturnType<typeof fakeSearchPort>;
+	fire(): void;
+	onOpenTask: jest.Mock;
+	onSaveAsFilter: jest.Mock;
+};
+
+async function setup(fake = fakeSearchPort()): Promise<Setup> {
+	const { clock, fire } = manualClock(SEARCH_NOW);
+	const store = createSearchStore(fake.port, clock, { debounceMs: 250 });
+	const onOpenTask = jest.fn();
+	const onSaveAsFilter = jest.fn();
+	await render(
+		<SearchScreen
+			store={store}
+			list={navList}
+			labels={navLabels}
+			clock={clock}
+			onOpenTask={onOpenTask}
+			onSaveAsFilter={onSaveAsFilter}
+		/>,
+	);
+	return { fake, fire, onOpenTask, onSaveAsFilter };
+}
+
+async function search(s: Setup, text: string): Promise<void> {
+	await fireEvent.changeText(screen.getByLabelText("Search tasks"), text);
+	await act(async () => {
+		s.fire();
+	});
+	await act(async () => {});
+}
+
+test("REQ-004 the idle line", async () => {
+	const s = await setup();
+
+	expect(screen.getByText(SEARCH_IDLE_TEXT)).toBeOnTheScreen();
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("");
+	for (const name of ["Project", "Priority", "Label", "Date"]) {
+		expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+	}
+	expect(s.fake.queries).toEqual([]);
+	expect(screen.queryByText(SAVE_HINT_TEXT)).toBeNull();
+	expect(screen.queryByRole("button", { name: "Save as filter" })).toBeNull();
+});
+
+test("REQ-004 AC-19 open and completed groups with Done on 1 Oct · Home", async () => {
+	const s = await setup();
+
+	await search(s, "rent");
+
+	expect(s.fake.queries[0]).toEqual({
+		conditions: { text: "rent" },
+		date: "2026-11-22",
+	});
+	expect(screen.getByText("2 open tasks")).toBeOnTheScreen();
+	expect(
+		screen.getByRole("button", { name: "Renew the rental insurance" }),
+	).toBeOnTheScreen();
+	expect(screen.getByText("Completed")).toBeOnTheScreen();
+	expect(screen.getByText(/Done on 1 Oct · Home/)).toBeOnTheScreen();
+	expect(screen.getByText(/Today 09:00/)).toBeOnTheScreen();
+	expect(screen.getByText(/Thu 10 Dec/)).toBeOnTheScreen();
+
+	const checkboxes = screen.getAllByRole("checkbox", { name: "Pay rent" });
+	expect(checkboxes).toHaveLength(2);
+	expect(checkboxes[0]?.props.accessibilityState).toMatchObject({
+		checked: false,
+	});
+	expect(checkboxes[1]?.props.accessibilityState).toMatchObject({
+		checked: true,
+	});
+
+	expect(screen.getByText(SAVE_HINT_TEXT)).toBeOnTheScreen();
+	await fireEvent.press(screen.getByRole("button", { name: "Save as filter" }));
+	expect(s.onSaveAsFilter).toHaveBeenCalledTimes(1);
+});
+
+test("No tasks match. with the card", async () => {
+	const s = await setup(fakeSearchPort({ ok: true, value: noMatchResult }));
+
+	await search(s, "zzz");
+
+	expect(screen.getByText("No tasks match.")).toBeOnTheScreen();
+	expect(screen.getByText(SAVE_HINT_TEXT)).toBeOnTheScreen();
+	expect(
+		screen.getByRole("button", { name: "Save as filter" }),
+	).toBeOnTheScreen();
+	expect(screen.queryByText(/open task/)).toBeNull();
+});
+
+test("a checked row stays struck through", async () => {
+	const s = await setup();
+	await search(s, "rent");
+
+	await fireEvent.press(
+		screen.getAllByRole("checkbox", { name: "Pay rent" })[0] as never,
+	);
+	await act(async () => {});
+
+	expect(s.fake.completions).toEqual([{ id: PAY_RENT_ID, completed: true }]);
+	const open = screen.getAllByRole("checkbox", { name: "Pay rent" })[0];
+	expect(open?.props.accessibilityState).toMatchObject({ checked: true });
+	expect(screen.getByText("1 open task")).toBeOnTheScreen();
+	expect(s.fake.queries).toHaveLength(1);
+});
+
+test("the toggle failure banner", async () => {
+	const s = await setup();
+	await search(s, "rent");
+	s.fake.setCompletedReply({ ok: false, error: "unreachable" });
+
+	await fireEvent.press(
+		screen.getAllByRole("checkbox", { name: "Pay rent" })[0] as never,
+	);
+	await act(async () => {});
+
+	expect(
+		screen.getByText("Something went wrong. Try again."),
+	).toBeOnTheScreen();
+	expect(
+		screen.getAllByRole("checkbox", { name: "Pay rent" })[0]?.props
+			.accessibilityState,
+	).toMatchObject({ checked: false });
+
+	await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+	await act(async () => {});
+
+	expect(s.fake.queries).toHaveLength(2);
+});
+
+test("tapping a title opens the task", async () => {
+	const s = await setup();
+	await search(s, "rent");
+
+	await fireEvent.press(
+		screen.getByRole("button", { name: "Renew the rental insurance" }),
+	);
+
+	expect(s.onOpenTask).toHaveBeenCalledWith(RENEW_ID);
+});
+
+test("REQ-004 AC-19 pressing the Project chip opens its sheet with Any first; pressing Home in the sheet closes it, the chip reads Project: Home and the store searches with project <Home id>", async () => {
+	const s = await setup();
+
+	await fireEvent.press(screen.getByRole("button", { name: "Project" }));
+
+	expect(screen.getByRole("radiogroup", { name: "Project" })).toBeOnTheScreen();
+	expect(screen.getAllByRole("radio")[0]).toHaveAccessibleName("Any");
+
+	await fireEvent.press(screen.getByRole("radio", { name: "Home" }));
+	await act(async () => {
+		s.fire();
+	});
+	await act(async () => {});
+
+	expect(screen.queryByRole("radiogroup", { name: "Project" })).toBeNull();
+	expect(
+		screen.getByRole("button", { name: "Project: Home" }),
+	).toBeOnTheScreen();
+	expect(s.fake.queries.at(-1)?.conditions).toEqual({ project: HOME_ID });
+});

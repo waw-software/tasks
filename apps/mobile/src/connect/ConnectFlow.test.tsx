@@ -19,6 +19,7 @@ import {
 	Text,
 	View,
 } from "react-native";
+import { browseFilters } from "../search/search-fixtures";
 import {
 	archivedTasksFixture,
 	homeRef,
@@ -278,6 +279,11 @@ function fakeServer() {
 				...JSON.parse(body ?? "{}"),
 			})(),
 		"GET /projects": json(200, navList),
+		"GET /filters": json(200, { filters: [] }),
+		"POST /search": json(200, {
+			open: { tasks: [], count: 0 },
+			completed: { tasks: [], count: 0 },
+		}),
 		"GET /inbox": json(200, inboxData),
 		"GET /health": json(200, HEALTH),
 		"GET /tokens/current": json(200, { id: ID }),
@@ -583,6 +589,7 @@ describe("ConnectFlow at start", () => {
 			"GET /health",
 		]);
 		expect([...server.requests.slice(2)].sort()).toEqual([
+			"GET /filters",
 			"GET /labels",
 			"GET /projects",
 			"GET /today",
@@ -2771,6 +2778,142 @@ describe("ConnectFlow Upcoming", () => {
 
 			expect(server.sent("GET /upcoming")).toBe(0);
 			expect(server.upcomingQueries).toEqual([]);
+		});
+	});
+
+	/** Advances the debounce of the search field, then lets the request finish. */
+	async function typeSearch(text: string) {
+		await fireEvent.changeText(screen.getByLabelText("Search tasks"), text);
+		await act(async () => {
+			jest.advanceTimersByTime(250);
+			await settle();
+		});
+	}
+
+	/** Presses the checkbox of a task row. */
+	async function toggle(name: RegExp) {
+		await fireEvent.press(screen.getByRole("checkbox", { name }));
+		await flush();
+	}
+
+	const WITHOUT_FILTERS = {
+		apiVersion: 1,
+		capabilities: [
+			"connect",
+			"today",
+			"quick-add",
+			"task-detail",
+			"projects",
+			"upcoming",
+		],
+	};
+
+	it("REQ-004 AC-19 the Search tab searches the server with the local date and keeps the text across tabs", async () => {
+		await onSunday(async () => {
+			const { server } = await open({ item: SAVED_ITEM });
+
+			await press("Search");
+			await typeSearch("rent");
+
+			expect(server.sent("POST /search")).toBe(1);
+			expect(JSON.parse(server.lastBody("POST /search") ?? "{}")).toMatchObject(
+				{
+					conditions: { text: "rent" },
+					date: "2026-11-22",
+				},
+			);
+			expect(screen.getByText("No tasks match.")).toBeOnTheScreen();
+
+			await press("Today");
+			await press("Search");
+
+			expect(screen.getByLabelText("Search tasks").props.value).toBe("rent");
+			expect(server.sent("POST /search")).toBe(1);
+		});
+	});
+
+	it("REQ-010 AC-34 without filters there is no Search tab and no /search or /filters request", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			given.server.routes["GET /health"] = json(200, WITHOUT_FILTERS);
+			const { server } = await open({}, given);
+			await press("Continue with limited features");
+
+			expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+			await press("Browse");
+
+			expect(screen.queryByText("Filters")).toBeNull();
+			expect(server.sent("GET /filters")).toBe(0);
+			expect(server.sent("POST /search")).toBe(0);
+		});
+	});
+
+	it("REQ-004 a write elsewhere re-reads Search; a Search toggle does not", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			const payRent = fixtureTask({
+				id: PAY_RENT_ID,
+				title: "Pay rent",
+				dueDate: "2026-11-22",
+			});
+			given.server.routes["POST /search"] = json(200, {
+				open: { tasks: [payRent], count: 1 },
+				completed: { tasks: [], count: 0 },
+			});
+			const { server } = await open({}, given);
+			const complete = `POST /tasks/${PAY_RENT_ID}/complete`;
+
+			await press("Search");
+			await typeSearch("rent");
+			expect(server.sent("POST /search")).toBe(1);
+
+			await toggle(/^Pay rent/);
+
+			expect(server.sent(complete)).toBe(1);
+			expect(screen.getByRole("checkbox", { name: /^Pay rent/ })).toBeChecked();
+			expect(server.sent("POST /search")).toBe(1);
+
+			await press("Today");
+			await toggle(/^Pay rent/);
+
+			expect(server.sent(complete)).toBe(2);
+			expect(server.sent("POST /search")).toBe(2);
+		});
+	});
+
+	it("REQ-004 AC-20 a server that gains filters on a recheck shows FILTERS in Browse without a restart", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			let gained = false;
+			given.server.routes["GET /health"] = () =>
+				json(200, gained ? HEALTH : WITHOUT_FILTERS)();
+			let todayReads = 0;
+			given.server.routes["GET /today"] = (url) => {
+				todayReads += 1;
+				if (todayReads === 1) {
+					gained = true;
+					return json(401, { error: "unauthorized" })();
+				}
+				return json(200, { ...mixedData, date: todayQuery(url).date })();
+			};
+			given.server.routes["GET /filters"] = json(200, {
+				filters: browseFilters,
+			});
+			const { server } = await open({}, given);
+			await press("Continue with limited features");
+			await flush();
+
+			expect(screen.getByRole("button", { name: "Search" })).toBeOnTheScreen();
+			expect(server.sent("GET /filters")).toBeGreaterThan(0);
+
+			await press("Browse");
+
+			const first = screen.getByText("Priority 1");
+			const second = screen.getByText("This week at work");
+			expect(first.parent && within(first.parent).getByText("3")).toBeTruthy();
+			expect(
+				second.parent && within(second.parent).getByText("5"),
+			).toBeTruthy();
 		});
 	});
 });
