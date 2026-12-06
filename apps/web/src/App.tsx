@@ -47,6 +47,7 @@ import {
 	QuickAddView,
 } from "./quick-add/QuickAddView.tsx";
 import {
+	dayFixture,
 	labelsFixture,
 	m6Fixture,
 	plainFixture,
@@ -686,6 +687,16 @@ export default function App() {
 			<QuickAddGallery
 				key={hash}
 				fixture={projectFixture}
+				labels={galleryLabels}
+				projects
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/quick-add-day") {
+		return (
+			<QuickAddGallery
+				key={hash}
+				fixture={dayFixture}
 				labels={galleryLabels}
 				projects
 			/>

@@ -56,6 +56,8 @@ export type QuickAddHostProps = {
 	shortcutHint?: boolean;
 	detail?: TaskDetailBridge;
 	projects?: QuickAddProjects;
+	/** The day quick add gives a task that has no date of its own; read when the dialog opens. */
+	defaultDueDate?: () => string | null;
 	onAdded(): void;
 	onUnauthorized(): Promise<void>;
 };
@@ -67,10 +69,12 @@ export function QuickAddHost({
 	shortcutHint,
 	detail,
 	projects,
+	defaultDueDate,
 	onAdded,
 	onUnauthorized,
 }: QuickAddHostProps): React.JSX.Element {
 	const quickAdd = useQuickAdd({
+		...(defaultDueDate === undefined ? {} : { dueDates: { defaultDueDate } }),
 		...(shortcutHint === undefined ? {} : { shortcutHint }),
 		...(detail === undefined ? {} : { detail }),
 		...(projects === undefined ? {} : { projects }),

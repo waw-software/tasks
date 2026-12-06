@@ -35,6 +35,24 @@ test("a named controlled checkbox emits the next value and follows its prop", ()
 	expect(input.checked).toBe(true);
 });
 
+test("a disabled checkbox is disabled and does not emit", () => {
+	const onCheckedChange = vi.fn();
+	render(
+		<Checkbox
+			checked={false}
+			disabled
+			label="Pay rent"
+			onCheckedChange={onCheckedChange}
+		/>,
+	);
+	const input = screen.getByRole<HTMLInputElement>("checkbox", {
+		name: "Pay rent",
+	});
+	expect(input.hasAttribute("disabled")).toBe(true);
+	fireEvent.click(input);
+	expect(onCheckedChange).not.toHaveBeenCalled();
+});
+
 test("uses a 44 px target and a 22 px face", () => {
 	const { container, rerender } = render(
 		<Checkbox checked={false} label="Pay rent" onCheckedChange={() => {}} />,

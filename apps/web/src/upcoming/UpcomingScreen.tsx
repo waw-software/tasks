@@ -30,6 +30,12 @@ export type UpcomingScreenProps = {
 	onUnauthorized(): Promise<void>;
 	/** With it, a card opens the task detail as an overlay. */
 	detail?: { bridge: TaskDetailBridge; today(): string };
+	/** The column's "Add task": opens quick add with that day. */
+	onAddToDay?: (date: string) => void;
+	/** The narrow strip's pressed day: the day the add button uses. */
+	onPressedDay?: (date: string) => void;
+	/** A change of the number re-reads the week shown, in place: the page and the open task stay. */
+	refreshSignal?: number;
 };
 
 const clock: TodayClock = {
@@ -52,7 +58,11 @@ export function UpcomingScreen({
 	narrow,
 	onUnauthorized,
 	detail,
+	onAddToDay,
+	onPressedDay,
+	refreshSignal,
 }: UpcomingScreenProps): React.JSX.Element {
+	const detailBridge = detail?.bridge;
 	const [store, setStore] = useState<UpcomingStore | null>(null);
 	const [initial] = useState(loadingSnapshot);
 	const [openId, setOpenId] = useState<string | null>(null);
@@ -72,6 +82,19 @@ export function UpcomingScreen({
 				week: (query) => upcoming.week(query),
 				setCompleted: (id, completed, date) =>
 					tasks.setCompleted(id, completed, date),
+				...(detailBridge
+					? {
+							reschedule: async (id: string, dueDate: string, day: string) => {
+								const result = await detailBridge.update(id, { dueDate }, day);
+								return result.ok
+									? {
+											ok: true as const,
+											value: { dueDate: result.value.dueDate },
+										}
+									: result;
+							},
+						}
+					: {}),
 			},
 			clock,
 		);
@@ -88,7 +111,14 @@ export function UpcomingScreen({
 			document.removeEventListener("visibilitychange", onVisible);
 			created.dispose();
 		};
-	}, [upcoming, tasks]);
+	}, [upcoming, tasks, detailBridge]);
+
+	const seenSignal = useRef(refreshSignal);
+	useEffect(() => {
+		if (seenSignal.current === refreshSignal) return;
+		seenSignal.current = refreshSignal;
+		void store?.refresh();
+	}, [refreshSignal, store]);
 
 	const subscribe = useCallback(
 		(listener: () => void) => (store ? store.subscribe(listener) : () => {}),
@@ -129,6 +159,11 @@ export function UpcomingScreen({
 			openId={openId}
 			onToggle={(id, completed) => void store?.toggle(id, completed)}
 			onOpen={setOpenId}
+			{...(detail
+				? { onMove: (id: string, date: string) => void store?.move(id, date) }
+				: {})}
+			{...(onAddToDay ? { onAddToDay } : {})}
+			{...(onPressedDay ? { onPressedDay } : {})}
 			onRetry={() => void store?.refresh()}
 			onPage={(to) => {
 				if (to === "previous") store?.previousWeek();

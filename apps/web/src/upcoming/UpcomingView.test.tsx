@@ -21,6 +21,23 @@ vi.hoisted(() => {
 	Object.assign(window, { AnimationEvent: class extends Event {} });
 });
 
+// jsdom has no PointerEvent: a MouseEvent that carries the pointer fields the drag hook reads.
+vi.hoisted(() => {
+	class FakePointerEvent extends MouseEvent {
+		readonly pointerType: string;
+		readonly pointerId: number;
+		constructor(
+			type: string,
+			init: MouseEventInit & { pointerType?: string; pointerId?: number } = {},
+		) {
+			super(type, init);
+			this.pointerType = init.pointerType ?? "mouse";
+			this.pointerId = init.pointerId ?? 1;
+		}
+	}
+	Object.assign(window, { PointerEvent: FakePointerEvent });
+});
+
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
@@ -256,6 +273,141 @@ test("REQ-004 AC-18 wide: the seven columns share one wrapping row with flex 1 1
 		expect(cell.style.minWidth).toBe("0px");
 		expect(cell.style.gridColumn).toBe("");
 	}
+});
+
+/** The store's snapshot while "Book the car service" is moving from Tue 24 to Thu 26. */
+function movingSnapshot(): ReadyUpcoming {
+	const base = ready();
+	const moving = weekTasks["2026-11-24"]?.[0];
+	if (moving === undefined) throw new Error("fixture lost its Tuesday task");
+	return {
+		...base,
+		days: base.days.map((entry) => {
+			if (entry.day.date === "2026-11-24") {
+				return { ...entry, rows: [], count: 0 };
+			}
+			if (entry.day.date === "2026-11-26") {
+				return {
+					...entry,
+					rows: [
+						...entry.rows,
+						{
+							task: { ...moving, dueDate: "2026-11-26" },
+							checked: false,
+							pending: true,
+						},
+					],
+					count: entry.count + 1,
+				};
+			}
+			return entry;
+		}),
+	};
+}
+
+test("REQ-003 the moving card shows in the target column while pending", () => {
+	renderView(movingSnapshot(), { onMove: vi.fn() });
+
+	const moving = within(column("2026-11-26"))
+		.getByText("Book the car service")
+		.closest('[data-part="card"]');
+	expect(moving?.getAttribute("aria-busy")).toBe("true");
+	expect(
+		within(column("2026-11-24")).queryByText("Book the car service"),
+	).toBeNull();
+	expect(
+		within(column("2026-11-26"))
+			.getByRole<HTMLInputElement>("checkbox", {
+				name: "Book the car service",
+			})
+			.hasAttribute("disabled"),
+	).toBe(true);
+	const settled = within(column("2026-11-26"))
+		.getByText("Call the dentist")
+		.closest('[data-part="card"]');
+	expect(settled).not.toBeNull();
+	expect(settled?.getAttribute("aria-busy") ?? "false").toBe("false");
+});
+
+test("REQ-003 the move failure shows Couldn't move the task. Check the connection and try again.", () => {
+	const { props } = renderView(ready({ failure: "move" }), {
+		onMove: vi.fn(),
+	});
+
+	expect(
+		screen.getByText(
+			"Couldn't move the task. Check the connection and try again.",
+		),
+	).toBeTruthy();
+	expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	expect(props.onRetry).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-003 the notice Moved to Mon 30 Nov is in a polite live region", () => {
+	renderView(ready({ notice: "Moved to Mon 30 Nov" }), { onMove: vi.fn() });
+
+	const notice = screen.getByText("Moved to Mon 30 Nov");
+	expect(notice.closest("[aria-live='polite']")).not.toBeNull();
+	cleanup();
+
+	renderView(ready(), { onMove: vi.fn() });
+	expect(screen.queryByText(/^Moved to /)).toBeNull();
+});
+
+test("REQ-003 the dragged card follows the pointer and lets the column below be found", async () => {
+	const onMove = vi.fn();
+	renderView(ready(), { onMove });
+	const thursday = column("2026-11-26");
+	Object.assign(document, { elementFromPoint: () => thursday });
+	const card = within(column("2026-11-24"))
+		.getByText("Book the car service")
+		.closest<HTMLElement>('[data-part="card"]');
+	if (card === null) throw new Error("no card");
+
+	const fire = (
+		type: string,
+		x: number,
+		y: number,
+		on: Element | Document = document,
+	) =>
+		act(() => {
+			fireEvent(
+				on,
+				new PointerEvent(type, {
+					bubbles: true,
+					clientX: x,
+					clientY: y,
+					pointerType: "mouse",
+				} as PointerEventInit),
+			);
+		});
+	fire("pointerdown", 100, 100, card);
+	expect(card.style.transform).toBe("");
+	fire("pointermove", 130, 120);
+	expect(card.style.transform).toBe("translate(30px, 20px)");
+	expect(card.style.pointerEvents).toBe("none");
+	fire("pointermove", 200, 90);
+	expect(card.style.transform).toBe("translate(100px, -10px)");
+	fire("pointerup", 200, 90);
+	expect(card.style.transform).toBe("");
+	expect(onMove).toHaveBeenCalledOnce();
+	// The click that follows a drag is swallowed until the next task of the loop.
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+test("the drag hint shows only when drag is on", () => {
+	const hint = "Drag a task to another day to reschedule it.";
+	renderView(ready(), { onMove: vi.fn() });
+	expect(screen.getByText(hint)).toBeTruthy();
+	cleanup();
+
+	renderView(ready());
+	expect(screen.queryByText(hint)).toBeNull();
+	cleanup();
+
+	renderView(ready(), { narrow: true, onMove: vi.fn() });
+	expect(screen.queryByText(hint)).toBeNull();
 });
 
 type FakeObserver = {

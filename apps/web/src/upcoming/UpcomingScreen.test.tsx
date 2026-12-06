@@ -69,3 +69,42 @@ test("REQ-004 after an unauthorized read whose recheck keeps the shell, Upcoming
 	expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
 	expect(onUnauthorized).toHaveBeenCalledTimes(1);
 });
+
+test("REQ-005 AC-21 a task added into a day of a later week appears there without paging back", async () => {
+	const week = vi
+		.fn<UpcomingBridge["week"]>()
+		.mockImplementation(async (query) => ({
+			ok: true,
+			value: weekReply(query),
+		}));
+	const screenProps = {
+		upcoming: { week },
+		tasks,
+		narrow: false,
+		onUnauthorized: async () => {},
+	};
+	const { rerender } = render(
+		<UpcomingScreen {...screenProps} refreshSignal={0} />,
+	);
+	await screen.findByRole("checkbox", { name: "Send the invoice" });
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+	});
+	await waitFor(() => expect(week).toHaveBeenCalledTimes(2));
+	const later = week.mock.calls[1]?.[0];
+	expect(screen.getByRole("button", { name: "Previous week" })).toHaveProperty(
+		"disabled",
+		false,
+	);
+
+	await act(async () => {
+		rerender(<UpcomingScreen {...screenProps} refreshSignal={1} />);
+	});
+	await waitFor(() => expect(week).toHaveBeenCalledTimes(3));
+	expect(week.mock.calls[2]?.[0]).toEqual(later);
+	expect(screen.getByRole("button", { name: "Previous week" })).toHaveProperty(
+		"disabled",
+		false,
+	);
+});
