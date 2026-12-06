@@ -61,7 +61,6 @@ export function FilterScreen(p: FilterScreenProps): React.JSX.Element {
 		setStore(created);
 		setOpenId(null);
 		setShowCompleted(false);
-		void created.refresh();
 		const onResume = () => created.onResume();
 		const onVisible = () => {
 			if (document.visibilityState === "visible") created.onResume();
