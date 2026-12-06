@@ -162,10 +162,11 @@ async function dueOf(
 		headers: { authorization: `Bearer ${token}` },
 	});
 	expect(response.status, `GET /tasks/${id}`).toBe(200);
-	return (await response.json()) as {
+	const { dueDate, dueTime } = (await response.json()) as {
 		dueDate: string | null;
 		dueTime: string | null;
 	};
+	return { dueDate, dueTime };
 }
 
 function todayHeading(win: Page): Locator {

@@ -443,8 +443,15 @@ test("REQ-004 AC-13 checking a card strikes it through in place, the count drops
 				response.request().method() === "POST" &&
 				/^\/tasks\/[^/]+\/complete$/.test(new URL(response.url()).pathname),
 		);
+		// The re-read that follows the completion no longer lists the task.
+		const reread = page.waitForResponse(
+			(response) =>
+				response.request().method() === "GET" &&
+				new URL(response.url()).pathname === "/upcoming",
+		);
 		await checkbox(gift, "Buy a gift").click();
 		await completed;
+		await reread;
 		await expect(checkbox(gift, "Buy a gift")).toBeChecked();
 		await expect(
 			gift.getByRole("button", { name: "Buy a gift", exact: true }),
@@ -532,8 +539,14 @@ test("REQ-003 dragging Book the car service from Tue to Thu moves it, keeps 10:3
 		await expect(card(page, TUE, "Book the car service")).toBeVisible();
 		await expect(page.getByText(DRAG_HINT)).toBeVisible();
 
+		const patched = page.waitForResponse(
+			(response) =>
+				response.request().method() === "PATCH" &&
+				/^\/tasks\/[^/]+$/.test(new URL(response.url()).pathname),
+		);
 		await dragCard(page, { date: TUE, title: "Book the car service" }, THU);
 
+		expect((await patched).status()).toBe(200);
 		await expect(card(page, THU, "Book the car service")).toBeVisible();
 		await expect(card(page, TUE, "Book the car service")).toHaveCount(0);
 		await expect(page.getByRole("complementary")).toHaveCount(0);
@@ -685,13 +698,100 @@ test("REQ-004 at 390 a row opens the detail full screen", async ({ page }) => {
 			.getByRole("button", { name: "Call the dentist", exact: true })
 			.click();
 
-		const panel = page.getByRole("complementary", {
+		// Full screen, the detail is a section named by the task title, with a Back button.
+		const panel = page.getByRole("region", {
 			name: "Call the dentist",
 			exact: true,
 		});
 		await expect(panel).toBeVisible();
+		await expect(
+			panel.getByRole("button", { name: "Back", exact: true }),
+		).toBeVisible();
 		const box = await panel.boundingBox();
 		expect(box?.width).toBeGreaterThanOrEqual(NARROW.width - 2);
+	});
+});
+
+test("REQ-003 a 4 px press on a card opens its detail and sends no PATCH", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		const seeded = await seedWeek(origin, token);
+		const requests = record(page);
+		await signIn(page, origin, token, { now: SUNDAY });
+		await page.goto(`${origin}/#/upcoming`);
+		const target = card(page, TUE, "Book the car service");
+		await expect(target).toBeVisible();
+
+		const box = await target
+			.getByRole("button", { name: "Book the car service", exact: true })
+			.boundingBox();
+		if (box === null) throw new Error("no card to press");
+		const at = { x: box.x + 10, y: box.y + box.height / 2 };
+		await page.mouse.move(at.x, at.y);
+		await page.mouse.down();
+		await page.mouse.move(at.x + 4, at.y, { steps: 2 });
+		await page.mouse.up();
+
+		await expect(
+			page.getByRole("complementary", {
+				name: "Book the car service",
+				exact: true,
+			}),
+		).toBeVisible();
+		expect(requests.patches).toEqual([]);
+		expect(await taskOf(origin, token, seeded.carService)).toMatchObject({
+			dueDate: TUE,
+		});
+	});
+});
+
+test("REQ-004 AC-18 at 390 Next week shows the month label Nov – Dec", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		await seedWeek(origin, token);
+		await signIn(page, origin, token, { size: NARROW, now: SUNDAY });
+		await page.goto(`${origin}/#/upcoming`);
+		await expect(page.getByText("November", { exact: true })).toBeVisible();
+
+		await page.getByRole("button", { name: "Next week" }).click();
+
+		await expect(page.getByText("Nov – Dec", { exact: true })).toBeVisible();
+		await expect(page.getByText("November", { exact: true })).toHaveCount(0);
+	});
+});
+
+test("REQ-004 REQ-007 AC-28 a refused complete (the device revoked) returns the client to Connect", async ({
+	page,
+}) => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const token = await claim(origin, setupCode);
+		await seedWeek(origin, token);
+		await signIn(page, origin, token, { now: SUNDAY });
+		await page.goto(`${origin}/#/upcoming`);
+		await expect(card(page, FRI, "Buy a gift")).toBeVisible();
+
+		const current = await page.request.get(`${origin}/tokens/current`);
+		expect(current.status()).toBe(200);
+		const { id } = (await current.json()) as { id: string };
+		const revoked = await fetch(`${origin}/tokens/${id}`, {
+			method: "DELETE",
+			headers: { authorization: `Bearer ${token}` },
+		});
+		expect(revoked.status).toBe(204);
+
+		await checkbox(page, "Buy a gift").click();
+
+		await expect(
+			page.getByRole("heading", {
+				level: 1,
+				name: "Connect to your server",
+				exact: true,
+			}),
+		).toBeVisible();
 	});
 });
 
@@ -869,19 +969,15 @@ test("REQ-010 AC-34 AC-35 against connect, today, quick-add, task-detail and pro
 	await withSetupServer(
 		async ({ origin, setupCode }) => {
 			const token = await claim(origin, setupCode);
-			const today = new Intl.DateTimeFormat("en-CA", {
-				timeZone: "UTC",
-				year: "numeric",
-				month: "2-digit",
-				day: "2-digit",
-			}).format(new Date());
+			// The page's clock is Sunday 22 Nov: the one task due that day is Today's only
+			// task, and the week's tasks are in the future, whatever the real date is.
 			await api(origin, token, "POST", "/tasks", {
 				title: "Water plants",
-				dueDate: today,
+				dueDate: "2026-11-22",
 			});
 			await seedWeek(origin, token);
 			const requests = record(page);
-			await signIn(page, origin, token);
+			await signIn(page, origin, token, { now: SUNDAY });
 
 			await expect(
 				page.getByRole("heading", {
@@ -899,11 +995,10 @@ test("REQ-010 AC-34 AC-35 against connect, today, quick-add, task-detail and pro
 				.click();
 			await expect(todayHeading(page)).toBeVisible();
 
+			// At 1440 the M8 shell has its sidebar, with no Upcoming row.
+			await expect(sidebar(page)).toBeVisible();
 			await expect(
 				sidebar(page).getByRole("link", { name: "Upcoming" }),
-			).toHaveCount(0);
-			await expect(
-				tabBar(page).getByRole("button", { name: "Upcoming" }),
 			).toHaveCount(0);
 
 			// The last task of Today done: the all-done card has no Plan the week.
@@ -923,6 +1018,13 @@ test("REQ-010 AC-34 AC-35 against connect, today, quick-add, task-detail and pro
 			expect(await page.evaluate(() => window.location.hash)).toBe(
 				"#/upcoming",
 			);
+
+			// At 390 the visible tab bar is exactly Today and Browse.
+			await page.setViewportSize(NARROW);
+			await expect(tabBar(page).getByRole("button")).toHaveText([
+				"Today",
+				"Browse",
+			]);
 
 			expect(
 				requests.all.filter((path) => path.startsWith("/upcoming")),
