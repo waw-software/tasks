@@ -438,6 +438,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 		state.tab === "upcoming" ||
 		(state.tab === "search" && state.stack.length === 0) ||
 		top === "inbox" ||
+		(typeof top === "object" && "filter" in top) ||
 		projectLive;
 
 	const { place, actions } = p;
@@ -707,6 +708,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 							push({ editFilter: filter.id });
 						}}
 						onChanged={p.onChanged}
+						changes={p.changes}
 						onUnauthorized={p.onUnauthorized}
 						actions={filterScreenActions}
 						{...(p.onOpenTask ? { onOpenTask: p.onOpenTask } : {})}

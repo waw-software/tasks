@@ -38,6 +38,8 @@ export type FilterScreenProps = {
 	onBack(): void;
 	onEdit(filter: FilterView): void;
 	onChanged(): void;
+	/** The count of writes the app made; the filter reads again after one it did not make itself. */
+	changes?: number;
 	onOpenTask?: (id: string) => void;
 	onUnauthorized(): Promise<void>;
 	actions?: { current: FilterScreenActions | null };
@@ -77,6 +79,19 @@ export function FilterScreen(p: FilterScreenProps): React.JSX.Element {
 
 	useEffect(() => () => store.dispose(), [store]);
 
+	// A write of this screen's own toggles keeps its struck-through row; any other write reads again.
+	const seenChanges = useRef(p.changes ?? 0);
+	const ownWrites = useRef(0);
+	useEffect(() => {
+		const changes = p.changes ?? 0;
+		const added = changes - seenChanges.current;
+		seenChanges.current = changes;
+		if (added <= 0) return;
+		const own = Math.min(ownWrites.current, added);
+		ownWrites.current -= own;
+		if (added > own) void store.refresh();
+	}, [p.changes, store]);
+
 	useEffect(() => {
 		const subscription = AppState.addEventListener("change", (state) => {
 			if (state === "active") store.onResume();
@@ -106,7 +121,10 @@ export function FilterScreen(p: FilterScreenProps): React.JSX.Element {
 	const retry = { label: RETRY, onPress: () => void store.refresh() };
 
 	function toggle(row: SearchRow, checked: boolean): void {
-		void store.toggle(row.task.id, checked).then(p.onChanged);
+		void store.toggle(row.task.id, checked).then(() => {
+			ownWrites.current += 1;
+			p.onChanged();
+		});
 	}
 
 	function renderRow(row: SearchRow, completed: boolean) {
