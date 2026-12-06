@@ -321,6 +321,27 @@ describe("registerFiltersHandlers", () => {
 		expect(forwarded(6, 2)).not.toBe(reconditioned);
 		expect(forwarded(6, 2).conditions).not.toBe(reconditioned.conditions);
 	});
+
+	it("REQ-004 refuses search, create and update text over 1024 UTF-16 units before the condition check", async () => {
+		const { log, invoke } = registered(true);
+		const long = { text: `${" ".repeat(1024)}a` };
+		const edge = { text: `${" ".repeat(1023)}a` };
+
+		await expectInvalid(invoke(SEARCH, { conditions: long, date: D }), log);
+		await expectInvalid(
+			invoke(CREATE, { name: "Rent", conditions: long }),
+			log,
+		);
+		await expectInvalid(invoke(UPDATE, ID, { conditions: long }), log);
+
+		expect(await invoke(SEARCH, { conditions: edge, date: D })).toStrictEqual({
+			ok: true,
+			value: "search",
+		});
+		expect(log).toStrictEqual([
+			["search", { conditions: { text: "a" }, date: D }],
+		]);
+	});
 });
 
 describe("wireConnection: filters", () => {

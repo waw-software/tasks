@@ -12,7 +12,18 @@ import { isTaskId, plainObject } from "./tasks-ipc";
 /** The longest filter name the main process forwards, in UTF-16 units. */
 export const FILTER_NAME_MAX_UNITS = 480;
 
+/** The longest condition text scanned before the condition rules run, in UTF-16 units. */
+export const FILTER_TEXT_MAX_UNITS = 1024;
+
 const INVALID_INPUT = { ok: false, error: "invalid-input" } as const;
+
+/** False when the conditions' own `text` is a string too long to scan. */
+function boundedConditions(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return true;
+	if (!Object.hasOwn(value, "text")) return true;
+	const text = (value as { text?: unknown }).text;
+	return typeof text !== "string" || text.length <= FILTER_TEXT_MAX_UNITS;
+}
 
 const SEARCH_KEYS = new Set(["conditions", "date", "preview"]);
 const INPUT_KEYS = new Set(["name", "conditions"]);
@@ -44,6 +55,7 @@ export function parseSearchQuery(value: unknown): SearchQuery | null {
 		return null;
 	}
 	const { obj, keys } = found;
+	if (!boundedConditions(obj.conditions)) return null;
 	const check = checkConditions(obj.conditions);
 	if (!check.ok || !isCalendarDate(obj.date)) return null;
 	const query: SearchQuery = { conditions: check.value, date: obj.date };
@@ -60,6 +72,7 @@ export function parseFilterInput(value: unknown): NewFilterInput | null {
 	if (found === null || found.keys.length !== INPUT_KEYS.size) return null;
 	const { obj } = found;
 	if (!isFilterName(obj.name)) return null;
+	if (!boundedConditions(obj.conditions)) return null;
 	const check = checkConditions(obj.conditions);
 	if (!check.ok) return null;
 	return { name: obj.name, conditions: check.value };
@@ -76,6 +89,7 @@ export function parseFilterPatch(value: unknown): FilterPatch | null {
 		patch.name = obj.name;
 	}
 	if (keys.includes("conditions")) {
+		if (!boundedConditions(obj.conditions)) return null;
 		const check = checkConditions(obj.conditions);
 		if (!check.ok) return null;
 		patch.conditions = check.value;
