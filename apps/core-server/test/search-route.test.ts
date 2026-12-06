@@ -21,6 +21,7 @@ const invalidQuery = { error: "invalid_query" };
 const T1 = "3f1c2a9e-5b7d-4c1a-9e2f-8a6b4d0c7e11";
 const date = "2026-11-22";
 const body = { conditions: { text: "water" }, date };
+const noActivity = { lookups: 0, taskSelects: 0, selects: 0, otherQueries: 0 };
 
 const listRows = [
 	{
@@ -78,7 +79,7 @@ class FakeConnection extends EventEmitter {
  * the labels and the subtask counts of the listed rows on the database.
  */
 function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
-	const counts = { lookups: 0, taskSelects: 0 };
+	const counts = { lookups: 0, taskSelects: 0, selects: 0, otherQueries: 0 };
 	const failure = () =>
 		Object.assign(new Error("Failed query: select … params: %water%"), {
 			cause: { code: "22021" },
@@ -98,6 +99,7 @@ function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 			if (options.fail) throw failure();
 			return { rows: listRows.map(arrayRow) };
 		}
+		if (!/^\s*(begin|commit|rollback)\b/i.test(text)) counts.otherQueries += 1;
 		return { rows: [] };
 	});
 	const deviceQuery = {
@@ -110,27 +112,30 @@ function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 	// The builder fake of the labels, subtask counts, project refs and device lookups.
 	const db = {
 		$client: { connect: () => Promise.resolve(connection) },
-		select: () => ({
-			from: (source: Table) => {
-				// By name: the autoloaded route has its own copy of the schema module.
-				if (getTableName(source) === getTableName(taskLabels)) {
-					return {
-						innerJoin: () => ({
-							where: () => ({ orderBy: () => Promise.resolve([]) }),
-						}),
-					};
-				}
-				if (getTableName(source) === getTableName(projects)) {
-					return { innerJoin: () => ({ where: () => Promise.resolve([]) }) };
-				}
-				if (getTableName(source) === getTableName(tasks)) {
-					return {
-						where: () => ({ groupBy: () => Promise.resolve([]) }),
-					};
-				}
-				return deviceQuery;
-			},
-		}),
+		select: () => {
+			counts.selects += 1;
+			return {
+				from: (source: Table) => {
+					// By name: the autoloaded route has its own copy of the schema module.
+					if (getTableName(source) === getTableName(taskLabels)) {
+						return {
+							innerJoin: () => ({
+								where: () => ({ orderBy: () => Promise.resolve([]) }),
+							}),
+						};
+					}
+					if (getTableName(source) === getTableName(projects)) {
+						return { innerJoin: () => ({ where: () => Promise.resolve([]) }) };
+					}
+					if (getTableName(source) === getTableName(tasks)) {
+						return {
+							where: () => ({ groupBy: () => Promise.resolve([]) }),
+						};
+					}
+					return deviceQuery;
+				},
+			};
+		},
 	};
 	return { db: db as unknown as AppDb, counts };
 }
@@ -233,7 +238,7 @@ describe("POST /search", () => {
 		expect(anonymous.statusCode).toBe(401);
 		expect(anonymous.json()).toEqual({ error: "unauthorized" });
 		expect(anonymous.headers["www-authenticate"]).toMatch(/^Bearer/);
-		expect(counts.taskSelects).toBe(0);
+		expect(counts).toEqual(noActivity);
 
 		await target.close();
 		const unknown = fakeDb({ unknownTokens: true });
@@ -243,7 +248,13 @@ describe("POST /search", () => {
 
 		expect(forged.statusCode).toBe(401);
 		expect(forged.json()).toEqual({ error: "unauthorized" });
-		expect(unknown.counts.taskSelects).toBe(0);
+		// Only the device lookup.
+		expect(unknown.counts).toEqual({
+			lookups: 1,
+			taskSelects: 0,
+			selects: 1,
+			otherQueries: 0,
+		});
 	});
 
 	it("REQ-004 a session-cookie POST /search with the server's own Origin answers 200", async () => {
@@ -277,7 +288,7 @@ describe("POST /search", () => {
 			expect(res.json()).toEqual({ error: "csrf_forbidden" });
 			expect(res.headers["cache-control"]).toBe("no-store");
 		}
-		expect(counts).toEqual({ lookups: 0, taskSelects: 0 });
+		expect(counts).toEqual(noActivity);
 	});
 
 	it("REQ-004 400 invalid_conditions for an unknown body key and an unknown condition key", async () => {
@@ -307,7 +318,7 @@ describe("POST /search", () => {
 			expect(res.json()).toEqual(invalidConditions);
 			expect(res.headers["cache-control"]).toBe("no-store");
 		}
-		expect(counts).toEqual({ lookups: 0, taskSelects: 0 });
+		expect(counts).toEqual(noActivity);
 
 		// The body is checked before authentication.
 		const anonymous = await post(
@@ -318,7 +329,7 @@ describe("POST /search", () => {
 
 		expect(anonymous.statusCode).toBe(400);
 		expect(anonymous.json()).toEqual(invalidConditions);
-		expect(counts).toEqual({ lookups: 0, taskSelects: 0 });
+		expect(counts).toEqual(noActivity);
 	});
 
 	it("REQ-004 400 invalid_query for 2026-02-30 and 0000-01-01", async () => {
@@ -336,7 +347,13 @@ describe("POST /search", () => {
 			expect(res.json()).toEqual(invalidQuery);
 			expect(res.headers["cache-control"]).toBe("no-store");
 		}
-		expect(counts.taskSelects).toBe(0);
+		// Only the two device lookups: no task select, no other query.
+		expect(counts).toEqual({
+			lookups: 2,
+			taskSelects: 0,
+			selects: 2,
+			otherQueries: 0,
+		});
 
 		for (const edge of ["9999-12-31", "0001-01-01"]) {
 			const res = await post(
@@ -347,6 +364,28 @@ describe("POST /search", () => {
 
 			expect(res.statusCode, edge).toBe(200);
 		}
+
+		// Authentication comes before the date rule.
+		await target.close();
+		const refused = fakeDb();
+		const strict = await start(refused.db);
+		const badDate = JSON.stringify({ conditions: {}, date: "2026-02-30" });
+
+		const anonymous = await post(strict, {}, badDate);
+
+		expect(anonymous.statusCode).toBe(401);
+		expect(anonymous.json()).toEqual({ error: "unauthorized" });
+		expect(refused.counts).toEqual(noActivity);
+
+		const foreign = await post(
+			strict,
+			{ cookie, origin: "https://evil.example" },
+			badDate,
+		);
+
+		expect(foreign.statusCode).toBe(403);
+		expect(foreign.json()).toEqual({ error: "csrf_forbidden" });
+		expect(refused.counts).toEqual(noActivity);
 	});
 
 	it("REQ-004 Fastify 400 for a missing date", async () => {
@@ -371,7 +410,7 @@ describe("POST /search", () => {
 			expect(res.json()).not.toEqual(invalidQuery);
 			expect(res.json()).not.toEqual(invalidConditions);
 		}
-		expect(counts.taskSelects).toBe(0);
+		expect(counts).toEqual(noActivity);
 	});
 
 	it("REQ-004 413 over 8192 bytes", async () => {
@@ -384,7 +423,7 @@ describe("POST /search", () => {
 
 		expect(tooLarge.statusCode).toBe(413);
 		expect(tooLarge.json().code).toBe("FST_ERR_CTP_BODY_TOO_LARGE");
-		expect(counts.lookups).toBe(0);
+		expect(counts).toEqual(noActivity);
 
 		const fits = await post(target, bearer, exact);
 
@@ -398,7 +437,7 @@ describe("POST /search", () => {
 		const res = await post(target, bearer, "water", "text/plain");
 
 		expect(res.statusCode).toBe(415);
-		expect(counts).toEqual({ lookups: 0, taskSelects: 0 });
+		expect(counts).toEqual(noActivity);
 	});
 
 	it("REQ-007 a failing search answers 500 and the log has neither the search text nor the cookie", async () => {
