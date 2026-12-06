@@ -584,7 +584,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 
 	function panelNode(layout: "panel" | "full"): React.JSX.Element | null {
 		const panelList = list ?? p.panelSeed?.list ?? null;
-		if (panel === null || panelList === null) return null;
+		if (panel === null) return null;
 		const common = {
 			layout,
 			onChanged: () => void nav.refresh(),
@@ -592,6 +592,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			onUnauthorized: () => void p.onUnauthorized(),
 		};
 		if (panel.kind === "edit-label") {
+			if (panelList === null) return null;
 			const labelList =
 				snapshot.labels.length > 0
 					? snapshot.labels
@@ -677,6 +678,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				/>
 			);
 		}
+		if (panelList === null) return null;
 		const onSaved = () => {
 			changePanel(null);
 			setProjectVersion((version) => version + 1);

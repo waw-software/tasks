@@ -179,14 +179,18 @@ export function FilterView(p: FilterViewProps): React.JSX.Element {
 					</button>
 				</header>
 				{snapshot.failure === "toggle" ? (
-					<Banner tone="warning" title={FAILED_TEXT} />
+					<Banner
+						tone="warning"
+						title={FAILED_TEXT}
+						action={{ label: "Retry", onPress: p.onRetry }}
+					/>
 				) : null}
 				{empty ? <p style={noteStyle}>{SEARCH_EMPTY_TEXT}</p> : null}
 				{snapshot.open.length > 0 ? (
 					<div>{snapshot.open.map((item) => row(item, false))}</div>
 				) : null}
 				{more ? <p style={noteStyle}>{more}</p> : null}
-				{snapshot.completedCount > 0 ? (
+				{snapshot.completedCount > 0 || snapshot.completed.length > 0 ? (
 					<section data-group="completed">
 						<button
 							type="button"

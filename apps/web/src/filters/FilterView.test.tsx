@@ -127,3 +127,31 @@ test("No tasks match.", () => {
 	expect(screen.getByText("0 tasks")).toBeDefined();
 	expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 });
+
+test("reopening the only completed match keeps its row until a reload", () => {
+	const base = ready();
+	if (base.status !== "ready") throw new Error("not ready");
+	const [reopened] = base.completed;
+	if (reopened === undefined) throw new Error("no completed row");
+	view(
+		ready({
+			completed: [{ ...reopened, checked: false }],
+			completedCount: 0,
+		}),
+		{ showCompleted: true },
+	);
+
+	expect(
+		screen.getByRole<HTMLInputElement>("checkbox", { name: "Send the agenda" })
+			.checked,
+	).toBe(false);
+});
+
+test("a failed toggle shows Something went wrong. Try again. with Retry", () => {
+	const { props } = view(ready({ failure: "toggle" }));
+
+	expect(screen.getByText("Something went wrong. Try again.")).toBeDefined();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+	expect(props.onRetry).toHaveBeenCalledOnce();
+});

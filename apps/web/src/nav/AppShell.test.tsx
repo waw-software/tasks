@@ -824,6 +824,21 @@ test("REQ-006 AC-26 Save as filter opens the panel at 1440 and New filter at 390
 	).toBe("rent");
 });
 
+test("REQ-006 AC-26 Save as filter opens the editor while the project list failed", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/today";
+	await show(
+		props(scriptedList({ ok: false, error: "unreachable" }), {
+			filters: fakeFilters(),
+		}),
+	);
+	await startSaveAsFilter("sidebar");
+
+	expect(
+		screen.getByRole("heading", { level: 1, name: "Save as filter" }),
+	).toBeTruthy();
+});
+
 const NEW_FILTER_ID = "00000000-0000-4000-8000-0000000000f3";
 
 test("saving a new filter opens #/filter/<id> and the sidebar lists it", async () => {
