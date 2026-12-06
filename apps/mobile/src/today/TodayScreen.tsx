@@ -24,6 +24,8 @@ export type TodayScreenProps = {
 	detail?: { completionDate(): string; onOpen(id: string): void };
 	/** Given with the capability projects: a row shows its project. */
 	projectMarkers?: boolean;
+	/** Given with the capability upcoming: the all-done card offers Plan the week. */
+	onPlanWeek?: () => void;
 };
 
 // The view shows this one as "Something went wrong" with Retry.
@@ -35,6 +37,7 @@ export function TodayScreen({
 	actions,
 	detail,
 	projectMarkers,
+	onPlanWeek,
 }: TodayScreenProps): React.JSX.Element {
 	const completionDate = detail?.completionDate;
 	const options = useMemo(
@@ -128,6 +131,7 @@ export function TodayScreen({
 			onRetry={refresh}
 			{...(detail ? { onOpen: detail.onOpen } : {})}
 			{...(projectMarkers !== undefined ? { projectMarkers } : {})}
+			{...(onPlanWeek ? { onPlanWeek } : {})}
 		/>
 	);
 }

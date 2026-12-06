@@ -14,7 +14,7 @@ import {
 	homeTasksFixture,
 } from "../task-detail/task-detail-fixtures";
 import { inboxData, navSnapshot } from "../today/today-fixtures";
-import { MobileNav, type MobileNavProps, NAV_TABS } from "./MobileNav";
+import { MobileNav, type MobileNavProps, navTabs } from "./MobileNav";
 
 type Nav = MobileNavProps["nav"];
 
@@ -76,15 +76,60 @@ async function press(name: string) {
 
 const addButton = () => screen.queryByRole("button", { name: "Add task" });
 
-test("REQ-004 AC-20 the tab bar shows exactly Today and Browse", async () => {
-	await renderNav();
-
-	expect(NAV_TABS).toEqual(["today", "browse"]);
-	const names = screen
+/** The tab buttons on the screen, in the order they are drawn. */
+function tabNames() {
+	return screen
 		.getAllByRole("button")
 		.map((node) => node.props.accessibilityLabel)
-		.filter((name) => name === "Today" || name === "Browse");
-	expect(names).toEqual(["Today", "Browse"]);
+		.filter(
+			(name) => name === "Today" || name === "Upcoming" || name === "Browse",
+		);
+}
+
+const upcomingScreen = (
+	<View testID="upcoming">
+		<Text>Upcoming content</Text>
+	</View>
+);
+
+async function renderWithUpcoming() {
+	const given = fakes();
+	const props: MobileNavProps = { ...given.props, upcoming: upcomingScreen };
+	await render(<MobileNav {...props} />);
+	await act(async () => {});
+}
+
+test("REQ-004 AC-20 the tab bar has Today, Upcoming, Browse with upcoming", async () => {
+	await renderWithUpcoming();
+
+	expect(navTabs(true)).toEqual(["today", "upcoming", "browse"]);
+	expect(tabNames()).toEqual(["Today", "Upcoming", "Browse"]);
+	expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+	expect(screen.getByTestId("today")).toBeOnTheScreen();
+	expect(screen.queryByTestId("upcoming")).toBeNull();
+
+	await press("Upcoming");
+
+	expect(screen.getByTestId("upcoming")).toBeOnTheScreen();
+	expect(screen.queryByTestId("today")).toBeNull();
+	expect(screen.getByRole("button", { name: "Upcoming" })).toBeSelected();
+	expect(addButton()).toBeOnTheScreen();
+
+	await press("Browse");
+
+	expect(screen.queryByTestId("upcoming")).toBeNull();
+	expect(addButton()).toBeNull();
+
+	await press("Today");
+
+	expect(screen.getByTestId("today")).toBeOnTheScreen();
+});
+
+test("REQ-010 AC-34 without upcoming the tab bar has Today and Browse", async () => {
+	await renderNav();
+
+	expect(navTabs(false)).toEqual(["today", "browse"]);
+	expect(tabNames()).toEqual(["Today", "Browse"]);
 	for (const other of ["Upcoming", "Search"]) {
 		expect(screen.queryByRole("button", { name: other })).toBeNull();
 	}

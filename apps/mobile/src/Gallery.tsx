@@ -12,6 +12,8 @@ import {
 	type SectionsPort,
 	shownKinds,
 	type TodayData,
+	type UpcomingSnapshot,
+	weekPage,
 } from "@waw/api-contract/today";
 import {
 	type LabelColor,
@@ -57,6 +59,8 @@ import {
 	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures";
+import { upcomingWeek } from "./upcoming/upcoming-fixtures";
+import { UpcomingView } from "./upcoming/UpcomingView";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -213,6 +217,7 @@ export type GallerySection =
 	| "today-done"
 	| "today-empty"
 	| "today-tabs"
+	| "upcoming"
 	| "browse"
 	| "inbox"
 	| "project"
@@ -242,6 +247,7 @@ const titles: Record<GallerySection, string> = {
 	"today-done": "Today",
 	"today-empty": "Today",
 	"today-tabs": "Today",
+	upcoming: "Upcoming",
 	browse: "Browse",
 	inbox: "Inbox",
 	project: "Project",
@@ -630,6 +636,7 @@ export default function Gallery({
 
 	if (
 		section === "today-tabs" ||
+		section === "upcoming" ||
 		section === "browse" ||
 		section === "inbox" ||
 		section === "project" ||
@@ -689,10 +696,33 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				{...(data === allDoneData ? { onPlanWeek: () => {} } : {})}
 			/>
 		</ConnectedShell>
 	);
 }
+
+/** The first Upcoming week of the fixtures, read on Sunday 2026-11-22. */
+const upcomingSnapshot: UpcomingSnapshot = {
+	status: "ready",
+	page: weekPage("2026-11-23", "2026-11-22"),
+	days: weekPage("2026-11-23", "2026-11-22").days.map((day) => {
+		const tasks = upcomingWeek.days.find((d) => d.date === day.date)?.tasks;
+		return {
+			day,
+			rows: (tasks ?? []).map((task) => ({
+				task,
+				checked: false,
+				pending: false,
+			})),
+			count: tasks?.length ?? 0,
+			more: 0,
+		};
+	}),
+	openCount: 4,
+	failure: null,
+	notice: null,
+};
 
 // Answers the section pages at once, so the move picker is full when photographed.
 const sectionsPort: SectionsPort = {
@@ -708,6 +738,7 @@ function NavGallery({
 }: {
 	section:
 		| "today-tabs"
+		| "upcoming"
 		| "browse"
 		| "inbox"
 		| "project"
@@ -718,7 +749,14 @@ function NavGallery({
 	const [showCompleted, setShowCompleted] = useState(false);
 	return (
 		<NavFrame
-			tab={section === "today-tabs" ? "today" : "browse"}
+			tab={
+				section === "today-tabs"
+					? "today"
+					: section === "upcoming"
+						? "upcoming"
+						: "browse"
+			}
+			hasUpcoming={section === "today-tabs" || section === "upcoming"}
 			onTabChange={() => {}}
 			{...(section === "browse" ||
 			section === "project" ||
@@ -741,6 +779,16 @@ function NavGallery({
 						onShowCompleted={setShowCompleted}
 						onToggle={() => {}}
 						onRetry={() => {}}
+						projectMarkers
+					/>
+				) : null}
+				{section === "upcoming" ? (
+					<UpcomingView
+						snapshot={upcomingSnapshot}
+						onToggle={() => {}}
+						onRetry={() => {}}
+						onPreviousWeek={() => {}}
+						onNextWeek={() => {}}
 						projectMarkers
 					/>
 				) : null}

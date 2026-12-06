@@ -340,14 +340,54 @@ test("REQ-002 AC-10 a P4 row shows no marker", async () => {
 	).toHaveTextContent("P2");
 });
 
-test("Plan the week is not rendered", async () => {
+test("REQ-010 AC-34 Plan the week is not rendered without onPlanWeek", async () => {
 	for (const data of [allDoneData, emptyData, mixedData]) {
 		const { unmount } = await renderView(readySnapshot(data));
 
 		expect(heading("Today")).toBeOnTheScreen();
 		expect(screen.queryByText("Plan the week")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Plan the week" })).toBeNull();
 		await unmount();
 	}
+});
+
+test("REQ-004 AC-16 the all-done card shows Plan the week, which calls onPlanWeek", async () => {
+	const onPlanWeek = jest.fn();
+	const { props } = await renderView(readySnapshot(allDoneData), {
+		onPlanWeek,
+	});
+
+	const plan = screen.getByRole("button", { name: "Plan the week" });
+	expect(precedes("You closed everything on the list.", "Plan the week")).toBe(
+		true,
+	);
+	expect(onPlanWeek).not.toHaveBeenCalled();
+	await fireEvent.press(plan);
+
+	expect(onPlanWeek).toHaveBeenCalledTimes(1);
+	expect(props.onShowCompleted).not.toHaveBeenCalled();
+	// The card keeps its other controls.
+	expect(
+		screen.getByRole("button", { name: "Show completed" }),
+	).toBeOnTheScreen();
+});
+
+test("REQ-004 AC-16 Plan the week shows only on the all-done card", async () => {
+	const shown: Record<string, boolean> = {};
+	for (const [name, data] of [
+		["all done", allDoneData],
+		["empty", emptyData],
+		["mixed", mixedData],
+	] as const) {
+		const { unmount } = await renderView(readySnapshot(data), {
+			onPlanWeek: jest.fn(),
+		});
+
+		shown[name] = screen.queryByText("Plan the week") !== null;
+		await unmount();
+	}
+
+	expect(shown).toEqual({ "all done": true, empty: false, mixed: false });
 });
 
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
