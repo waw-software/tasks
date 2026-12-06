@@ -21,6 +21,7 @@ const current = [
 	"task-detail",
 	"projects",
 	"upcoming",
+	"filters",
 ];
 
 function healthWith(...capabilities: string[]): Answer {

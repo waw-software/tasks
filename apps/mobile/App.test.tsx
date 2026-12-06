@@ -136,6 +136,7 @@ const restored = {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		},
 		persisted: true,

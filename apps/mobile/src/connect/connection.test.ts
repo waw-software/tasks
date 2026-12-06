@@ -24,6 +24,7 @@ const HEALTH = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 const SIGNED_OUT = { ok: true, value: null };

@@ -42,6 +42,7 @@ export const HEALTH_FULL: HealthResponse = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };

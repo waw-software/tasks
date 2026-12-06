@@ -34,6 +34,7 @@ const HEALTH = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 const REVOKE = `DELETE /tokens/${ID}`;

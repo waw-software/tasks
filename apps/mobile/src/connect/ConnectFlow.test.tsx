@@ -90,6 +90,7 @@ const HEALTH = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };

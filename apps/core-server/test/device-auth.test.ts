@@ -291,6 +291,7 @@ describe("device auth", () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 		expect((await getCurrent(target)).statusCode).toBe(401);

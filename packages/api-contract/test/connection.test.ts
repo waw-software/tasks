@@ -23,6 +23,7 @@ const HEALTH = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 const SAVED: StoredConnection = {

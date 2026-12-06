@@ -523,6 +523,7 @@ function stubDesktopBridge() {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			]),
 		),
 	} satisfies DesktopBridge["connect"];
@@ -565,6 +566,7 @@ test("REQ-010 AC-34 App: a desktop preload whose tasks lack the quick-add calls 
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			]),
 		),
 		submit: vi.fn(async () => desktopView([])),
@@ -579,6 +581,7 @@ test("REQ-010 AC-34 App: a desktop preload whose tasks lack the quick-add calls 
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			]),
 		),
 	} satisfies DesktopBridge["connect"];

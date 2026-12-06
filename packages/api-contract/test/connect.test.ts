@@ -25,6 +25,7 @@ const HEALTH = {
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	],
 };
 const SIGNAL = { name: "caller signal" };

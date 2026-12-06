@@ -341,6 +341,7 @@ const projectsShown = shownKinds((name) =>
 		"task-detail",
 		"projects",
 		"upcoming",
+		"filters",
 	].includes(name),
 );
 
