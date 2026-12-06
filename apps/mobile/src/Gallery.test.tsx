@@ -484,7 +484,7 @@ describe("Gallery", () => {
 		).toBeOnTheScreen();
 		expect(screen.getByText("2 OPEN TASKS")).toBeOnTheScreen();
 		expect(screen.getByText("COMPLETED")).toBeOnTheScreen();
-		expect(screen.getByText("Done on 1 Oct · Home")).toBeOnTheScreen();
+		expect(screen.getByText(/Done on 1 Oct · Home$/)).toBeOnTheScreen();
 		expect(
 			screen.getByRole("button", { name: "Save as filter" }),
 		).toBeOnTheScreen();
@@ -513,10 +513,14 @@ describe("Gallery", () => {
 			expect(screen.getByRole("button", { name })).toBeOnTheScreen();
 		}
 		expect(screen.getByText("FILTERS")).toBeOnTheScreen();
-		expect(screen.getByText("Priority 1")).toBeOnTheScreen();
-		expect(screen.getByText("3")).toBeOnTheScreen();
-		expect(screen.getByText("This week at work")).toBeOnTheScreen();
-		expect(screen.getByText("5")).toBeOnTheScreen();
+		const rows = screen.getAllByTestId("filter-row");
+		expect(rows).toHaveLength(2);
+		expect(within(rows[0] as never).getByText("Priority 1")).toBeOnTheScreen();
+		expect(within(rows[0] as never).getByText("3")).toBeOnTheScreen();
+		expect(
+			within(rows[1] as never).getByText("This week at work"),
+		).toBeOnTheScreen();
+		expect(within(rows[1] as never).getByText("5")).toBeOnTheScreen();
 	});
 
 	it("REQ-002 AC-06 the inbox section shows 3 to sort and No date", async () => {
