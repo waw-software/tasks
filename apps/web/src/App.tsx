@@ -34,6 +34,11 @@ import {
 } from "./connect/desktop.ts";
 import { Shell } from "./connect/Shell.tsx";
 import { UpdateServer } from "./connect/UpdateServer.tsx";
+import {
+	previewReply,
+	weekDraft,
+	weekTasksReply,
+} from "./filters/filters-fixtures.ts";
 import Gallery from "./Gallery.tsx";
 import type { ShellPanel } from "./nav/AppShell.tsx";
 import { AppShell } from "./nav/AppShell.tsx";
@@ -62,6 +67,7 @@ import {
 import type { QuickAddRequests } from "./quick-add/useQuickAdd.ts";
 import { Setup } from "./Setup.tsx";
 import {
+	FILTER_IDS,
 	galleryFilters,
 	readySearch,
 	rentDraft,
@@ -262,9 +268,12 @@ function NavGallery({
 		week: async (query) => ({ ok: true, value: weekReply(query) }),
 	}));
 	const [filters] = useState<FiltersBridge>(() => ({
-		search: async (query) => ({ ok: true, value: searchReply(query) }),
+		search: async (query) => ({
+			ok: true,
+			value: query.preview ? previewReply(query) : searchReply(query),
+		}),
 		list: async () => ({ ok: true, value: galleryFilters }),
-		tasks: () => never(),
+		tasks: async () => ({ ok: true, value: weekTasksReply }),
 		create: () => never(),
 		update: () => never(),
 	}));
@@ -783,6 +792,30 @@ export default function App() {
 				route={{ name: "search" }}
 				search={{ draft: rentDraft, snapshot: readySearch() }}
 			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/search-save") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "search" }}
+				search={{ draft: rentDraft, snapshot: readySearch() }}
+				initialPanel={{ kind: "new-filter", draft: rentDraft }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/filter-edit") {
+		return (
+			<NavGallery
+				key={hash}
+				route={{ name: "search" }}
+				initialPanel={{ kind: "new-filter", draft: weekDraft }}
+			/>
+		);
+	}
+	if (galleryEnabled && hash === "#/gallery/filter-view") {
+		return (
+			<NavGallery key={hash} route={{ name: "filter", id: FILTER_IDS.week }} />
 		);
 	}
 	if (galleryEnabled && hash === "#/gallery/search-idle") {

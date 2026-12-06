@@ -32,6 +32,7 @@ export default defineConfig({
 		"task-detail-web.spec.ts",
 		"projects-web.spec.ts",
 		"upcoming-web.spec.ts",
+		"filters-web.spec.ts",
 	],
 	retries: 0,
 	workers: 1,

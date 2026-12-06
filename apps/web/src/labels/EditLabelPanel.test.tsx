@@ -134,6 +134,40 @@ function openDelete() {
 	fireEvent.click(screen.getByRole("button", { name: "Delete label" }));
 }
 
+describe("EditLabelPanel Show tasks", () => {
+	function renderWith(onShowTasks?: () => void) {
+		render(
+			<EditLabelPanel
+				label={money}
+				layout="panel"
+				labels={async () => ok([{ ...money }])}
+				projects={{
+					updateLabel: async () => ok({ ...money }),
+					removeLabel: async () => ok(null),
+				}}
+				onChanged={vi.fn()}
+				onSaved={vi.fn()}
+				onDeleted={vi.fn()}
+				onClose={vi.fn()}
+				onUnauthorized={vi.fn()}
+				{...(onShowTasks ? { onShowTasks } : {})}
+			/>,
+		);
+	}
+
+	test("Show tasks shows only with onShowTasks", () => {
+		const onShowTasks = vi.fn();
+		renderWith(onShowTasks);
+
+		fireEvent.click(screen.getByRole("button", { name: "Show tasks" }));
+		expect(onShowTasks).toHaveBeenCalledTimes(1);
+		cleanup();
+
+		renderWith();
+		expect(screen.queryByRole("button", { name: "Show tasks" })).toBeNull();
+	});
+});
+
 describe("EditLabelPanel title", () => {
 	test.each(["panel", "full"] as const)(
 		"the %s layout has the level-1 heading Edit label",

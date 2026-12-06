@@ -31,6 +31,8 @@ export type EditLabelPanelProps = {
 	onDeleted(): void;
 	onClose(): void;
 	onUnauthorized(): void;
+	/** With it, the footer offers Show tasks. */
+	onShowTasks?: () => void;
 };
 
 const labelStyle: React.CSSProperties = {
@@ -183,13 +185,23 @@ export function EditLabelPanel(p: EditLabelPanelProps): React.JSX.Element {
 				onClose={p.onClose}
 				action={full ? saveButton : undefined}
 				footer={
-					<Button
-						variant="secondary"
-						label="Delete label"
-						onPress={() => void openDelete()}
-						disabled={listState === "loading" || listState === "no-count"}
-						fullWidth
-					/>
+					<>
+						{p.onShowTasks ? (
+							<Button
+								variant="secondary"
+								label="Show tasks"
+								onPress={p.onShowTasks}
+								fullWidth
+							/>
+						) : null}
+						<Button
+							variant="secondary"
+							label="Delete label"
+							onPress={() => void openDelete()}
+							disabled={listState === "loading" || listState === "no-count"}
+							fullWidth
+						/>
+					</>
 				}
 			>
 				<div

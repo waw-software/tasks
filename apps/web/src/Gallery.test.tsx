@@ -828,6 +828,76 @@ test("REQ-004 AC-19 #/gallery/search-picker at 1440: the Project picker is a non
 	expect(fetchStub).not.toHaveBeenCalled();
 });
 
+function selectedText(name: string) {
+	const select = screen.getByRole<HTMLSelectElement>("combobox", { name });
+	return select.selectedOptions[0]?.textContent;
+}
+
+test("REQ-006 AC-26 #/gallery/search-save at 1440: Save as filter panel with Name rent, Text has rent, Project is Home, Matches 2 open tasks now. and the bot note", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/search-save", 1440);
+
+	expect(heading(1, "Save as filter")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value,
+	).toBe("rent");
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Text has" }).value,
+	).toBe("rent");
+	expect(selectedText("Project is")).toBe("Home");
+	expect(
+		await screen.findByText("Matches 2 open tasks now.", { exact: false }),
+	).toBeDefined();
+	expect(
+		screen.getByText(
+			"Bots see saved filters too, so WAW Bot can fetch this list by name.",
+			{
+				exact: false,
+			},
+		),
+	).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("#/gallery/filter-edit at 390: New filter, Project is Work, Due is This week, Matches now · 5 tasks, three rows, and 2 more", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/filter-edit", 390);
+
+	expect(heading(1, "New filter")).toBeDefined();
+	expect(selectedText("Project is")).toBe("Work");
+	expect(selectedText("Due is")).toBe("This week");
+	expect(
+		await screen.findByRole("heading", { name: "Matches now · 5 tasks" }),
+	).toBeDefined();
+	for (const title of [
+		"Send the weekly report",
+		"Prepare the release notes",
+		"Review the pull request",
+	]) {
+		expect(screen.getByText(title)).toBeDefined();
+	}
+	expect(screen.getByText("and 2 more")).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test.each([1440, 390])(
+	"REQ-004 #/gallery/filter-view at %i: This week at work, 5 tasks, 1 completed · Show",
+	async (width) => {
+		const fetchStub = openGalleryRoute("#/gallery/filter-view", width);
+
+		expect(heading(1, "WAW Tasks")).toBeDefined();
+		expect(
+			await screen.findByRole("heading", {
+				level: 2,
+				name: "This week at work",
+			}),
+		).toBeDefined();
+		expect(await screen.findByText("5 tasks")).toBeDefined();
+		expect(
+			await screen.findByRole("button", { name: "1 completed · Show" }),
+		).toBeDefined();
+		expect(fetchStub).not.toHaveBeenCalled();
+	},
+);
+
 test("the search gallery routes open only in a gallery build", async () => {
 	const routes: [string, number, string][] = [
 		["#/gallery/search", 390, "2 open tasks"],
@@ -837,6 +907,9 @@ test("the search gallery routes open only in a gallery build", async () => {
 			"Type to search your tasks, or pick a condition.",
 		],
 		["#/gallery/search-picker", 1440, "Project"],
+		["#/gallery/search-save", 1440, "Save as filter"],
+		["#/gallery/filter-edit", 390, "New filter"],
+		["#/gallery/filter-view", 1440, "This week at work"],
 	];
 	for (const [hash, width, text] of routes) {
 		const fetchOff = openGalleryRoute(hash, width, false);
