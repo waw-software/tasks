@@ -26,6 +26,7 @@ const BODY_ROUTES = [
 	"POST /labels",
 	"POST /parse",
 	"POST /projects",
+	"POST /search",
 	"POST /sections",
 	"POST /session",
 	"POST /setup/claim",
