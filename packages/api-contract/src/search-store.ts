@@ -117,6 +117,8 @@ type Entry = {
 	completed: boolean;
 	state: "sending" | "confirmed";
 	promise: Promise<void>;
+	/** The confirmed toggle this one replaced: it comes back when this one fails. */
+	previous?: Entry;
 };
 
 export function createSearchStore(
@@ -134,7 +136,6 @@ export function createSearchStore(
 	let askedDate: string | null = null; // the local date of the latest successful read
 	let entries = new Map<string, Entry>();
 	let seq = 0; // a read that is not the latest is dropped
-	let epoch = 0; // results from before "unauthorized" or dispose are dropped
 	let terminal = false;
 	let disposed = false;
 	let cancelDebounce: (() => void) | null = null;
@@ -212,7 +213,6 @@ export function createSearchStore(
 
 	function goTerminal(): void {
 		terminal = true;
-		epoch += 1;
 		seq += 1;
 		base = null;
 		entries = new Map();
@@ -230,8 +230,7 @@ export function createSearchStore(
 	}
 
 	function goIdle(): void {
-		seq += 1; // the reply in flight is dropped
-		epoch += 1;
+		seq += 1; // the reply in flight is dropped, an unauthorized one is not
 		status = "idle";
 		base = null;
 		entries = new Map();
@@ -245,7 +244,6 @@ export function createSearchStore(
 		if (disposed || terminal) return;
 		seq += 1;
 		const mine = seq;
-		const startedIn = epoch;
 		status = "loading";
 		publish();
 		const date = localToday(clock.now(), clock.timeZone());
@@ -255,7 +253,12 @@ export function createSearchStore(
 			...(preview ? { preview: true } : {}),
 		};
 		const result = await settle(() => port.search(query));
-		if (disposed || startedIn !== epoch || mine !== seq) return;
+		if (disposed || terminal) return;
+		if (!result.ok && result.error === "unauthorized") {
+			goTerminal();
+			return;
+		}
+		if (mine !== seq) return;
 		if (result.ok) {
 			const view = result.value;
 			base = {
@@ -267,14 +270,13 @@ export function createSearchStore(
 			// A read is the truth again; only calls still open are kept on top of it.
 			for (const [id, entry] of entries) {
 				if (entry.state === "confirmed") entries.delete(id);
+				else delete entry.previous;
 			}
 			failure = null;
 			askedDate = date;
 			status = "ready";
 			armDayTimer(); // armed before publish: a listener may dispose the store
 			publish();
-		} else if (result.error === "unauthorized") {
-			goTerminal();
 		} else {
 			base = null;
 			entries = new Map();
@@ -310,7 +312,6 @@ export function createSearchStore(
 	}
 
 	async function send(id: string, entry: Entry): Promise<void> {
-		const startedIn = epoch;
 		const date = localToday(clock.now(), clock.timeZone());
 		const setCompleted = port.setCompleted;
 		const result =
@@ -319,15 +320,20 @@ export function createSearchStore(
 				: await settle(() =>
 						setCompleted.call(port, id, entry.completed, date),
 					);
-		if (disposed || startedIn !== epoch) return;
-		if (result.ok) {
-			entry.state = "confirmed";
-			failure = null;
-		} else if (result.error === "unauthorized") {
+		if (disposed || terminal) return;
+		if (!result.ok && result.error === "unauthorized") {
 			goTerminal();
 			return;
+		}
+		// A cleared draft or a failed read dropped the entry: nothing to settle.
+		if (entries.get(id) !== entry) return;
+		if (result.ok) {
+			entry.state = "confirmed";
+			delete entry.previous;
+			failure = null;
 		} else {
-			entries.delete(id);
+			if (entry.previous === undefined) entries.delete(id);
+			else entries.set(id, entry.previous);
 			failure = "toggle";
 		}
 		publish();
@@ -376,6 +382,7 @@ export function createSearchStore(
 				completed,
 				state: "sending",
 				promise: Promise.resolve(),
+				...(existing === undefined ? {} : { previous: existing }),
 			};
 			entries.set(id, entry);
 			publish();
@@ -391,7 +398,6 @@ export function createSearchStore(
 		},
 		dispose() {
 			disposed = true;
-			epoch += 1;
 			stopDebounce();
 			stopDayTimer();
 			listeners.clear();

@@ -551,6 +551,64 @@ describe("the search store", () => {
 		expect(busy.searches).toHaveLength(1);
 	});
 
+	it("REQ-004 an unauthorized reply of a superseded read still signs out once", async () => {
+		const ctx = setup();
+		ctx.store.setDraft({ text: "a", conditions: {} });
+		ctx.store.setDraft({ text: "b", conditions: {} });
+		await flush();
+		search(ctx, 0).resolve({ ok: false, error: "unauthorized" });
+		await flush();
+		const snap = ctx.store.getSnapshot();
+		expect(snap.status).toBe("error");
+		if (snap.status === "error") expect(snap.error).toBe("unauthorized");
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+		search(ctx, 1).resolve(ok(view([B], [])));
+		await flush();
+		const after = ctx.store.getSnapshot();
+		expect(after.status).toBe("error");
+		if (after.status === "error") expect(after.error).toBe("unauthorized");
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+	});
+
+	it("REQ-004 an unauthorized toggle after the draft is cleared still signs out once", async () => {
+		const ctx = await loaded();
+		const pending = ctx.store.toggle("a", true);
+		await flush();
+		ctx.store.setDraft({ text: "", conditions: {} });
+		expect(ctx.store.getSnapshot().status).toBe("idle");
+		complete(ctx, 0).resolve({ ok: false, error: "unauthorized" });
+		await pending;
+		await flush();
+		const snap = ctx.store.getSnapshot();
+		expect(snap.status).toBe("error");
+		if (snap.status === "error") expect(snap.error).toBe("unauthorized");
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+	});
+
+	it("REQ-004 a failed undo keeps the confirmed completion", async () => {
+		const ctx = await loaded();
+		const done = ctx.store.toggle("a", true);
+		await flush();
+		complete(ctx, 0).resolve({
+			ok: true,
+			value: task("a", { completedAt: "2026-12-06T10:00:00.000Z" }),
+		});
+		await done;
+		await flush();
+		const undo = ctx.store.toggle("a", false);
+		await flush();
+		complete(ctx, 1).resolve({ ok: false, error: "unreachable" });
+		await undo;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+			{ id: "b", checked: false, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(1);
+		expect(ready(ctx).completedCount).toBe(2);
+		expect(ready(ctx).failure).toBe("toggle");
+	});
+
 	it("a failed read is error; refresh retries", async () => {
 		const ctx = setup();
 		ctx.store.setDraft({ text: "rent", conditions: {} });
