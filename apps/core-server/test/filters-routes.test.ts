@@ -993,6 +993,48 @@ describe("filters routes", () => {
 		expect(rows[filterId]?.conditions).toStrictEqual(stored);
 	});
 
+	it("D1 a stored project or label value that is not a UUID gives null refs and keeps its conditions", async () => {
+		const stored = { project: "inbox-v2", label: "work" };
+		// The connection would list a task and count it, if it were asked.
+		const { db, rows } = filtersDb([filterRow({ conditions: stored })], {
+			openCounts: [3],
+			openTasks: [taskRow],
+		});
+		const target = await start(db);
+		const reply = {
+			id: filterId,
+			name: "Work",
+			conditions: stored,
+			createdAt: CREATED,
+			project: null,
+			label: null,
+		};
+
+		const list = await send(target, "GET", `/filters?date=${date}`);
+
+		expect(list.statusCode).toBe(200);
+		expect(list.json()).toStrictEqual({ filters: [{ ...reply, count: 0 }] });
+
+		const tasks = await send(
+			target,
+			"GET",
+			`/filters/${filterId}/tasks?date=${date}`,
+		);
+
+		expect(tasks.statusCode).toBe(200);
+		expect(tasks.json()).toStrictEqual({
+			filter: reply,
+			open: { tasks: [], count: 0 },
+			completed: { tasks: [], count: 0 },
+		});
+
+		const renamed = await patch(target, filterId, { name: "Renamed" });
+
+		expect(renamed.statusCode).toBe(200);
+		expect(renamed.json()).toStrictEqual({ ...reply, name: "Renamed" });
+		expect(rows[filterId]?.conditions).toStrictEqual(stored);
+	});
+
 	it("Q11 POST /search refuses an unknown condition key", async () => {
 		const { db } = filtersDb();
 		const target = await start(db);
