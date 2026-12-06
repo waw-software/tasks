@@ -23,6 +23,7 @@ export default defineConfig({
 		"tasks-api.spec.ts",
 		"task-detail-api.spec.ts",
 		"today-api.spec.ts",
+		"upcoming-api.spec.ts",
 		"quick-add-api.spec.ts",
 		"projects-api.spec.ts",
 		"today-web.spec.ts",
