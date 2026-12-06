@@ -447,12 +447,15 @@ describe("devRoute", () => {
 		const info = jest.spyOn(console, "info").mockImplementation(() => {});
 		try {
 			for (const action of UPCOMING_ACTIONS) {
-				const { control, calls } = fakeControl("shell");
+				// An M8 server lists projects but not upcoming: Browse navigation works.
+				const { control, nav, calls } = navControl();
 				Reflect.deleteProperty(control, "upcoming");
-				Reflect.deleteProperty(control, "nav");
 
 				expect(runDevAction(action, control)).toBe("no-target");
 				expect(calls).toEqual([]);
+				for (const method of NAV_METHODS) {
+					expect(nav[method]).not.toHaveBeenCalled();
+				}
 			}
 		} finally {
 			info.mockRestore();

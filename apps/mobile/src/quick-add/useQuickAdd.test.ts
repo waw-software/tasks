@@ -1043,11 +1043,17 @@ describe("useQuickAdd", () => {
 
 		it("REQ-005 AC-23 the pressed day is the default with its chip", async () => {
 			const m = await mountWithDay(() => PRESSED);
-			await openAndApply(
-				m,
-				"Call Anna",
-				view({ text: "Call Anna", title: "Call Anna" }),
-			);
+			await open(m);
+
+			expect(m.current().sheet.chips).toStrictEqual([
+				{ kind: "date", text: "Thu 26 Nov" },
+			]);
+
+			await type(m, "Call Anna");
+			await answerParse(m, 0, {
+				ok: true,
+				value: view({ text: "Call Anna", title: "Call Anna" }),
+			});
 
 			expect(m.current().sheet.chips).toStrictEqual([
 				{ kind: "date", text: "Thu 26 Nov" },

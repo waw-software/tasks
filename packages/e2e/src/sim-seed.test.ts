@@ -711,12 +711,19 @@ describe("sim-seed", () => {
 		);
 	});
 
-	it.each([
-		["seed upcoming", { kind: "seed", fixture: "upcoming" }],
-		["  seed upcoming ", { kind: "seed", fixture: "upcoming" }],
-		["seed upcoming now", { kind: "error", line: "error unknown command" }],
-	])("REQ-004 parseCommand reads seed upcoming: %j", (text, command) => {
-		expect(parseCommand(text)).toEqual(command);
+	it("REQ-004 parseCommand reads seed upcoming and refuses extra words", () => {
+		expect(parseCommand("seed upcoming")).toEqual({
+			kind: "seed",
+			fixture: "upcoming",
+		});
+		expect(parseCommand("  seed upcoming ")).toEqual({
+			kind: "seed",
+			fixture: "upcoming",
+		});
+		expect(parseCommand("seed upcoming now")).toEqual({
+			kind: "error",
+			line: "error unknown command",
+		});
 	});
 
 	it.each([
