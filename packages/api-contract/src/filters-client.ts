@@ -1,4 +1,6 @@
 // The search and saved-filter replies of the server: decoded for every app, with the limits of the contract.
+
+import type { Failure, RequestFn } from "./connection-types.js";
 import {
 	CONDITION_KEYS,
 	checkConditions,
@@ -6,9 +8,7 @@ import {
 	FILTERS_MAX,
 	type FilterConditions,
 	isEmptyConditions,
-	unknownConditionKeys,
 } from "./filter-conditions.js";
-import type { Failure, RequestFn } from "./connection-types.js";
 import {
 	COMPLETED_LISTED_MAX,
 	checkProjectName,
@@ -27,8 +27,8 @@ import {
 	sendTaskRequest,
 	TASK_MAX_REPLY_BYTES,
 	type TaskReply,
-	type TaskView,
 	type TasksAuth,
+	type TaskView,
 	TODAY_MAX_REPLY_BYTES,
 	taskHeaders,
 } from "./today-client.js";
@@ -130,12 +130,24 @@ function decodeConditions(
 ): { conditions: FilterConditions; unknownKeys: string[] } | null {
 	if (!isObject(value)) return null;
 	const known: Record<string, unknown> = {};
-	for (const key of CONDITION_KEYS) {
-		if (Object.hasOwn(value, key)) known[key] = value[key];
+	const unknownKeys: string[] = [];
+	const knownKeys: readonly string[] = CONDITION_KEYS;
+	for (const key of Object.keys(value)) {
+		if (!knownKeys.includes(key)) {
+			unknownKeys.push(key);
+			continue;
+		}
+		const item = value[key];
+		if (typeof item !== "string") return null;
+		if (checkConditions({ [key]: item }).ok) {
+			known[key] = item;
+		} else {
+			unknownKeys.push(key);
+		}
 	}
 	const check = checkConditions(known);
 	if (!check.ok) return null;
-	return { conditions: check.value, unknownKeys: unknownConditionKeys(value) };
+	return { conditions: check.value, unknownKeys };
 }
 
 function decodeProjectRef(value: unknown): FilterProjectRefView | null {
@@ -180,15 +192,19 @@ export function decodeFilter(value: unknown): FilterView | null {
 	const label = value.label === null ? null : decodeLabelRef(value.label);
 	if (value.project !== null && project === null) return null;
 	if (value.label !== null && label === null) return null;
-	const conditionProject =
-		conditions.project !== undefined && conditions.project !== "inbox"
-			? conditions.project
-			: null;
-	if ((conditionProject !== null) !== (project !== null)) return null;
-	if (project !== null && project.id !== conditionProject) return null;
-	const conditionLabel = conditions.label ?? null;
-	if ((conditionLabel !== null) !== (label !== null)) return null;
-	if (label !== null && label.id !== conditionLabel) return null;
+	if (!unknownKeys.includes("project")) {
+		const conditionProject =
+			conditions.project !== undefined && conditions.project !== "inbox"
+				? conditions.project
+				: null;
+		if ((conditionProject !== null) !== (project !== null)) return null;
+		if (project !== null && project.id !== conditionProject) return null;
+	}
+	if (!unknownKeys.includes("label")) {
+		const conditionLabel = conditions.label ?? null;
+		if ((conditionLabel !== null) !== (label !== null)) return null;
+		if (label !== null && label.id !== conditionLabel) return null;
+	}
 	return {
 		id: id.toLowerCase(),
 		name,
