@@ -9,6 +9,7 @@ import type {
 	ServerProbe,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type { QuickAddRequests } from "../quick-add/useQuickAdd.ts";
@@ -121,6 +122,19 @@ export function findDesktopProjects(host: {
 		: null;
 }
 
+/** The preload's Upcoming namespace when it has `week`, else null. */
+export function findDesktopUpcoming(host: {
+	wawDesktop?: unknown;
+}): UpcomingBridge | null {
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { upcoming } = root as { upcoming?: unknown };
+	if (typeof upcoming !== "object" || upcoming === null) return null;
+	return typeof (upcoming as Record<string, unknown>).week === "function"
+		? (upcoming as UpcomingBridge)
+		: null;
+}
+
 /** The preload's pairing namespace when it has `issue`, else null. */
 export function findDesktopPairing(host: {
 	wawDesktop?: unknown;
@@ -196,6 +210,14 @@ export function createDesktopProjectsAdapter(
 		move: (taskId, to, date) => guard(() => bridge.move(taskId, to, date)),
 		updateLabel: (id, patch) => guard(() => bridge.updateLabel(id, patch)),
 		removeLabel: (id) => guard(() => bridge.removeLabel(id)),
+	});
+}
+
+export function createDesktopUpcomingAdapter(
+	bridge: UpcomingBridge,
+): UpcomingBridge {
+	return Object.freeze<UpcomingBridge>({
+		week: (query) => guard(() => bridge.week(query)),
 	});
 }
 

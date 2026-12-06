@@ -5,6 +5,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import { createTransport } from "@waw/api-contract/connection";
 import {
@@ -18,6 +19,7 @@ import {
 	deleteSection,
 	deleteTask,
 	fetchToday,
+	fetchUpcoming,
 	getCascadeCounts,
 	getInbox,
 	getProjectTasks,
@@ -163,6 +165,21 @@ export function createBrowserProjectsPort(
 		removeLabel: (id) =>
 			transport.run((request, signal) =>
 				deleteLabel(request, signal, origin, auth, id),
+			),
+	});
+}
+
+/** The fetcher comes first and the origin second, the order of the M9 plan. */
+export function createBrowserUpcomingPort(
+	fetcher: BrowserFetch,
+	origin: string,
+	options: { timeoutMs?: number } = {},
+): UpcomingBridge {
+	const transport = createCookieTransport(fetcher, options);
+	return Object.freeze<UpcomingBridge>({
+		week: (query) =>
+			transport.run((request, signal) =>
+				fetchUpcoming(request, signal, origin, auth, query),
 			),
 	});
 }
