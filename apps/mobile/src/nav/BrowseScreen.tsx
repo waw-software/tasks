@@ -1,5 +1,6 @@
 import {
 	archivedRows,
+	type FilterSummaryView,
 	type NavSnapshot,
 	projectRows,
 	type SidebarProjectRow,
@@ -25,6 +26,9 @@ export type BrowseScreenProps = {
 	onOpenProject?: (id: string) => void;
 	onNewProject?: () => void;
 	onEditLabel?: (id: string) => void;
+	/** Given with the capability filters: the FILTERS group; null while not read yet. */
+	filters?: readonly FilterSummaryView[] | null;
+	onOpenFilter?: (id: string) => void;
 };
 
 export function BrowseScreen(p: BrowseScreenProps): React.JSX.Element {
@@ -128,6 +132,24 @@ export function BrowseScreen(p: BrowseScreenProps): React.JSX.Element {
 					</View>
 				</View>
 			)}
+			{p.filters !== undefined && p.filters !== null && (
+				<View style={styles.group}>
+					<GroupHeader label="Filters" />
+					{p.filters.length === 0 ? (
+						<Text style={styles.muted}>No filters yet</Text>
+					) : (
+						<View>
+							{p.filters.map((filter) => (
+								<FilterRow
+									key={filter.id}
+									filter={filter}
+									onOpenFilter={p.onOpenFilter}
+								/>
+							))}
+						</View>
+					)}
+				</View>
+			)}
 		</ScrollView>
 	);
 }
@@ -187,7 +209,62 @@ function ProjectRow({
 	);
 }
 
+function FilterRow({
+	filter,
+	onOpenFilter,
+}: {
+	filter: FilterSummaryView;
+	onOpenFilter?: ((id: string) => void) | undefined;
+}) {
+	const body = (
+		<View testID="filter-row" style={styles.row}>
+			<View
+				testID="filter-icon"
+				accessibilityElementsHidden
+				importantForAccessibility="no-hide-descendants"
+				style={styles.funnel}
+			>
+				<View style={styles.funnelTop} />
+				<View style={styles.funnelStem} />
+			</View>
+			<Text style={styles.name}>{filter.name}</Text>
+			<Text style={styles.count}>{filter.count}</Text>
+		</View>
+	);
+
+	if (onOpenFilter === undefined) return body;
+	return (
+		<Pressable
+			accessibilityRole="button"
+			accessibilityLabel={filter.name}
+			onPress={() => onOpenFilter(filter.id)}
+		>
+			{body}
+		</Pressable>
+	);
+}
+
 const styles = StyleSheet.create({
+	funnel: {
+		width: theme.size.sidebarWordmarkIcon,
+		height: theme.size.sidebarWordmarkIcon,
+		alignItems: "center",
+	},
+	funnelTop: {
+		width: 0,
+		height: 0,
+		borderLeftWidth: theme.size.sidebarWordmarkIcon / 2,
+		borderRightWidth: theme.size.sidebarWordmarkIcon / 2,
+		borderTopWidth: theme.size.sidebarWordmarkIcon / 2,
+		borderLeftColor: "transparent",
+		borderRightColor: "transparent",
+		borderTopColor: theme.color.muted,
+	},
+	funnelStem: {
+		width: theme.size.sidebarWordmarkIcon / 4,
+		height: theme.size.sidebarWordmarkIcon / 2,
+		backgroundColor: theme.color.muted,
+	},
 	screen: {
 		flex: 1,
 		backgroundColor: theme.color.bg,

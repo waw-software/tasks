@@ -5,6 +5,7 @@ import type {
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
+	type FilterSummaryView,
 	type LabelCountView,
 	nameKey,
 	type ProjectListView,
@@ -43,11 +44,22 @@ type StackEntry =
 export type NavState =
 	| { tab: "today" }
 	| { tab: "upcoming" }
+	| { tab: "search" }
 	| { tab: "browse"; stack: StackEntry[] };
 
-/** The tab bar: Upcoming only with the capability. */
-export function navTabs(hasUpcoming: boolean): readonly TabId[] {
-	return hasUpcoming ? ["today", "upcoming", "browse"] : ["today", "browse"];
+type NavTab = "today" | "upcoming" | "search" | "browse";
+
+/** The tab bar: Upcoming and Search only with their capabilities. */
+export function navTabs(
+	hasUpcoming: boolean,
+	hasFilters: boolean,
+): readonly TabId[] {
+	return [
+		"today",
+		...(hasUpcoming ? (["upcoming"] as const) : []),
+		...(hasFilters ? (["search"] as const) : []),
+		"browse",
+	];
 }
 
 /** What the dev routes drive; false = the target is not found or not possible. */
@@ -65,13 +77,15 @@ export type NavActions = {
 };
 
 export function NavFrame(p: {
-	tab: "today" | "upcoming" | "browse";
-	onTabChange(tab: "today" | "upcoming" | "browse"): void;
+	tab: NavTab;
+	onTabChange(tab: NavTab): void;
 	onAdd?: () => void;
 	/** The tab bar; default shown. */
 	bar?: boolean;
 	/** Given with the capability upcoming: the tab bar has the Upcoming tab. */
 	hasUpcoming?: boolean;
+	/** Given with the capability filters: the tab bar has the Search tab. */
+	hasFilters?: boolean;
 	children: ReactNode;
 }): React.JSX.Element {
 	return (
@@ -79,10 +93,15 @@ export function NavFrame(p: {
 			{p.children}
 			{p.bar === false ? null : (
 				<TabBar
-					tabs={navTabs(p.hasUpcoming === true)}
+					tabs={navTabs(p.hasUpcoming === true, p.hasFilters === true)}
 					activeTab={p.tab}
 					onTabChange={(tab) => {
-						if (tab === "today" || tab === "upcoming" || tab === "browse") {
+						if (
+							tab === "today" ||
+							tab === "upcoming" ||
+							tab === "search" ||
+							tab === "browse"
+						) {
 							p.onTabChange(tab);
 						}
 					}}
@@ -105,6 +124,11 @@ export type MobileNavProps = {
 	upcoming?: ReactNode;
 	/** Filled while mounted with the call that opens the Upcoming tab (Plan the week). */
 	openUpcoming?: { current: (() => void) | null };
+	/** The Search screen, given only with the capability filters: mounted while its tab is open. */
+	search?: ReactNode;
+	/** The filters of Browse's FILTERS group (null: not read yet); none without the capability. */
+	filters?: FilterSummaryView[] | null;
+	onOpenFilter?: (id: string) => void;
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask">;
 	onAdd(): void;
 	changes: number;
@@ -283,6 +307,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 	const showsAdd =
 		state.tab === "today" ||
 		state.tab === "upcoming" ||
+		state.tab === "search" ||
 		top === "inbox" ||
 		projectLive;
 
@@ -317,8 +342,8 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 		};
 	}, [openUpcoming]);
 
-	function changeTab(tab: "today" | "upcoming" | "browse") {
-		if (tab === "today" || tab === "upcoming") {
+	function changeTab(tab: NavTab) {
+		if (tab === "today" || tab === "upcoming" || tab === "search") {
 			setState({ tab });
 			return;
 		}
@@ -380,6 +405,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 			onTabChange={changeTab}
 			bar={!full}
 			hasUpcoming={p.upcoming !== undefined}
+			hasFilters={p.search !== undefined}
 			{...(showsAdd ? { onAdd: p.onAdd } : {})}
 		>
 			<ConnectedShell {...p.shell} nav scrolls={state.tab !== "upcoming"}>
@@ -389,6 +415,9 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 				{state.tab === "upcoming" ? (
 					<View style={styles.fill}>{p.upcoming}</View>
 				) : null}
+				{state.tab === "search" ? (
+					<View style={styles.fill}>{p.search}</View>
+				) : null}
 				{state.tab === "browse" && top === undefined ? (
 					<BrowseScreen
 						snapshot={p.nav.snapshot}
@@ -397,6 +426,8 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 						onNewProject={() => push({ newProject: true })}
 						onEditLabel={(id) => setLabelEdit({ id, deleting: false })}
 						onRetry={refresh}
+						{...(p.filters !== undefined ? { filters: p.filters } : {})}
+						{...(p.onOpenFilter ? { onOpenFilter: p.onOpenFilter } : {})}
 						onSignOut={p.shell.onSignOut}
 						signOutPending={p.shell.signOutPending}
 						{...(p.onPairPhone ? { onPairPhone: p.onPairPhone } : {})}

@@ -8,16 +8,11 @@ import type {
 } from "@waw/api-contract/connect";
 import {
 	createNavStore,
+	type FilterSummaryView,
 	type LabelCountView,
 	type NavSnapshot,
 } from "@waw/api-contract/today";
-import {
-	useCallback,
-	useMemo,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 
 export type NavHandle = {
 	snapshot: NavSnapshot;
@@ -31,19 +26,37 @@ export function useNav(o: {
 	serverUrl: string;
 	today(): string;
 	onUnauthorized(): void;
+	/** Given with the capability filters: /filters is read only then. */
+	filters?(date: string): Promise<ConnectResult<FilterSummaryView[]>>;
 }): NavHandle {
 	const latest = useRef(o.onUnauthorized);
 	latest.current = o.onUnauthorized;
-	// One store per mounted shell: the connection of a start never changes.
-	const [store] = useState(() =>
-		createNavStore(
-			{ list: o.projects.list, labels: o.labels },
-			{
-				host: new URL(o.serverUrl).host,
-				today: o.today,
-				onUnauthorized: () => latest.current(),
-			},
-		),
+	const filtersRef = useRef(o.filters);
+	filtersRef.current = o.filters;
+	const hasFilters = o.filters !== undefined;
+	// One store per mounted shell and per filters capability: the connection of a start never changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the other options are read at creation, `hasFilters` is the trigger
+	const store = useMemo(
+		() =>
+			createNavStore(
+				{
+					list: o.projects.list,
+					labels: o.labels,
+					...(hasFilters
+						? {
+								filters: (date: string) =>
+									filtersRef.current?.(date) ??
+									Promise.resolve({ ok: true as const, value: [] }),
+							}
+						: {}),
+				},
+				{
+					host: new URL(o.serverUrl).host,
+					today: o.today,
+					onUnauthorized: () => latest.current(),
+				},
+			),
+		[hasFilters],
 	);
 	const snapshot = useSyncExternalStore(store.subscribe, store.snapshot);
 	const refresh = useCallback(() => void store.refresh(), [store]);
