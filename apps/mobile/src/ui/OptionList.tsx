@@ -77,7 +77,11 @@ export function OptionList<T extends string>(props: OptionListProps<T>) {
 									: option.label
 							}
 							accessibilityHint={label}
-							accessibilityState={{ checked, disabled }}
+							accessibilityState={{
+								checked,
+								selected: checked,
+								disabled,
+							}}
 							disabled={disabled}
 							onPress={() => select(option.value)}
 							style={({ pressed }) => [
