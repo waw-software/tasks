@@ -1068,6 +1068,26 @@ describe("useQuickAdd", () => {
 			});
 		});
 
+		it("REQ-005 AC-23 the date controls start on the default day (calendar month, Repeat enabled)", async () => {
+			const m = await mountWithDay(() => PRESSED);
+			await open(m);
+
+			expect(m.current().sheet.parsed?.dueDate).toBe(PRESSED);
+
+			await type(m, "Call Anna tomorrow");
+			await answerParse(m, 0, {
+				ok: true,
+				value: view({
+					text: "Call Anna tomorrow",
+					title: "Call Anna",
+					dueDate: "2026-11-23",
+					tokens: [{ kind: "date", start: 10, end: 18 }],
+				}),
+			});
+
+			expect(m.current().sheet.parsed?.dueDate).toBe("2026-11-23");
+		});
+
 		it("REQ-005 AC-21 a typed date wins", async () => {
 			const m = await mountWithDay(() => PRESSED);
 			await openAndApply(

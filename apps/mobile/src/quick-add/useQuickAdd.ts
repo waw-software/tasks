@@ -560,10 +560,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		onPickerChange: machine.onPickerChange,
 		...(options.detail === undefined
 			? {}
+			: { detail: { labels: state.labels } }),
+		// The date controls read the day the sheet will save: the parsed one, else the default day.
+		...(options.detail === undefined && state.defaultDue === null
+			? {}
 			: {
-					detail: { labels: state.labels },
 					parsed: {
-						dueDate: fresh?.dueDate ?? null,
+						dueDate: fresh?.dueDate ?? state.defaultDue,
 						dueTime: fresh?.dueTime ?? null,
 						recurrence: fresh?.recurrence?.rule ?? null,
 					},

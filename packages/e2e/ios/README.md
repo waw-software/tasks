@@ -211,23 +211,27 @@ names in parentheses.
 
 Set `U`, `C`, `A` as in the task-detail journey; `OUT` is
 `.ship/m9-p9-mobile-journey/evidence/ios`. The script is `.ship/m9-p9-mobile-journey/e2e/journey.sh`
-(run with `HARNESS_LOG=<the harness output file>`). After each command, wait for its line in the
-harness output. The actions of this journey are `upcoming-open`, `upcoming-next-week`,
-`upcoming-this-week`, `upcoming-press-1` … `upcoming-press-7` (the nth day of the strip),
-`upcoming-complete-first`, `upcoming-add` (opens quick add and types "Call Anna") and
-`today-plan-week` (the Plan the week of Today), with `detail-open-first` (on the Upcoming tab it opens
-the first task of the week). The first week starts on the Monday after today, so "day N" is N days
-after today. Steps in order; screenshot names in parentheses.
+(run with `HARNESS_LOG=<the harness output file>` and `METRO_LOG=<the Metro output file>`; it stops
+at the first failed check with `FAIL <step>: <reason>` and prints `journey done` only when every
+check passed). After each command, wait for its line in the harness output. The actions of this
+journey are `upcoming-open`, `upcoming-next-week`, `upcoming-this-week`, `upcoming-press-1` …
+`upcoming-press-7` (the nth day of the strip), `upcoming-complete-first`, `upcoming-add` (opens
+quick add and types "Call Anna") and `today-plan-week` (the Plan the week of Today), with
+`detail-open-first` (on the Upcoming tab it opens the first task of the week). The first page is the
+Monday-to-Sunday week that holds tomorrow; "day N" is N days after today, so day 4 is on that page
+or on the next one, and the script presses the strip slot of its weekday (Monday = 1 … Sunday = 7),
+after `upcoming-next-week` when day 4 is past that Sunday. Steps in order; screenshot names in
+parentheses.
 
 - U1: `echo reset > $C` → `reset tasks=0`; `echo "seed upcoming" > $C` → `seeded upcoming
   tomorrow=2 day2=1 day4=1 weekly=1`; terminate and relaunch the app.
 - U2: `connect-local`; `upcoming-open` (`u2-week`: strip Mo…Su, list from tomorrow, "Nothing
   planned" on day 3, tab bar Today / Upcoming / Browse).
 - U3: `upcoming-next-week` (`u3-next`: month label, Previous enabled); `upcoming-this-week`;
-  `upcoming-press-4` (`u3-pressed`: day 4 at the top of the list).
+  `upcoming-press-<slot of day 4>` (`u3-pressed`: day 4 at the top of the list).
 - U4: `upcoming-complete-first` (`u4-checked`: struck through); `echo "task Send the invoice" > $C` →
   `"completed":true`.
-- U5: `upcoming-press-4`; `upcoming-add` (`u5-chip`: "Call Anna" with the date chip of day 4);
+- U5: `upcoming-press-<slot of day 4>`; `upcoming-add` (`u5-chip`: "Call Anna" with the date chip of day 4);
   `quick-add-submit`; `echo "task Call Anna" > $C` → `dueDate` of day 4, `"project":null`.
 - U6: `echo reset > $C`; `echo "seed mixed" > $C` → `seeded mixed …`; relaunch the app;
   `connect-local`; `today-complete-first` once per open task (5 times) (`u6-all-done`: "Plan the

@@ -2696,6 +2696,54 @@ describe("ConnectFlow Upcoming", () => {
 		});
 	});
 
+	it("REQ-005 AC-23 the Upcoming add button opens quick add on the pressed day and saves it", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			const { server } = await open({}, given);
+
+			await press("Upcoming");
+			await press("Next week");
+			await press("Wednesday 2 December");
+			await press("Add task");
+
+			const surface = () => screen.getByTestId("sheet-surface");
+			expect(within(surface()).getByText("Wed 2 Dec")).toBeOnTheScreen();
+			// The date controls start on that day: its month, and Repeat can open.
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: "Set date" }),
+			);
+			await flush();
+			expect(screen.getByText("December 2026")).toBeOnTheScreen();
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: /^Repeat/ }),
+			);
+			await flush();
+			expect(screen.queryByText("Pick a date first.")).toBeNull();
+			await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+			await flush();
+
+			await fireEvent.changeText(
+				screen.getByLabelText("New task"),
+				"Call Anna",
+			);
+			await waitFor(() =>
+				expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+					"Call Anna",
+				),
+			);
+			await flush();
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: "Add task" }),
+			);
+			await flush();
+
+			expect(JSON.parse(server.lastBody("POST /tasks") ?? "{}")).toMatchObject({
+				title: "Call Anna",
+				dueDate: "2026-12-02",
+			});
+		});
+	});
+
 	it("REQ-010 AC-34 without upcoming there is no Upcoming tab, no Plan the week and no /upcoming request", async () => {
 		await onSunday(async () => {
 			const given = world({ item: SAVED_ITEM });
