@@ -16,6 +16,8 @@ type Options = {
 };
 
 type Session = {
+	target: Element;
+	pointerId: number;
 	x: number;
 	y: number;
 	started: boolean;
@@ -47,6 +49,8 @@ export function useDragToDay(options: Options): DragHandlers {
 			if (!latest.current.enabled) return;
 			if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
 			if (e.button !== 0) return;
+			// The checkbox is a control of its own, never a handle.
+			if ((e.target as Element).closest("input") !== null) return;
 			stop();
 
 			const dayAt = (x: number, y: number): string | null => {
@@ -68,6 +72,13 @@ export function useDragToDay(options: Options): DragHandlers {
 						return;
 					}
 					current.started = true;
+					// Capture only now: a capture at pointerdown retargets the click of the card's
+					// own button and checkbox to the card.
+					try {
+						current.target.setPointerCapture?.(current.pointerId);
+					} catch {
+						// A pointer that is already gone cannot be captured; the document listeners still work.
+					}
 					setDragging(id);
 				}
 				setOver(dayAt(event.clientX, event.clientY));
@@ -100,12 +111,9 @@ export function useDragToDay(options: Options): DragHandlers {
 			document.addEventListener("keydown", onKey);
 
 			const target = e.currentTarget as Element;
-			try {
-				target.setPointerCapture?.(e.pointerId);
-			} catch {
-				// A pointer that is already gone cannot be captured; the document listeners still work.
-			}
 			session.current = {
+				target,
+				pointerId: e.pointerId,
 				x: e.clientX,
 				y: e.clientY,
 				started: false,

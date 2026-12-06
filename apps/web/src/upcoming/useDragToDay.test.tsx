@@ -48,6 +48,14 @@ function Harness(options: Options): React.JSX.Element {
 				>
 					Book the car service
 				</button>
+				<input
+					type="checkbox"
+					aria-label="Done"
+					data-testid="box"
+					onPointerDown={(event) =>
+						drag.onPointerDown(event, "task-1", OWN_DAY)
+					}
+				/>
 			</div>
 			<div data-day={THURSDAY} data-testid="thursday" />
 			<output data-testid="state">{`${drag.dragging ?? "-"}|${drag.over ?? "-"}`}</output>
@@ -212,4 +220,39 @@ test("touch pointers never drag", () => {
 	expect(state()).toBe("-|-");
 	pointer("pointerup", { x: 300, y: 100 });
 	expect(off.onDrop).not.toHaveBeenCalled();
+});
+
+test("REQ-003 the pointer is captured only once the drag starts, so a click still reaches the card", () => {
+	const captured = vi.fn();
+	Object.assign(Element.prototype, { setPointerCapture: captured });
+	render(<Harness {...options()} />);
+	target = screen.getByTestId("thursday");
+
+	press();
+	pointer("pointermove", { x: 104, y: 100 });
+	pointer("pointerup", { x: 104, y: 100 });
+	expect(captured).not.toHaveBeenCalled();
+
+	press();
+	expect(captured).not.toHaveBeenCalled();
+	pointer("pointermove", { x: 300, y: 100 });
+	expect(captured).toHaveBeenCalledTimes(1);
+	pointer("pointerup", { x: 300, y: 100 });
+});
+
+test("REQ-003 a press on the checkbox never starts a drag", () => {
+	const o = options();
+	render(<Harness {...o} />);
+	target = screen.getByTestId("thursday");
+
+	pointer(
+		"pointerdown",
+		{ x: 100, y: 100 },
+		{ pointerType: "mouse" },
+		screen.getByTestId("box"),
+	);
+	pointer("pointermove", { x: 300, y: 100 });
+	expect(state()).toBe("-|-");
+	pointer("pointerup", { x: 300, y: 100 });
+	expect(o.onDrop).not.toHaveBeenCalled();
 });

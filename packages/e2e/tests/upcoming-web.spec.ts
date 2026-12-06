@@ -420,8 +420,11 @@ test("REQ-004 AC-18 on Wednesday 25 Nov the request is from=2026-11-26&days=4 an
 			).toHaveCount(0);
 		}
 		await expect(checkbox(page, "Book the car service")).toHaveCount(0);
+		// The columns only: the sidebar has an Add task button of its own at 1440.
 		await expect(
-			page.getByRole("button", { name: "Add task", exact: true }),
+			page
+				.locator('[data-part="column"]')
+				.getByRole("button", { name: "Add task", exact: true }),
 		).toHaveCount(4);
 		expect(requests.upcoming).toEqual(["from=2026-11-26&days=4"]);
 	});
@@ -707,8 +710,10 @@ test("REQ-004 at 390 a row opens the detail full screen", async ({ page }) => {
 		await expect(
 			panel.getByRole("button", { name: "Back", exact: true }),
 		).toBeVisible();
+		// The M8 detail fills the shell's content area, which has 20 px of padding on each side.
+		await expect(upcomingHeading(page)).toBeHidden();
 		const box = await panel.boundingBox();
-		expect(box?.width).toBeGreaterThanOrEqual(NARROW.width - 2);
+		expect(box?.width).toBeGreaterThanOrEqual(NARROW.width - 2 * 20 - 2);
 	});
 });
 
