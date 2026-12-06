@@ -758,3 +758,28 @@ test("REQ-010 AC-34 without the filters kit every filters action returns false",
 	expect(await run(() => nav()?.searchState())).toBeNull();
 	expect(screen.getByTestId("today")).toBeOnTheScreen();
 });
+
+test("REQ-004 a filter screen offers Add task and re-reads after an add", async () => {
+	const given = filtersProps();
+	const place: { current: string | null } = { current: null };
+	const props: MobileNavProps = { ...given.props, place };
+	const view = await render(<MobileNav {...props} />);
+	await act(async () => {});
+	await press("Browse");
+	await press("Priority 1");
+	const filterId = browseFilters[0]?.id;
+	expect(screen.getByRole("header", { name: "Priority 1" })).toBeOnTheScreen();
+	expect(given.tasks).toHaveBeenCalledTimes(1);
+
+	expect(addButton()).toBeOnTheScreen();
+	await fireEvent.press(screen.getByRole("button", { name: "Add task" }));
+
+	expect(props.onAdd).toHaveBeenCalledTimes(1);
+	expect(place.current).toBeNull();
+
+	await view.rerender(<MobileNav {...props} changes={1} />);
+	await act(async () => {});
+
+	expect(given.tasks).toHaveBeenCalledTimes(2);
+	expect(given.tasks).toHaveBeenLastCalledWith(filterId, "2026-11-22");
+});
