@@ -10,6 +10,8 @@ export type TodayCardProps =
 			tomorrowSentence: string | null;
 			showCompleted: boolean;
 			onShowCompleted(): void;
+			/** Given with the capability upcoming. */
+			onPlanWeek?: () => void;
 	  };
 
 export function TodayCard(props: TodayCardProps): React.JSX.Element {
@@ -36,6 +38,13 @@ export function TodayCard(props: TodayCardProps): React.JSX.Element {
 					<Text style={styles.body}>You closed everything on the list.</Text>
 					{props.tomorrowSentence !== null ? (
 						<Text style={styles.body}>{props.tomorrowSentence}</Text>
+					) : null}
+					{props.onPlanWeek ? (
+						<Button
+							variant="secondary"
+							label="Plan the week"
+							onPress={props.onPlanWeek}
+						/>
 					) : null}
 					{props.showCompleted ? null : (
 						<Button

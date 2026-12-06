@@ -11,6 +11,7 @@ import {
 	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
+	type UpcomingBridge,
 } from "@waw/api-contract/connect";
 import { localToday, projectRows } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
@@ -35,6 +36,7 @@ import {
 	type TaskDetailMove,
 } from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
+import { UpcomingScreen } from "../upcoming/UpcomingScreen";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
@@ -196,6 +198,7 @@ function ShellWithNav({
 	tasks,
 	projects,
 	serverUrl,
+	upcoming,
 	detail,
 	hasCapability,
 	onUnauthorized,
@@ -209,6 +212,8 @@ function ShellWithNav({
 }: {
 	tasks: TasksBridge;
 	projects: ProjectsBridge;
+	/** Present only with the capability upcoming. */
+	upcoming: UpcomingBridge | null;
 	serverUrl: string;
 	/** Present only with the capability task-detail. */
 	detail: TaskDetailBridge | null;
@@ -250,6 +255,7 @@ function ShellWithNav({
 				: null,
 		[detail, bump, reportFailure],
 	);
+	const openUpcoming = useRef<(() => void) | null>(null);
 	const placeRef = useRef<string | null>(null);
 	const listRef = useRef(nav.snapshot.projects);
 	listRef.current = nav.snapshot.projects;
@@ -321,6 +327,9 @@ function ShellWithNav({
 							onUnauthorized={onUnauthorized}
 							actions={todayActions}
 							projectMarkers
+							{...(upcoming
+								? { onPlanWeek: () => openUpcoming.current?.() }
+								: {})}
 							{...(detail
 								? {
 										detail: {
@@ -331,6 +340,28 @@ function ShellWithNav({
 								: {})}
 						/>
 					}
+					{...(upcoming
+						? {
+								upcoming: (
+									<UpcomingScreen
+										upcoming={upcoming}
+										tasks={navTasks}
+										onUnauthorized={onUnauthorized}
+										changes={changes}
+										projectMarkers
+										{...(detail
+											? {
+													detail: {
+														completionDate: localTodayNow,
+														onOpen: onOpenTask,
+													},
+												}
+											: {})}
+									/>
+								),
+								openUpcoming,
+							}
+						: {})}
 					shell={{
 						...shell,
 						...(qa.notice === null ? {} : { notice: qa.notice }),
@@ -774,6 +805,11 @@ export function ConnectFlow({
 						<ShellWithNav
 							tasks={startup.current.connection.tasks}
 							projects={startup.current.connection.projects}
+							upcoming={
+								hasCapability("upcoming")
+									? (startup.current.connection.upcoming ?? null)
+									: null
+							}
 							serverUrl={screen.view.serverUrl}
 							detail={
 								hasCapability("task-detail")

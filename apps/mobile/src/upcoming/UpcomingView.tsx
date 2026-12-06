@@ -1,0 +1,265 @@
+import {
+	defaultPressedDay,
+	scheduleTextOf,
+	type UpcomingDayRows,
+	type UpcomingSnapshot,
+} from "@waw/api-contract/today";
+import { theme } from "@waw/design-tokens";
+import { useCallback, useRef, useState } from "react";
+import { Pressable, SectionList, StyleSheet, Text, View } from "react-native";
+import { fontFamilies } from "../fonts";
+import { Banner } from "../ui/Banner";
+import { TaskRow } from "../ui/TaskRow";
+import { WeekStrip } from "./WeekStrip";
+
+export type UpcomingViewProps = {
+	snapshot: UpcomingSnapshot;
+	onToggle(id: string, completed: boolean): void;
+	onRetry(): void;
+	onPreviousWeek(): void;
+	onNextWeek(): void;
+	/** Given with the capability task-detail: the title opens the task. */
+	onOpen?(id: string): void;
+	/** Given with the capability projects: a row shows its project. */
+	projectMarkers?: boolean;
+};
+
+const LOADING = "Loading…";
+const UNREACHABLE = "The server did not answer. Try again.";
+const FAILED = "Something went wrong. Try again.";
+const RETRY = "Retry";
+// A week is at most seven headers and their rows: all of them draw at once.
+const DRAWN_AT_ONCE = 60;
+
+type DaySection = UpcomingDayRows & {
+	date: string;
+	data: UpcomingDayRows["rows"];
+};
+
+type DayList = SectionList<UpcomingDayRows["rows"][number], DaySection>;
+/** What the list reports about the rows and headers on the screen. */
+type Viewable = { viewableItems: readonly { section?: unknown }[] };
+
+const dayTitle = ({ day, rows }: UpcomingDayRows): string => {
+	const notes = [
+		...(day.note !== null ? [day.note] : []),
+		...(rows.length === 0 ? ["Nothing planned"] : []),
+	];
+	return [day.listLabel, ...notes].join(" · ");
+};
+
+function Content({
+	snapshot,
+	onToggle,
+	onRetry,
+	onOpen,
+	projectMarkers,
+	pressed,
+	list,
+	onViewable,
+}: UpcomingViewProps & {
+	pressed: string | null;
+	list: React.RefObject<DayList | null>;
+	onViewable(info: Viewable): void;
+}): React.JSX.Element {
+	const retry = { label: RETRY, onPress: onRetry };
+	if (
+		snapshot.status === "loading" ||
+		(snapshot.status === "error" && snapshot.error === "unauthorized")
+	) {
+		return <Text style={styles.muted}>{LOADING}</Text>;
+	}
+	if (snapshot.status === "error") {
+		return (
+			<Banner
+				tone="warning"
+				title={snapshot.error === "unreachable" ? UNREACHABLE : FAILED}
+				action={retry}
+			/>
+		);
+	}
+	const sections: DaySection[] = snapshot.days
+		.filter((entry) => entry.day.state === "open")
+		.map((entry) => ({ ...entry, date: entry.day.date, data: entry.rows }));
+	return (
+		<>
+			{snapshot.failure === "toggle" ? (
+				<Banner tone="warning" title={FAILED} action={retry} />
+			) : null}
+			<SectionList
+				ref={list}
+				sections={sections}
+				keyExtractor={(row) => row.task.id}
+				extraData={pressed}
+				initialNumToRender={DRAWN_AT_ONCE}
+				onViewableItemsChanged={onViewable}
+				stickySectionHeadersEnabled={false}
+				renderSectionHeader={({ section }) => (
+					<Text accessibilityRole="header" style={styles.dayHeader}>
+						{dayTitle(section)}
+					</Text>
+				)}
+				renderSectionFooter={({ section }) =>
+					section.more > 0 ? (
+						<Text testID="upcoming-more" style={styles.muted}>
+							and {section.more} more
+						</Text>
+					) : null
+				}
+				renderItem={({ item, section }) => {
+					const scheduleText = scheduleTextOf(item.task, section.date);
+					return (
+						<TaskRow
+							title={item.task.title}
+							priority={item.task.priority}
+							checked={item.checked}
+							{...(scheduleText !== undefined ? { scheduleText } : {})}
+							{...(projectMarkers === true && item.task.project
+								? {
+										project: {
+											name: item.task.project.name,
+											color: item.task.project.color,
+										},
+									}
+								: {})}
+							labels={(item.task.labels ?? []).map((label) => ({
+								name: `@${label.name}`,
+								color: label.color,
+							}))}
+							{...(item.task.subtasks !== undefined
+								? { subtasks: item.task.subtasks }
+								: {})}
+							{...(onOpen !== undefined
+								? { onOpen: () => onOpen(item.task.id) }
+								: {})}
+							onCheckedChange={(checked) => onToggle(item.task.id, checked)}
+						/>
+					);
+				}}
+			/>
+		</>
+	);
+}
+
+export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
+	const { snapshot, onPreviousWeek, onNextWeek } = props;
+	const { page } = snapshot;
+	// The pressed day is the one tapped or scrolled to; another week starts at its first open day.
+	const [chosen, setChosen] = useState<string | null>(null);
+	const pressed = page.days.some(
+		(day) => day.state === "open" && day.date === chosen,
+	)
+		? chosen
+		: defaultPressedDay(page);
+	const list = useRef<DayList>(null);
+	const open = page.days.filter((day) => day.state === "open");
+
+	const pressDay = (date: string) => {
+		setChosen(date);
+		list.current?.scrollToLocation({
+			sectionIndex: open.findIndex((day) => day.date === date),
+			itemIndex: 0,
+			viewPosition: 0,
+		});
+	};
+	// The list wants one callback for its whole life.
+	const onViewable = useCallback(({ viewableItems }: Viewable) => {
+		const section = viewableItems[0]?.section as DaySection | undefined;
+		if (section !== undefined) setChosen(section.date);
+	}, []);
+
+	return (
+		<View testID="upcoming" style={styles.root}>
+			<View style={styles.titleRow}>
+				<Text accessibilityRole="header" style={styles.heading}>
+					Upcoming
+				</Text>
+				<Text style={styles.muted}>{page.monthLabel}</Text>
+			</View>
+			<View style={styles.paging}>
+				<Pressable
+					accessibilityRole="button"
+					accessibilityLabel="Previous week"
+					accessibilityState={{ disabled: page.previous === null }}
+					disabled={page.previous === null}
+					onPress={onPreviousWeek}
+					style={styles.pageButton}
+				>
+					<Text style={styles.pageArrow}>‹</Text>
+				</Pressable>
+				<View style={styles.stripBox}>
+					<WeekStrip
+						page={page}
+						pressed={pressed}
+						onPressDay={pressDay}
+						onPreviousWeek={onPreviousWeek}
+						onNextWeek={onNextWeek}
+					/>
+				</View>
+				<Pressable
+					accessibilityRole="button"
+					accessibilityLabel="Next week"
+					accessibilityState={{ disabled: page.next === null }}
+					disabled={page.next === null}
+					onPress={onNextWeek}
+					style={styles.pageButton}
+				>
+					<Text style={styles.pageArrow}>›</Text>
+				</Pressable>
+			</View>
+			<Content
+				{...props}
+				pressed={pressed}
+				list={list}
+				onViewable={onViewable}
+			/>
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	root: {
+		flex: 1,
+		gap: theme.space.sidebarGroupGap,
+	},
+	titleRow: {
+		flexDirection: "row",
+		alignItems: "baseline",
+		justifyContent: "space-between",
+	},
+	heading: {
+		fontFamily: fontFamilies.headingSemibold,
+		fontSize: theme.type.screen,
+		color: theme.color.ink,
+	},
+	muted: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMin,
+		color: theme.color.muted,
+	},
+	paging: {
+		flexDirection: "row",
+		alignItems: "center",
+	},
+	stripBox: {
+		flex: 1,
+	},
+	pageButton: {
+		width: theme.size.touchTarget,
+		height: theme.size.touchTarget,
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	pageArrow: {
+		fontFamily: fontFamilies.bodySemibold,
+		fontSize: theme.type.screen,
+		color: theme.color.ink,
+	},
+	dayHeader: {
+		paddingTop: theme.space.taskRowBlock,
+		fontFamily: fontFamilies.bodySemibold,
+		fontSize: theme.type.group,
+		letterSpacing: theme.type.groupLetterSpacing,
+		color: theme.color.muted,
+	},
+});

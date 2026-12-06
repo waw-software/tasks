@@ -58,6 +58,9 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/today-tabs")) {
 		return "today-tabs";
 	}
+	if (path.endsWith("/--/gallery/upcoming")) {
+		return "upcoming";
+	}
 	if (path.endsWith("/--/gallery/browse")) {
 		return "browse";
 	}

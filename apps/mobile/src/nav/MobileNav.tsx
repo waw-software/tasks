@@ -42,9 +42,13 @@ type StackEntry =
 
 export type NavState =
 	| { tab: "today" }
+	| { tab: "upcoming" }
 	| { tab: "browse"; stack: StackEntry[] };
 
-export const NAV_TABS: readonly TabId[] = ["today", "browse"];
+/** The tab bar: Upcoming only with the capability. */
+export function navTabs(hasUpcoming: boolean): readonly TabId[] {
+	return hasUpcoming ? ["today", "upcoming", "browse"] : ["today", "browse"];
+}
 
 /** What the dev routes drive; false = the target is not found or not possible. */
 export type NavActions = {
@@ -61,11 +65,13 @@ export type NavActions = {
 };
 
 export function NavFrame(p: {
-	tab: "today" | "browse";
-	onTabChange(tab: "today" | "browse"): void;
+	tab: "today" | "upcoming" | "browse";
+	onTabChange(tab: "today" | "upcoming" | "browse"): void;
 	onAdd?: () => void;
 	/** The tab bar; default shown. */
 	bar?: boolean;
+	/** Given with the capability upcoming: the tab bar has the Upcoming tab. */
+	hasUpcoming?: boolean;
 	children: ReactNode;
 }): React.JSX.Element {
 	return (
@@ -73,10 +79,12 @@ export function NavFrame(p: {
 			{p.children}
 			{p.bar === false ? null : (
 				<TabBar
-					tabs={NAV_TABS}
+					tabs={navTabs(p.hasUpcoming === true)}
 					activeTab={p.tab}
 					onTabChange={(tab) => {
-						if (tab === "today" || tab === "browse") p.onTabChange(tab);
+						if (tab === "today" || tab === "upcoming" || tab === "browse") {
+							p.onTabChange(tab);
+						}
 					}}
 					{...(p.onAdd ? { onAdd: p.onAdd } : {})}
 				/>
@@ -93,6 +101,10 @@ export type MobileNavProps = {
 	/** The label counts the Delete label confirm reads; none without task detail. */
 	labels?: () => Promise<ConnectResult<LabelCountView[]>>;
 	today: ReactNode;
+	/** The Upcoming screen, given only with the capability: mounted while its tab is open. */
+	upcoming?: ReactNode;
+	/** Filled while mounted with the call that opens the Upcoming tab (Plan the week). */
+	openUpcoming?: { current: (() => void) | null };
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask">;
 	onAdd(): void;
 	changes: number;
@@ -268,7 +280,11 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 	const full =
 		typeof top === "object" && ("edit" in top || "newProject" in top);
 	// On a live project's screen quick add defaults into it (Q4); not on an archived one.
-	const showsAdd = state.tab === "today" || top === "inbox" || projectLive;
+	const showsAdd =
+		state.tab === "today" ||
+		state.tab === "upcoming" ||
+		top === "inbox" ||
+		projectLive;
 
 	const { place, actions } = p;
 	const placeId = projectLive ? openProject : null;
@@ -292,9 +308,18 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 		};
 	});
 
-	function changeTab(tab: "today" | "browse") {
-		if (tab === "today") {
-			setState({ tab: "today" });
+	const { openUpcoming } = p;
+	useEffect(() => {
+		if (!openUpcoming) return;
+		openUpcoming.current = () => setState({ tab: "upcoming" });
+		return () => {
+			openUpcoming.current = null;
+		};
+	}, [openUpcoming]);
+
+	function changeTab(tab: "today" | "upcoming" | "browse") {
+		if (tab === "today" || tab === "upcoming") {
+			setState({ tab });
 			return;
 		}
 		setState({ tab: "browse", stack: [] });
@@ -354,12 +379,16 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 			tab={state.tab}
 			onTabChange={changeTab}
 			bar={!full}
+			hasUpcoming={p.upcoming !== undefined}
 			{...(showsAdd ? { onAdd: p.onAdd } : {})}
 		>
 			<ConnectedShell {...p.shell} nav>
 				<View style={state.tab === "today" ? styles.fill : styles.hidden}>
 					{p.today}
 				</View>
+				{state.tab === "upcoming" ? (
+					<View style={styles.fill}>{p.upcoming}</View>
+				) : null}
 				{state.tab === "browse" && top === undefined ? (
 					<BrowseScreen
 						snapshot={p.nav.snapshot}
