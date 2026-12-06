@@ -206,7 +206,7 @@ describe("POST /search", () => {
 		expect(counts.taskSelects).toBe(3);
 	});
 
-	it("REQ-004 AC-26 POST /search with preview answers completed null and runs no completed list", async () => {
+	it("REQ-006 AC-26 POST /search with preview answers completed null and runs no completed list", async () => {
 		const { db, counts } = fakeDb();
 		const target = await start(db);
 

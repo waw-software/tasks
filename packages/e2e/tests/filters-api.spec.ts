@@ -628,7 +628,7 @@ test("REQ-004 AC-19 conditions combine with AND", async () => {
 	});
 });
 
-test("REQ-004 AC-26 preview lists 3 and counts all", async () => {
+test("REQ-006 AC-26 preview lists 3 and counts all", async () => {
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const auth = await claim(origin, setupCode);
 		const client = await loadClient();

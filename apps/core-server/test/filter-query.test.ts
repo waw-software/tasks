@@ -433,7 +433,7 @@ describe("search query", () => {
 		});
 	});
 
-	it("REQ-004 AC-26 preview limits open to 3 and returns completed null", async () => {
+	it("REQ-006 AC-26 preview limits open to 3 and returns completed null", async () => {
 		const { db, txCalls, snapshot } = fakeDb(async (index) =>
 			index === 1 ? [{ open: 5, completed: 2 }] : [],
 		);
