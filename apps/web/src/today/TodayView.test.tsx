@@ -366,6 +366,29 @@ test("REQ-004 AC-16 Plan the week shows on the all-done card only with onPlanWee
 	expect(onPlanWeek).toHaveBeenCalledTimes(1);
 });
 
+test("REQ-004 the header field shows only with onSearch", () => {
+	const onSearch = vi.fn();
+	renderView(readySnapshot(mixedData), { onSearch });
+
+	const field = screen.getByRole<HTMLInputElement>("searchbox", {
+		name: "Search tasks",
+	});
+	expect(field.getAttribute("placeholder")).toBe("Search");
+
+	fireEvent.change(field, { target: { value: "  " } });
+	fireEvent.keyDown(field, { key: "Enter" });
+	expect(onSearch).not.toHaveBeenCalled();
+
+	fireEvent.change(field, { target: { value: "rent" } });
+	fireEvent.keyDown(field, { key: "Enter" });
+	expect(onSearch).toHaveBeenCalledTimes(1);
+	expect(onSearch).toHaveBeenCalledWith("rent");
+	cleanup();
+
+	renderView(readySnapshot(mixedData));
+	expect(screen.queryByRole("searchbox")).toBeNull();
+});
+
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
 const WATER_ID = "00000000-0000-4000-8000-000000000006";
 

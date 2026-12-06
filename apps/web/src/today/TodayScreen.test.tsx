@@ -494,6 +494,30 @@ test("REQ-010 AC-34 without move Today's detail has no breadcrumb", async () => 
 	expect(screen.queryByRole("button", { name: "Home / Bills" })).toBeNull();
 });
 
+test("TodayScreen passes onSearch to the header field", async () => {
+	const { tasks } = fakeTasks();
+	const onSearch = vi.fn();
+	render(
+		<TodayScreen
+			tasks={tasks}
+			onUnauthorized={async () => {}}
+			onSearch={onSearch}
+		/>,
+	);
+	await act(async () => {});
+
+	const field = screen.getByRole("searchbox", { name: "Search tasks" });
+	fireEvent.change(field, { target: { value: "rent" } });
+	fireEvent.keyDown(field, { key: "Enter" });
+
+	expect(onSearch).toHaveBeenCalledTimes(1);
+	expect(onSearch).toHaveBeenCalledWith("rent");
+	cleanup();
+
+	await mount(tasks);
+	expect(screen.queryByRole("searchbox")).toBeNull();
+});
+
 test("REQ-004 unmount disposes: focus after unmount reads nothing", async () => {
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date("2026-11-22T12:00:00Z"));
