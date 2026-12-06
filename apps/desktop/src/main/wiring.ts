@@ -1,3 +1,4 @@
+import { registerFiltersHandlers } from "./filters-ipc";
 import {
 	type IpcEventLike,
 	type IpcMainLike,
@@ -34,6 +35,7 @@ export function wireConnection(deps: {
 	registerUpcomingHandlers(deps.ipc, deps.connection.upcoming, isTrusted);
 	registerTaskDetailHandlers(deps.ipc, deps.connection.taskDetail, isTrusted);
 	registerProjectsHandlers(deps.ipc, deps.connection.projects, isTrusted);
+	registerFiltersHandlers(deps.ipc, deps.connection.filters, isTrusted);
 	registerPairingHandlers(deps.ipc, deps.connection.pairing, isTrusted);
 	return shutdown;
 }

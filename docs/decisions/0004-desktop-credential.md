@@ -96,7 +96,8 @@ and which links open outside. `apps/desktop/src/main/lifecycle.test.ts` and
 `apps/desktop/src/main/shutdown.test.ts` check the bounded quit, the refusal of calls during it and
 one instance per profile. `apps/desktop/src/preload/bridge.test.ts` checks that the bridge has
 exactly the six connect calls, the five task calls, `upcoming.week`, `pairing.issue`,
-`onQuickAddRequest`, the seven `taskDetail` calls and the fourteen `projects` calls.
+`onQuickAddRequest`, the seven `taskDetail` calls, the fourteen `projects` calls and the five
+`filters` calls.
 `apps/desktop/src/main/tasks-ipc.test.ts` checks which senders and inputs the task channels accept,
 and `apps/desktop/src/main/upcoming-ipc.test.ts` those of the Upcoming channel.
 

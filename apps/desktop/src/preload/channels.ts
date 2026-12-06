@@ -54,6 +54,17 @@ export const PROJECTS_CHANNELS = {
 
 export type ProjectsMethod = keyof typeof PROJECTS_CHANNELS;
 
+/** One IPC channel per filters call of the desktop bridge. */
+export const FILTERS_CHANNELS = {
+	search: "waw:filters:search",
+	list: "waw:filters:list",
+	tasks: "waw:filters:tasks",
+	create: "waw:filters:create",
+	update: "waw:filters:update",
+} as const;
+
+export type FiltersMethod = keyof typeof FILTERS_CHANNELS;
+
 /** The Upcoming call of the desktop bridge. */
 export const UPCOMING_CHANNELS = { week: "waw:upcoming:week" } as const;
 

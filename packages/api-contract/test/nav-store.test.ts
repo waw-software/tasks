@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectError, ConnectResult } from "../src/connect.js";
+import type { FilterSummaryView } from "../src/filters-client.js";
 import {
 	createNavStore,
 	createSectionLoader,
@@ -152,6 +153,7 @@ describe("the navigation store", () => {
 			status: { host: HOST, state: "unknown" },
 			projects: null,
 			labels: [],
+			filters: null,
 		});
 		const done = s.store.refresh();
 		expect(s.nav.listCalls).toStrictEqual(["2026-12-05"]);
@@ -163,6 +165,7 @@ describe("the navigation store", () => {
 			status: { host: HOST, state: "connected" },
 			projects: LIST,
 			labels: LABELS,
+			filters: null,
 		});
 		expect(s.listener).toHaveBeenCalledTimes(1);
 		expect(s.store.snapshot()).toBe(s.store.snapshot());
@@ -220,6 +223,7 @@ describe("the navigation store", () => {
 				status: { host: HOST, state: "not-reachable" },
 				projects: LIST,
 				labels: LABELS2,
+				filters: null,
 			});
 			await settle(
 				s,
@@ -231,6 +235,7 @@ describe("the navigation store", () => {
 				status: { host: HOST, state: "connected" },
 				projects: LIST2,
 				labels: LABELS2,
+				filters: null,
 			});
 		});
 
@@ -252,6 +257,7 @@ describe("the navigation store", () => {
 				status: { host: HOST, state: "not-reachable" },
 				projects: LIST2,
 				labels: LABELS,
+				filters: null,
 			});
 		});
 
@@ -273,6 +279,7 @@ describe("the navigation store", () => {
 				status: { host: HOST, state: "connected" },
 				projects: LIST,
 				labels: LABELS,
+				filters: null,
 			});
 		});
 	});
@@ -393,6 +400,100 @@ describe("the navigation store", () => {
 			s.store.reportFailure("unreachable");
 			expect(s.store.snapshot()).toBe(after);
 			expect(s.listener).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe("the filters of the navigation snapshot", () => {
+		const FILTER: FilterSummaryView = {
+			id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+			name: "Rent",
+			conditions: { text: "rent" },
+			unknownKeys: [],
+			createdAt: "2026-12-01T09:00:00.000Z",
+			project: null,
+			label: null,
+			count: 2,
+		};
+		type FiltersResult = ConnectResult<FilterSummaryView[]>;
+
+		function withFilters(onUnauthorized?: () => void) {
+			const nav = fakeNav();
+			const calls: string[] = [];
+			const replies: ReturnType<typeof deferred<FiltersResult>>[] = [];
+			const port: NavPort = {
+				...nav.port,
+				filters(date) {
+					calls.push(date);
+					const call = deferred<FiltersResult>();
+					replies.push(call);
+					return call.promise;
+				},
+			};
+			const store = createNavStore(port, {
+				host: HOST,
+				today: () => "2026-12-05",
+				...(onUnauthorized === undefined ? {} : { onUnauthorized }),
+			});
+			async function run(
+				index: number,
+				filters: FiltersResult,
+				list: ListResult = { ok: true, value: LIST },
+			): Promise<void> {
+				const done = store.refresh();
+				nav.list(index).resolve(list);
+				nav.label(index).resolve({ ok: true, value: LABELS });
+				const reply = replies[index];
+				if (reply === undefined) throw new Error(`no filters call ${index}`);
+				reply.resolve(filters);
+				await done;
+			}
+			return { store, calls, run };
+		}
+
+		it("REQ-004 AC-20 with a filters port the snapshot carries filters with counts", async () => {
+			const s = withFilters();
+			await s.run(0, { ok: true, value: [FILTER] });
+			expect(s.calls).toStrictEqual(["2026-12-05"]);
+			expect(s.store.snapshot()).toStrictEqual({
+				status: { host: HOST, state: "connected" },
+				projects: LIST,
+				labels: LABELS,
+				filters: [FILTER],
+			});
+		});
+
+		it("without it filters is null", async () => {
+			const s = setup();
+			expect(s.store.snapshot().filters).toBeNull();
+			await settle(
+				s,
+				0,
+				{ ok: true, value: LIST },
+				{ ok: true, value: LABELS },
+			);
+			expect(s.store.snapshot().filters).toBeNull();
+		});
+
+		it("a failed filters read keeps the last list", async () => {
+			const s = withFilters();
+			await s.run(0, { ok: true, value: [FILTER] });
+			await s.run(1, { ok: false, error: "unreachable" });
+			expect(s.store.snapshot()).toStrictEqual({
+				status: { host: HOST, state: "not-reachable" },
+				projects: LIST,
+				labels: LABELS,
+				filters: [FILTER],
+			});
+		});
+
+		it("an unauthorized filters read calls onUnauthorized", async () => {
+			const onUnauthorized = vi.fn();
+			const s = withFilters(onUnauthorized);
+			const before = s.store.snapshot();
+			await s.run(0, { ok: false, error: "unauthorized" });
+			expect(onUnauthorized).toHaveBeenCalledTimes(1);
+			expect(s.store.snapshot()).toBe(before);
+			expect(s.store.snapshot().filters).toBeNull();
 		});
 	});
 

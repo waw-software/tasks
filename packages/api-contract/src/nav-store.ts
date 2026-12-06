@@ -1,5 +1,6 @@
 // The navigation state for every app: no framework, no TypeBox and no platform types.
 import type { ConnectError, ConnectResult } from "./connect.js";
+import type { FilterSummaryView } from "./filters-client.js";
 import type {
 	ProjectListView,
 	SectionPageView,
@@ -11,6 +12,7 @@ import type { LabelCountView } from "./task-detail-client.js";
 export type NavPort = {
 	list(date: string): Promise<ConnectResult<ProjectListView>>;
 	labels(): Promise<ConnectResult<LabelCountView[]>>;
+	filters?(date: string): Promise<ConnectResult<FilterSummaryView[]>>;
 };
 
 export type ServerStatus = {
@@ -22,6 +24,7 @@ export type NavSnapshot = {
 	status: ServerStatus;
 	projects: ProjectListView | null;
 	labels: LabelCountView[];
+	filters?: FilterSummaryView[] | null;
 };
 
 export type NavStore = {
@@ -95,6 +98,7 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 		status: { host: o.host, state: "unknown" },
 		projects: null,
 		labels: [],
+		filters: null,
 	};
 	let running: Promise<void> | null = null;
 	let queued: Promise<void> | null = null;
@@ -119,20 +123,27 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 	}
 
 	async function run(): Promise<void> {
-		const [list, labels] = await Promise.all([
+		const filtersCall = port.filters;
+		const [list, labels, filters] = await Promise.all([
 			settle(() => port.list(o.today())),
 			settle(() => port.labels()),
+			filtersCall === undefined
+				? Promise.resolve(null)
+				: settle(() => filtersCall.call(port, o.today())),
 		]);
 		if (
 			(!list.ok && list.error === "unauthorized") ||
-			(!labels.ok && labels.error === "unauthorized")
+			(!labels.ok && labels.error === "unauthorized") ||
+			(filters !== null && !filters.ok && filters.error === "unauthorized")
 		) {
 			unauthorized();
 			return;
 		}
-		const unreachable = [list, labels].some(
+		const unreachable = [list, labels, filters].some(
 			(r) =>
-				!r.ok && (r.error === "unreachable" || r.error === "invalid-response"),
+				r !== null &&
+				!r.ok &&
+				(r.error === "unreachable" || r.error === "invalid-response"),
 		);
 		publish({
 			status: {
@@ -141,6 +152,12 @@ export function createNavStore(port: NavPort, o: NavStoreOptions): NavStore {
 			},
 			projects: list.ok ? list.value : snap.projects,
 			labels: labels.ok ? labels.value : snap.labels,
+			filters:
+				filters === null
+					? null
+					: filters.ok
+						? filters.value
+						: (snap.filters ?? null),
 		});
 	}
 

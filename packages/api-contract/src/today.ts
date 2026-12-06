@@ -1,4 +1,5 @@
 export * from "./filter-conditions.js";
+export * from "./filter-view-store.js";
 export * from "./filters-client.js";
 export * from "./filters-model.js";
 export * from "./nav-model.js";
@@ -7,6 +8,7 @@ export * from "./pairing-client.js";
 export * from "./project-fields.js";
 export * from "./projects-client.js";
 export * from "./quick-add-client.js";
+export * from "./search-store.js";
 export * from "./task-detail-client.js";
 export * from "./task-detail-model.js";
 export * from "./task-fields.js";

@@ -2,6 +2,7 @@
 // is the credential, and no header names it.
 import type {
 	ConnectReply,
+	FiltersBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
@@ -10,6 +11,7 @@ import type {
 import { createTransport } from "@waw/api-contract/connection";
 import {
 	completeTask,
+	createFilter,
 	createLabel,
 	createProject,
 	createSection,
@@ -21,16 +23,20 @@ import {
 	fetchToday,
 	fetchUpcoming,
 	getCascadeCounts,
+	getFilterTasks,
 	getInbox,
 	getProjectTasks,
 	getTask,
+	listFilters,
 	listLabels,
 	listProjects,
 	listSections,
 	parseQuickAdd,
 	renameSection,
+	searchTasks,
 	setTaskCompleted,
 	type TasksAuth,
+	updateFilter,
 	updateLabel,
 	updateProject,
 	updateTask,
@@ -180,6 +186,36 @@ export function createBrowserUpcomingPort(
 		week: (query) =>
 			transport.run((request, signal) =>
 				fetchUpcoming(request, signal, origin, auth, query),
+			),
+	});
+}
+
+export function createBrowserFiltersPort(
+	fetcher: BrowserFetch,
+	origin: string,
+	options: { timeoutMs?: number } = {},
+): FiltersBridge {
+	const transport = createCookieTransport(fetcher, options);
+	return Object.freeze<FiltersBridge>({
+		search: (query) =>
+			transport.run((request, signal) =>
+				searchTasks(request, signal, origin, auth, query),
+			),
+		list: (date) =>
+			transport.run((request, signal) =>
+				listFilters(request, signal, origin, auth, date),
+			),
+		tasks: (id, date) =>
+			transport.run((request, signal) =>
+				getFilterTasks(request, signal, origin, auth, id, date),
+			),
+		create: (input) =>
+			transport.run((request, signal) =>
+				createFilter(request, signal, origin, auth, input),
+			),
+		update: (id, patch) =>
+			transport.run((request, signal) =>
+				updateFilter(request, signal, origin, auth, id, patch),
 			),
 	});
 }
