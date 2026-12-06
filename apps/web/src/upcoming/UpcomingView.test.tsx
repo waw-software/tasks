@@ -239,6 +239,25 @@ test("REQ-004 AC-18 narrow: the strip and the list of open days with · Tomorrow
 	expect(document.querySelector('[data-part="column"]')).toBeNull();
 });
 
+test("REQ-004 AC-18 wide: the seven columns share one wrapping row with flex 1 1 140px", () => {
+	renderView(ready());
+
+	const columns = document.querySelectorAll<HTMLElement>(
+		'[data-part="column"]',
+	);
+	expect(columns).toHaveLength(7);
+	const row = columns[0]?.parentElement?.parentElement as HTMLElement;
+	expect(row.style.display).toBe("flex");
+	expect(row.style.flexWrap).toBe("wrap");
+	for (const column of columns) {
+		const cell = column.parentElement as HTMLElement;
+		expect(cell.parentElement).toBe(row);
+		expect(cell.style.flex).toBe("1 1 140px");
+		expect(cell.style.minWidth).toBe("0px");
+		expect(cell.style.gridColumn).toBe("");
+	}
+});
+
 type FakeObserver = {
 	callback: IntersectionObserverCallback;
 	observed: Set<Element>;

@@ -8,6 +8,7 @@ export type TodayCardProps =
 			tomorrowSentence: string | null;
 			showCompleted: boolean;
 			onShowCompleted(): void;
+			onPlanWeek?: () => void;
 	  };
 
 const MARK_SIZE = 48;
@@ -74,6 +75,13 @@ export function TodayCard(props: TodayCardProps): React.JSX.Element {
 							onPress={props.onShowCompleted}
 						/>
 					)}
+					{props.onPlanWeek !== undefined ? (
+						<Button
+							variant="secondary"
+							label="Plan the week"
+							onPress={props.onPlanWeek}
+						/>
+					) : null}
 				</>
 			) : null}
 		</div>

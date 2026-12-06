@@ -129,7 +129,9 @@ test("REQ-004 overlayFrom Infinity opens the detail as an overlay at 1440", asyn
 		within(dialog).getByRole("heading", { name: "Pay rent" }),
 	).toBeDefined();
 	expect(screen.getByText("List")).toBeDefined();
-	expect(screen.queryByRole("complementary", { name: "Pay rent" })).toBeNull();
+	expect(
+		within(dialog).getByRole("complementary", { name: "Pay rent" }),
+	).toBeDefined();
 
 	fireEvent.keyDown(button("Close panel"), { key: "Escape" });
 	expect(onClose).toHaveBeenCalledTimes(1);

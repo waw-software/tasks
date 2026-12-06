@@ -23,6 +23,8 @@ export type TodayViewProps = {
 	openId?: string | null;
 	/** Rows show their project; off for a server that does not list projects. */
 	projectMarkers?: boolean;
+	/** With it, the all-done card offers Plan the week. */
+	onPlanWeek?: () => void;
 };
 
 const LOADING = "Loading…";
@@ -206,6 +208,7 @@ function Lists({
 	onOpen,
 	openId,
 	projectMarkers,
+	onPlanWeek,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
@@ -335,6 +338,7 @@ function Lists({
 						tomorrowSentence={model.tomorrowSentence}
 						showCompleted={showCompleted}
 						onShowCompleted={() => onShowCompleted(true)}
+						{...(onPlanWeek ? { onPlanWeek } : {})}
 					/>
 					{tomorrow}
 					{showCompleted ? completed : null}
