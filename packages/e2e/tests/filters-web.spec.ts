@@ -406,7 +406,9 @@ test("AC-19 chip pickers: a sheet at 390 and a popover at 1440", async ({
 			.getByText("Any", { exact: true })
 			.click();
 		await expect(chip(page, "Priority")).toBeVisible();
-		await expect(page.getByRole("checkbox")).toHaveCount(4);
+		// Nothing is set any more: Search is idle.
+		await expect(page.getByText(IDLE_TEXT, { exact: true })).toBeVisible();
+		await expect(page.getByRole("checkbox")).toHaveCount(0);
 
 		// Label @money.
 		await chip(page, "Label").click();
@@ -422,7 +424,8 @@ test("AC-19 chip pickers: a sheet at 390 and a popover at 1440", async ({
 			.getByRole("dialog", { name: "Label", exact: true })
 			.getByText("Any", { exact: true })
 			.click();
-		await expect(page.getByRole("checkbox")).toHaveCount(4);
+		await expect(page.getByText(IDLE_TEXT, { exact: true })).toBeVisible();
+		await expect(page.getByRole("checkbox")).toHaveCount(0);
 
 		// Due Today.
 		await chip(page, "Date").click();
@@ -884,7 +887,8 @@ test("AC-20 navigation", async ({ page }) => {
 		).toBeVisible();
 
 		// Counts refresh after a completion made on Today.
-		await checkbox(page, "Pay rent").check();
+		// click, not check: on Today the completed row leaves the list.
+		await checkbox(page, "Pay rent").click();
 		await expect(sidebarLink(page, "Rent, 0 tasks")).toBeVisible();
 
 		// #/search and #/filter/<id> survive a reload.

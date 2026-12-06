@@ -161,8 +161,12 @@ test("AC-19 the Priority chip opens a popover in the desktop app", async () => {
 			await expect(
 				win.getByRole("button", { name: "Priority", exact: true }),
 			).toBeVisible();
-			await expect(taskBox(win, "Sort the shelf")).toBeVisible();
-			await expect(taskBox(win, "Call the bank")).toBeVisible();
+			await expect(
+				win.getByText("Type to search your tasks, or pick a condition.", {
+					exact: true,
+				}),
+			).toBeVisible();
+			await expect(win.getByRole("checkbox")).toHaveCount(0);
 		}),
 	);
 });
