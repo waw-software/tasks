@@ -117,6 +117,8 @@ type Entry = {
 	completed: boolean;
 	state: "sending" | "confirmed";
 	promise: Promise<void>;
+	/** The value of `acks` when it was confirmed. */
+	ackedAt?: number;
 	/** The confirmed toggle this one replaced: it comes back when this one fails. */
 	previous?: Entry;
 };
@@ -136,6 +138,7 @@ export function createSearchStore(
 	let askedDate: string | null = null; // the local date of the latest successful read
 	let entries = new Map<string, Entry>();
 	let seq = 0; // a read that is not the latest is dropped
+	let acks = 0; // confirmed toggles so far: a read keeps those it started before
 	let terminal = false;
 	let disposed = false;
 	let cancelDebounce: (() => void) | null = null;
@@ -184,7 +187,13 @@ export function createSearchStore(
 	function publish(): void {
 		snapshot = currentSnapshot();
 		if (disposed) return;
-		for (const listener of [...listeners]) listener();
+		for (const listener of [...listeners]) {
+			try {
+				listener();
+			} catch {
+				// A failing listener must not stop the others or the store.
+			}
+		}
 	}
 
 	function stopDebounce(): void {
@@ -201,14 +210,14 @@ export function createSearchStore(
 		return preview || isActiveDraft(draft);
 	}
 
-	/** Reads again at the next local midnight. */
-	function armDayTimer(): void {
+	/** Reads again at the next local midnight, or at once for data of another day. */
+	function armDayTimer(date: string): void {
 		stopDayTimer();
 		const now = clock.now();
-		cancelDayTimer = clock.setTimer(
-			msUntilNextLocalMidnight(now, clock.timeZone()),
-			() => void read(),
-		);
+		const tz = clock.timeZone();
+		const ms =
+			date === localToday(now, tz) ? msUntilNextLocalMidnight(now, tz) : 0;
+		cancelDayTimer = clock.setTimer(ms, () => void read());
 	}
 
 	function goTerminal(): void {
@@ -244,6 +253,7 @@ export function createSearchStore(
 		if (disposed || terminal) return;
 		seq += 1;
 		const mine = seq;
+		const acksAtStart = acks;
 		status = "loading";
 		publish();
 		const date = localToday(clock.now(), clock.timeZone());
@@ -269,13 +279,14 @@ export function createSearchStore(
 			};
 			// A read is the truth again; only calls still open are kept on top of it.
 			for (const [id, entry] of entries) {
-				if (entry.state === "confirmed") entries.delete(id);
-				else delete entry.previous;
+				if (entry.state !== "confirmed") delete entry.previous;
+				// Only a read sent after the confirmation shows it.
+				else if ((entry.ackedAt ?? 0) <= acksAtStart) entries.delete(id);
 			}
 			failure = null;
 			askedDate = date;
 			status = "ready";
-			armDayTimer(); // armed before publish: a listener may dispose the store
+			armDayTimer(date); // armed before publish: a listener may dispose the store
 			publish();
 		} else {
 			base = null;
@@ -311,15 +322,15 @@ export function createSearchStore(
 		changed(true);
 	}
 
-	async function send(id: string, entry: Entry): Promise<void> {
+	async function send(
+		id: string,
+		entry: Entry,
+		setCompleted: NonNullable<SearchPort["setCompleted"]>,
+	): Promise<void> {
 		const date = localToday(clock.now(), clock.timeZone());
-		const setCompleted = port.setCompleted;
-		const result =
-			setCompleted === undefined
-				? ({ ok: false, error: "unreachable" } as const)
-				: await settle(() =>
-						setCompleted.call(port, id, entry.completed, date),
-					);
+		const result = await settle(() =>
+			setCompleted.call(port, id, entry.completed, date),
+		);
 		if (disposed || terminal) return;
 		if (!result.ok && result.error === "unauthorized") {
 			goTerminal();
@@ -329,6 +340,8 @@ export function createSearchStore(
 		if (entries.get(id) !== entry) return;
 		if (result.ok) {
 			entry.state = "confirmed";
+			acks += 1;
+			entry.ackedAt = acks;
 			delete entry.previous;
 			failure = null;
 		} else {
@@ -367,7 +380,14 @@ export function createSearchStore(
 			return read();
 		},
 		toggle(id, completed) {
-			if (disposed || terminal || status !== "ready" || base === null) {
+			const setCompleted = port.setCompleted;
+			if (
+				disposed ||
+				terminal ||
+				status !== "ready" ||
+				base === null ||
+				setCompleted === undefined
+			) {
 				return Promise.resolve();
 			}
 			const inOpen = base.open.some((task) => task.id === id);
@@ -386,7 +406,7 @@ export function createSearchStore(
 			};
 			entries.set(id, entry);
 			publish();
-			entry.promise = send(id, entry);
+			entry.promise = send(id, entry, setCompleted);
 			return entry.promise;
 		},
 		onResume() {

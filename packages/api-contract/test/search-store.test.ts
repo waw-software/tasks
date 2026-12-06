@@ -609,6 +609,101 @@ describe("the search store", () => {
 		expect(ready(ctx).failure).toBe("toggle");
 	});
 
+	it("REQ-004 a reply that lands after local midnight re-reads with the new date", async () => {
+		vi.setSystemTime(new Date("2026-12-06T22:59:59.000Z"));
+		const ctx = setup();
+		ctx.store.setDraft({ text: "rent", conditions: { due: "today" } });
+		await flush();
+		expect(search(ctx, 0).query.date).toBe("2026-12-06");
+		vi.setSystemTime(new Date("2026-12-06T23:00:01.000Z"));
+		search(ctx, 0).resolve(ok(view([A], [])));
+		await flush();
+		vi.advanceTimersByTime(0);
+		await flush();
+		expect(ctx.searches).toHaveLength(2);
+		expect(search(ctx, 1).query.date).toBe("2026-12-07");
+	});
+
+	it("REQ-004 a read sent before a toggle was confirmed keeps the toggle", async () => {
+		const ctx = await loaded();
+		const toggled = ctx.store.toggle("a", true);
+		await flush();
+		const stale = ctx.store.refresh();
+		await flush();
+		expect(ctx.searches).toHaveLength(2);
+		complete(ctx, 0).resolve({
+			ok: true,
+			value: task("a", { completedAt: "2026-12-06T10:00:00.000Z" }),
+		});
+		await toggled;
+		await flush();
+		search(ctx, 1).resolve(ok(view([A, B], [C])));
+		await stale;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+			{ id: "b", checked: false, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(1);
+		expect(ready(ctx).completedCount).toBe(2);
+
+		const fresh = ctx.store.refresh();
+		await flush();
+		search(ctx, 2).resolve(
+			ok(
+				view([B], [task("a", { completedAt: "2026-12-06T10:00:00.000Z" }), C]),
+			),
+		);
+		await fresh;
+		await flush();
+		expect(rows(ready(ctx).open).map((r) => r.id)).toStrictEqual(["b"]);
+		expect(rows(ready(ctx).completed)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+			{ id: "c", checked: true, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(1);
+		expect(ready(ctx).completedCount).toBe(2);
+	});
+
+	it("a toggle without setCompleted leaves the snapshot unchanged", async () => {
+		const searches: Deferred<ConnectResult<SearchView>>[] = [];
+		const port: SearchPort = {
+			search() {
+				const call = deferred<ConnectResult<SearchView>>();
+				searches.push(call);
+				return call.promise;
+			},
+		};
+		const store = createSearchStore(port, timerClock());
+		const listener = vi.fn();
+		store.subscribe(listener);
+		store.setDraft({ text: "rent", conditions: {} });
+		await flush();
+		searches[0]?.resolve(ok(view([A, B], [C])));
+		await flush();
+		const before = store.getSnapshot();
+		const calls = listener.mock.calls.length;
+		await store.toggle("a", true);
+		await flush();
+		expect(store.getSnapshot()).toBe(before);
+		expect(listener.mock.calls.length).toBe(calls);
+	});
+
+	it("an unauthorized reply calls onUnauthorized even when a listener throws", async () => {
+		const ctx = setup();
+		ctx.store.subscribe(() => {
+			throw new Error("listener failed");
+		});
+		ctx.store.setDraft({ text: "rent", conditions: {} });
+		await flush();
+		search(ctx, 0).resolve({ ok: false, error: "unauthorized" });
+		await flush();
+		const snap = ctx.store.getSnapshot();
+		expect(snap.status).toBe("error");
+		if (snap.status === "error") expect(snap.error).toBe("unauthorized");
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+	});
+
 	it("a failed read is error; refresh retries", async () => {
 		const ctx = setup();
 		ctx.store.setDraft({ text: "rent", conditions: {} });
