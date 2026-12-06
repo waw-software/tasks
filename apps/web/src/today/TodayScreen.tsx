@@ -45,6 +45,8 @@ export type TodayScreenProps = {
 	move?: TodayMove;
 	/** Rows show their project; only the app shell, which lists projects, sets it. */
 	projectMarkers?: boolean;
+	/** With it, the all-done card offers Plan the week. */
+	onPlanWeek?: () => void;
 };
 
 export type QuickAddHostProps = {
@@ -111,6 +113,7 @@ export function TodayScreen({
 	detail,
 	move,
 	projectMarkers,
+	onPlanWeek,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -156,6 +159,7 @@ export function TodayScreen({
 			onToggle={toggle}
 			onRetry={refresh}
 			{...(projectMarkers ? { projectMarkers } : {})}
+			{...(onPlanWeek ? { onPlanWeek } : {})}
 			{...(detail ? { onOpen: setOpenId, openId } : {})}
 		/>
 	);

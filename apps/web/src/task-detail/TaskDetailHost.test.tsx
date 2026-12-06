@@ -71,7 +71,11 @@ function fakeBridge(get?: TaskDetailBridge["get"]) {
 
 function renderHost(
 	width: number,
-	over: { bridge?: ReturnType<typeof fakeBridge>; id?: string | null } = {},
+	over: {
+		bridge?: ReturnType<typeof fakeBridge>;
+		id?: string | null;
+		overlayFrom?: number;
+	} = {},
 ) {
 	stubViewport(width);
 	const bridge = over.bridge ?? fakeBridge();
@@ -86,6 +90,9 @@ function renderHost(
 			id={over.id === undefined ? payRentDetail.id : over.id}
 			today={() => DETAIL_TODAY}
 			list={<p>List</p>}
+			{...(over.overlayFrom === undefined
+				? {}
+				: { overlayFrom: over.overlayFrom })}
 			{...callbacks}
 		/>,
 	);
@@ -107,6 +114,26 @@ test("REQ-003 at 1440 the panel sits beside the list and ✕ closes it", async (
 	expect(screen.queryByRole("dialog")).toBeNull();
 
 	fireEvent.click(button("Close panel"));
+	expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-004 overlayFrom Infinity opens the detail as an overlay at 1440", async () => {
+	const { onClose } = renderHost(1440, {
+		overlayFrom: Number.POSITIVE_INFINITY,
+	});
+	await panel();
+
+	const dialog = screen.getByRole("dialog");
+	expect(dialog.hasAttribute("open")).toBe(true);
+	expect(
+		within(dialog).getByRole("heading", { name: "Pay rent" }),
+	).toBeDefined();
+	expect(screen.getByText("List")).toBeDefined();
+	expect(
+		within(dialog).getByRole("complementary", { name: "Pay rent" }),
+	).toBeDefined();
+
+	fireEvent.keyDown(button("Close panel"), { key: "Escape" });
 	expect(onClose).toHaveBeenCalledTimes(1);
 });
 

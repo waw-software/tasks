@@ -726,13 +726,13 @@ test("REQ-004 AC-20 #/gallery/main at 1440: sidebar, Today with project markers,
 	expect(fetchStub).not.toHaveBeenCalled();
 });
 
-test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today and Browse with Add task", () => {
+test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today, Upcoming and Browse with Add task", () => {
 	const fetchStub = openGalleryRoute("#/gallery/today-tabs", 390);
 
 	const main = screen.getByRole("navigation", { name: "Main" });
 	expect(
 		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
-	).toEqual(["Today", "Browse"]);
+	).toEqual(["Today", "Upcoming", "Browse"]);
 	expect(screen.getByRole("button", { name: "Add task" })).toBeDefined();
 	expect(heading(1, "WAW Tasks")).toBeDefined();
 	expect(heading(2, "Today")).toBeDefined();
@@ -942,4 +942,11 @@ test("the M7 picker routes open only in a gallery build", () => {
 		expect(screen.getByRole("heading", { name })).toBeDefined();
 		cleanup();
 	}
+});
+
+test("REQ-004 AC-20 the navigation gallery shows the Upcoming link in the sidebar", () => {
+	openGalleryRoute("#/gallery/main", 1440);
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(sidebar.getByRole("link", { name: "Upcoming" })).toBeDefined();
 });

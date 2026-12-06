@@ -344,13 +344,26 @@ test("REQ-003 with onOpen a row title opens the task and the open row is selecte
 	expect(screen.queryByRole("button", { name: "Water the plants" })).toBeNull();
 });
 
-test("Plan the week is not rendered", () => {
+test("REQ-004 AC-16 Plan the week shows on the all-done card only with onPlanWeek", () => {
 	for (const data of [allDoneData, emptyData, mixedData]) {
 		renderView(readySnapshot(data));
 
 		expect(screen.queryByText("Plan the week")).toBeNull();
 		cleanup();
 	}
+
+	for (const data of [emptyData, mixedData]) {
+		renderView(readySnapshot(data), { onPlanWeek: vi.fn() });
+
+		expect(screen.queryByText("Plan the week")).toBeNull();
+		cleanup();
+	}
+
+	const onPlanWeek = vi.fn();
+	renderView(readySnapshot(allDoneData), { onPlanWeek });
+
+	fireEvent.click(screen.getByRole("button", { name: "Plan the week" }));
+	expect(onPlanWeek).toHaveBeenCalledTimes(1);
 });
 
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";

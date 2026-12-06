@@ -20,6 +20,15 @@ test.each([
 	},
 );
 
+test("REQ-004 AC-20 parseRoute('#/upcoming') is upcoming and round-trips", () => {
+	expect(parseRoute("#/upcoming")).toEqual({ name: "upcoming" });
+	expect(routeHash({ name: "upcoming" })).toBe("#/upcoming");
+	expect(parseRoute(routeHash({ name: "upcoming" }))).toEqual({
+		name: "upcoming",
+	});
+	expect(parseRoute("#/Upcoming")).toEqual({ name: "today" });
+});
+
 test("REQ-004 routeHash round-trips", () => {
 	const routes: Route[] = [
 		{ name: "today" },

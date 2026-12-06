@@ -5,6 +5,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import {
 	breadcrumbText,
@@ -89,6 +90,8 @@ import { Button } from "./ui/Button.tsx";
 import { Dialog } from "./ui/Dialog.tsx";
 import { Sheet } from "./ui/Sheet.tsx";
 import { useViewportBelow } from "./ui/useViewportBelow.ts";
+import { UpcomingView } from "./upcoming/UpcomingView.tsx";
+import { readyUpcoming, weekReply } from "./upcoming/upcoming-fixtures.ts";
 
 const setupSample: SetupClaimResponse = {
 	serverUrl: "https://tasks.example.com",
@@ -149,7 +152,29 @@ function TodayGallery({ data, openId }: { data: TodayData; openId?: string }) {
 				onToggle={() => {}}
 				onRetry={() => {}}
 				projectMarkers
+				onPlanWeek={() => {}}
 				{...(openId === undefined ? {} : { openId, onOpen: () => {} })}
+			/>
+		</Shell>
+	);
+}
+
+function UpcomingGallery({ later }: { later: boolean }) {
+	const narrow = useViewportBelow(theme.size.sidebarFrom);
+	const [snapshot] = useState(() =>
+		later
+			? readyUpcoming({ monday: "2026-11-30", tasks: {} })
+			: readyUpcoming(),
+	);
+	return (
+		<Shell limited={false}>
+			<UpcomingView
+				snapshot={snapshot}
+				narrow={narrow}
+				onToggle={() => {}}
+				onOpen={() => {}}
+				onPage={() => {}}
+				onRetry={() => {}}
 			/>
 		</Shell>
 	);
@@ -216,6 +241,9 @@ function NavGallery({
 		subscribe: () => () => {},
 	}));
 	const [pairing] = useState<PairingBridge>(() => ({ issue: () => never() }));
+	const [upcoming] = useState<UpcomingBridge>(() => ({
+		week: async (query) => ({ ok: true, value: weekReply(query) }),
+	}));
 	return (
 		<AppShell
 			host="home-server"
@@ -226,6 +254,7 @@ function NavGallery({
 			projects={projects}
 			quickAdd={{ requests, open: () => {} }}
 			pairing={pairing}
+			upcoming={upcoming}
 			onUnauthorized={async () => {}}
 			onSignOut={() => {}}
 			signOutPending={false}
@@ -633,6 +662,12 @@ export default function App() {
 	}
 	if (galleryEnabled && hash === "#/gallery/today-empty") {
 		return <TodayGallery key={hash} data={emptyData} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/upcoming") {
+		return <UpcomingGallery key={hash} later={false} />;
+	}
+	if (galleryEnabled && hash === "#/gallery/upcoming-later") {
+		return <UpcomingGallery key={hash} later />;
 	}
 	if (galleryEnabled && hash === "#/gallery/quick-add") {
 		return <QuickAddGallery key={hash} fixture={m6Fixture} />;

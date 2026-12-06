@@ -3,6 +3,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import {
 	archivedRows,
@@ -30,6 +31,7 @@ import { Banner } from "../ui/Banner.tsx";
 import { Sidebar, type SidebarProjectLink } from "../ui/Sidebar.tsx";
 import { TabBar } from "../ui/TabBar.tsx";
 import { useViewportBelow } from "../ui/useViewportBelow.ts";
+import { UpcomingScreen } from "../upcoming/UpcomingScreen.tsx";
 import { BrowseView } from "./BrowseView.tsx";
 import { type Route, routeHash } from "./route.ts";
 import { ServerStatusMenu } from "./ServerStatusMenu.tsx";
@@ -54,6 +56,8 @@ export type AppShellProps = {
 		shortcutHint?: boolean;
 	} | null;
 	pairing: PairingBridge | null;
+	/** Without it, or without the `upcoming` capability, the shell is the one of M8. */
+	upcoming?: UpcomingBridge | null;
 	onUnauthorized(): Promise<void>;
 	onSignOut(): void;
 	signOutPending: boolean;
@@ -124,8 +128,13 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	const beside = !useViewportBelow(DETAIL_BESIDE_FROM);
 	const { snapshot } = nav;
 	const list = snapshot.projects;
-	const shown =
-		route.name === "browse" ? (narrow ? "browse" : "today") : route.name;
+	const [upcomingVersion, setUpcomingVersion] = useState(0);
+	const upcomingBridge =
+		p.upcoming != null && p.hasCapability("upcoming") ? p.upcoming : null;
+	let shown: Route["name"] = route.name;
+	if (route.name === "browse") shown = narrow ? "browse" : "today";
+	else if (route.name === "upcoming" && upcomingBridge === null)
+		shown = "today";
 
 	// Quick add targets the live, non-archived projects of the list and the project of the open route;
 	// both are read when saving, through refs.
@@ -189,6 +198,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			tasks={nav.tasks}
 			onUnauthorized={p.onUnauthorized}
 			projectMarkers
+			{...(upcomingBridge
+				? { onPlanWeek: () => navigate({ name: "upcoming" }) }
+				: {})}
 			{...(p.quickAdd
 				? {
 						quickAdd: {
@@ -246,7 +258,19 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			/>
 		) : null;
 	const content =
-		shown === "inbox" ? (
+		shown === "upcoming" && upcomingBridge !== null ? (
+			<>
+				{host(() => setUpcomingVersion((version) => version + 1))}
+				<UpcomingScreen
+					key={`upcoming:${upcomingVersion}`}
+					upcoming={upcomingBridge}
+					tasks={nav.tasks}
+					narrow={narrow}
+					onUnauthorized={p.onUnauthorized}
+					{...(nav.detail ? { detail: nav.detail } : {})}
+				/>
+			</>
+		) : shown === "inbox" ? (
 			<>
 				{host(() => setInboxVersion((version) => version + 1))}
 				<InboxView
@@ -445,10 +469,26 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					)}
 				</div>
 				<TabBar
-					tabs={["today", "browse"]}
-					activeTab={shown === "today" ? "today" : "browse"}
+					tabs={
+						upcomingBridge
+							? ["today", "upcoming", "browse"]
+							: ["today", "browse"]
+					}
+					activeTab={
+						shown === "today"
+							? "today"
+							: shown === "upcoming"
+								? "upcoming"
+								: "browse"
+					}
 					onTabChange={(tab) =>
-						navigate(tab === "browse" ? { name: "browse" } : { name: "today" })
+						navigate(
+							tab === "browse"
+								? { name: "browse" }
+								: tab === "upcoming"
+									? { name: "upcoming" }
+									: { name: "today" },
+						)
 					}
 					{...(shown !== "browse" && p.quickAdd
 						? { onAdd: p.quickAdd.open }
@@ -493,6 +533,15 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 							href: routeHash({ name: "today" }),
 							...(list ? { count: list.counts.today } : {}),
 						},
+						...(upcomingBridge
+							? [
+									{
+										id: "upcoming",
+										label: "Upcoming",
+										href: routeHash({ name: "upcoming" }),
+									},
+								]
+							: []),
 					]}
 					projects={list ? linkRows(projectRows(list)) : []}
 					archived={list ? linkRows(archivedRows(list)) : []}
@@ -506,7 +555,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 							? "inbox"
 							: route.name === "project"
 								? route.id
-								: "today"
+								: shown === "upcoming"
+									? "upcoming"
+									: "today"
 					}
 					serverStatus={{
 						label: statusText(snapshot.status),
