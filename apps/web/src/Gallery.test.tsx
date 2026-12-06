@@ -816,7 +816,15 @@ test("REQ-004 AC-19 #/gallery/search-picker at 1440: the Project picker is a non
 	expect(
 		picker.getByRole<HTMLInputElement>("radio", { name: "Home" }).checked,
 	).toBe(true);
-	expect(document.querySelector("dialog[open]")).toBeNull();
+	const dialog = screen.getByRole("dialog", { name: "Project" });
+	expect(dialog.getAttribute("aria-modal")).not.toBe("true");
+	// The page behind it stays in the accessibility tree.
+	expect(heading(2, "Search")).toBeDefined();
+	expect(
+		screen
+			.getByRole("link", { name: "Search" })
+			.closest('[aria-hidden="true"]'),
+	).toBeNull();
 	expect(fetchStub).not.toHaveBeenCalled();
 });
 

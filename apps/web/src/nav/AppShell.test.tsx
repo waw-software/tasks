@@ -557,6 +557,14 @@ test("REQ-010 AC-34 without filters: no Search row or tab, no Filters group, #/s
 		await screen.findByRole("heading", { level: 2, name: "Today" }),
 	).toBeTruthy();
 	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+	// Past the 250 ms search debounce: still no request.
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	expect(filters.search).not.toHaveBeenCalled();
+	expect(filters.list).not.toHaveBeenCalled();
+	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+	expect(screen.getByRole("heading", { level: 2, name: "Today" })).toBeTruthy();
 	cleanup();
 
 	stubViewport(390);
@@ -620,6 +628,13 @@ test("REQ-004 AC-19 the search text survives leaving and returning to #/search",
 	});
 	fireEvent.change(box, { target: { value: "rent" } });
 	expect(box.value).toBe("rent");
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Priority" }));
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("radio", { name: "Priority 1" }));
+	});
+	expect(screen.getByRole("button", { name: "Priority: P1" })).toBeTruthy();
 
 	await act(async () => {
 		fireEvent.click(sidebar.getByRole("link", { name: "Today, 5 tasks" }));
@@ -635,6 +650,38 @@ test("REQ-004 AC-19 the search text survives leaving and returning to #/search",
 		screen.getByRole<HTMLInputElement>("searchbox", { name: "Search tasks" })
 			.value,
 	).toBe("rent");
+	expect(screen.getByRole("button", { name: "Priority: P1" })).toBeTruthy();
+});
+
+test("REQ-004 #/filter/<uuid> shows Today in P6", async () => {
+	stubViewport(1440);
+	window.location.hash = `#/filter/${FILTER_IDS.p1}`;
+	await show(
+		props(scriptedList(ok(galleryProjectList)), { filters: fakeFilters() }),
+	);
+
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Today" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("link", { name: "Search" }));
+	});
+	expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBeTruthy();
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	await act(async () => {
+		fireEvent.click(
+			await sidebar.findByRole("link", { name: "Priority 1, 3 tasks" }),
+		);
+	});
+
+	expect(window.location.hash).toBe(`#/filter/${FILTER_IDS.p1}`);
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Today" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
 });
 
 test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => {

@@ -9,9 +9,6 @@ import {
 import type { ConnectResult } from "@waw/api-contract/connect";
 import {
 	createSearchStore,
-	SAVE_HINT_TEXT,
-	SEARCH_EMPTY_TEXT,
-	SEARCH_IDLE_TEXT,
 	type SearchPort,
 	type SearchSnapshot,
 } from "@waw/api-contract/today";
@@ -69,10 +66,14 @@ test("REQ-004 the idle line and no request", async () => {
 	const port: SearchPort = {
 		search: vi.fn(async (query) => ok(searchReply(query))),
 	};
+	const timers: { ms: number; run: () => void }[] = [];
 	const store = createSearchStore(port, {
 		now: () => new Date("2026-11-22T12:00:00Z"),
 		timeZone: () => SEARCH_TZ,
-		setTimer: () => () => {},
+		setTimer: (ms, run) => {
+			timers.push({ ms, run });
+			return () => {};
+		},
 	});
 
 	await act(async () => {
@@ -90,7 +91,15 @@ test("REQ-004 the idle line and no request", async () => {
 		);
 	});
 
-	expect(screen.getByText(SEARCH_IDLE_TEXT)).toBeTruthy();
+	// Past the 250 ms debounce, and every short store timer fired: still idle.
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		for (const timer of timers.filter(({ ms }) => ms <= 250)) timer.run();
+	});
+
+	expect(
+		screen.getByText("Type to search your tasks, or pick a condition."),
+	).toBeTruthy();
 	expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBeTruthy();
 	expect(port.search).not.toHaveBeenCalled();
 	store.dispose();
@@ -114,8 +123,7 @@ test("REQ-004 AC-19 groups 2 open tasks and Completed with Done on 1 Oct · Home
 			name: "Renew the rental insurance",
 		}).checked,
 	).toBe(false);
-	const completedRow = rent[1]?.closest('[data-part="row"]');
-	expect(completedRow?.textContent).toContain("Done on 1 Oct · Home");
+	expect(screen.getAllByText(/Done on 1 Oct · Home/)).toHaveLength(1);
 });
 
 test("REQ-004 AC-19 a checkbox press and the typed text reach the callbacks", () => {
@@ -153,8 +161,12 @@ test("REQ-004 No tasks match. keeps the Save as filter card", () => {
 		onSaveAsFilter,
 	});
 
-	expect(screen.getByText(SEARCH_EMPTY_TEXT)).toBeTruthy();
-	expect(screen.getByText(SAVE_HINT_TEXT)).toBeTruthy();
+	expect(screen.getByText("No tasks match.")).toBeTruthy();
+	expect(
+		screen.getByText(
+			"Search often for the same thing? Save it as a filter and it shows up in Browse.",
+		),
+	).toBeTruthy();
 	fireEvent.click(screen.getByRole("button", { name: "Save as filter" }));
 	expect(onSaveAsFilter).toHaveBeenCalledTimes(1);
 });
