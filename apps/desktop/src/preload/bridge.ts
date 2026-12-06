@@ -1,6 +1,7 @@
 // A sandboxed preload can require only `electron`, so the contract is a type-only import.
 import type {
 	DesktopBridge,
+	FiltersBridge,
 	PairingBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
@@ -9,6 +10,7 @@ import type {
 } from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
+	FILTERS_CHANNELS,
 	PAIRING_CHANNELS,
 	PROJECTS_CHANNELS,
 	QUICK_ADD_CHANNELS,
@@ -31,6 +33,7 @@ export type DesktopQuickAddBridge = DesktopBridge & {
 	upcoming: UpcomingBridge;
 	taskDetail: TaskDetailBridge;
 	projects: ProjectsBridge;
+	filters: FiltersBridge;
 	pairing: PairingBridge;
 	onQuickAddRequest(listener: () => void): () => void;
 };
@@ -100,6 +103,13 @@ export function createBridge(
 			updateLabel: (id, patch) =>
 				forward(PROJECTS_CHANNELS.updateLabel, id, patch),
 			removeLabel: (id) => forward(PROJECTS_CHANNELS.removeLabel, id),
+		}),
+		filters: Object.freeze<FiltersBridge>({
+			search: (query) => forward(FILTERS_CHANNELS.search, query),
+			list: (date) => forward(FILTERS_CHANNELS.list, date),
+			tasks: (id, date) => forward(FILTERS_CHANNELS.tasks, id, date),
+			create: (input) => forward(FILTERS_CHANNELS.create, input),
+			update: (id, patch) => forward(FILTERS_CHANNELS.update, id, patch),
 		}),
 		pairing: Object.freeze<PairingBridge>({
 			issue: () => forward(PAIRING_CHANNELS.issue),
