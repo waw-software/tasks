@@ -817,7 +817,7 @@ describe("task schemas", () => {
 		expect(UpcomingDaySchema.properties.tasks.items).toStrictEqual(
 			TodayTaskSchema,
 		);
-		expect(UpcomingDaySchema.properties.tasks.maxItems).toBe(200);
+		expect(UpcomingDaySchema.properties.tasks).toMatchObject({ maxItems: 200 });
 		expect(UPCOMING_DAY_LIMIT).toBe(200);
 	});
 });

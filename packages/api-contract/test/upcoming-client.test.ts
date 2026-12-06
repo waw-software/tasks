@@ -151,7 +151,27 @@ function streamedReply(status: number, chunks: Uint8Array[]): ConnectReply {
 }
 
 function utf8Encode(text: string): Uint8Array {
-	return new TextEncoder().encode(text);
+	const bytes = new Uint8Array(utf8Bytes(text));
+	let at = 0;
+	for (const character of text) {
+		const code = character.codePointAt(0) ?? 0;
+		if (code < 0x80) {
+			bytes[at++] = code;
+		} else if (code < 0x800) {
+			bytes[at++] = 0xc0 | (code >> 6);
+			bytes[at++] = 0x80 | (code & 0x3f);
+		} else if (code < 0x10000) {
+			bytes[at++] = 0xe0 | (code >> 12);
+			bytes[at++] = 0x80 | ((code >> 6) & 0x3f);
+			bytes[at++] = 0x80 | (code & 0x3f);
+		} else {
+			bytes[at++] = 0xf0 | (code >> 18);
+			bytes[at++] = 0x80 | ((code >> 12) & 0x3f);
+			bytes[at++] = 0x80 | ((code >> 6) & 0x3f);
+			bytes[at++] = 0x80 | (code & 0x3f);
+		}
+	}
+	return bytes;
 }
 
 function split(bytes: Uint8Array, size: number): Uint8Array[] {

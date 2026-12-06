@@ -315,6 +315,13 @@ describe("upcoming week math", () => {
 			"January 2027",
 		],
 		[
+			"29 November to 5 December 2027 / Nov – Dec 2027 with today in 2026",
+			"2027-11-29",
+			"2026-11-25",
+			"29 November to 5 December 2027",
+			"Nov – Dec 2027",
+		],
+		[
 			"4 to 10 January with today in 2027",
 			"2027-01-04",
 			"2027-01-02",
