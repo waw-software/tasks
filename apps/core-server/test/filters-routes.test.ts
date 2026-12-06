@@ -159,20 +159,30 @@ const taskRow = {
 	sectionId: null,
 };
 
+type QueryConfig = { text: string; rowMode?: string; values?: unknown[] };
+
 /**
  * A pg client checked out of a pool, as `readSnapshot` uses it: an EventEmitter (its class name
- * has no "Pool" in it, or Drizzle would take it for a pool) that answers by the query text.
+ * has no "Pool" in it, or Drizzle would take it for a pool) that answers by the query config.
  */
 class FakeConnection extends EventEmitter {
-	answer: (text: string) => Promise<unknown>;
+	answer: (config: QueryConfig, params: unknown[]) => Promise<unknown>;
 
-	constructor(answer: (text: string) => Promise<unknown>) {
+	constructor(
+		answer: (config: QueryConfig, params: unknown[]) => Promise<unknown>,
+	) {
 		super();
 		this.answer = answer;
 	}
 
-	query(config: string | { text: string }): Promise<unknown> {
-		return this.answer(typeof config === "string" ? config : config.text);
+	query(
+		config: string | QueryConfig,
+		params: unknown[] = [],
+	): Promise<unknown> {
+		return this.answer(
+			typeof config === "string" ? { text: config } : config,
+			params,
+		);
 	}
 
 	release(): void {}
@@ -312,7 +322,9 @@ function filtersDb(seed: Row[] = [], options: Options = {}) {
 		},
 		connect: async () => {
 			counts.snapshots += 1;
-			return new FakeConnection(async (text) => {
+			return new FakeConnection(async (config, params) => {
+				const { text } = config;
+				statements.push({ text, params });
 				if (text.includes('order by "tasks"."completed_at" desc')) {
 					return { rows: [] };
 				}
@@ -323,6 +335,17 @@ function filtersDb(seed: Row[] = [], options: Options = {}) {
 				}
 				if (text.includes('"tasks"."completed_at" is null) order by')) {
 					return { rows: (options.openTasks ?? []).map(arrayRow) };
+				}
+				// Writes and filter reads on a checked-out connection act as on the pool client.
+				if (/"filters"|pg_advisory_xact_lock/.test(text)) {
+					const result = respond({ text, params });
+					return {
+						rows:
+							config.rowMode === "array"
+								? result.map((r) => Object.values(r))
+								: result,
+						rowCount: result.length,
+					};
 				}
 				return { rows: [] };
 			});
@@ -648,6 +671,22 @@ describe("filters routes", () => {
 		expect(blank.statusCode).toBe(400);
 		expect(blank.json()).toStrictEqual(
 			badRequest("body/name must not be blank"),
+		);
+		const control = await patch(target, filterId, { name: "a\u0001b" });
+
+		expect(control.statusCode).toBe(400);
+		expect(control.json()).toStrictEqual(
+			badRequest("body/name must not contain control characters"),
+		);
+
+		const extraKey = await patch(target, filterId, {
+			name: "Work",
+			extra: 1,
+		});
+
+		expect(extraKey.statusCode).toBe(400);
+		expect(extraKey.json()).toStrictEqual(
+			badRequest("body must NOT have additional properties"),
 		);
 		expect(updates(statements)).toHaveLength(written);
 

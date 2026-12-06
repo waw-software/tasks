@@ -748,18 +748,18 @@ test("REQ-006 AC-26 the 201st filter is 409", async () => {
 		const auth = await claim(origin, setupCode);
 		await runSql(
 			databaseUrl,
-			"insert into filters (id, name, conditions) select gen_random_uuid(), 'Seed ' || g, '{}'::jsonb from generate_series(1, 199) g",
+			"insert into filters (id, name, conditions) select gen_random_uuid(), 'Seed ' || g, jsonb_build_object('priority', 'p1') from generate_series(1, 199) g",
 			[],
 		);
 
 		const last = await send("POST", origin, "/filters", auth, {
 			name: "Filter 200",
-			conditions: {},
+			conditions: { priority: "p1" },
 		});
 		expect(last.status).toBe(201);
 		const over = await send("POST", origin, "/filters", auth, {
 			name: "Filter 201",
-			conditions: {},
+			conditions: { priority: "p1" },
 		});
 
 		expect(over.status).toBe(409);
@@ -771,8 +771,8 @@ test("REQ-006 AC-26 the 201st filter is 409", async () => {
 test("two racing renames to the same name give one 200 and one 409", async () => {
 	await withSetupServer(async ({ origin, setupCode }) => {
 		const auth = await claim(origin, setupCode);
-		const a = await createFilter(origin, auth, "Alpha", {});
-		const b = await createFilter(origin, auth, "Beta", {});
+		const a = await createFilter(origin, auth, "Alpha", { priority: "p1" });
+		const b = await createFilter(origin, auth, "Beta", { priority: "p1" });
 
 		const replies = await Promise.all([
 			patchFilter(origin, auth, a.id, { name: "Work" }),
