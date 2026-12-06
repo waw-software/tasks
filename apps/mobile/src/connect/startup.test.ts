@@ -14,7 +14,14 @@ const PAIRING_LINK = `${SERVER}/pair#token=${PAIRING_TOKEN}`;
 const ID = "11111111-1111-4111-8111-111111111111";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 const SIGNED_OUT = { ok: true, value: null };
 const VIEW = {

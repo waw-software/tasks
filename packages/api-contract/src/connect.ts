@@ -37,6 +37,7 @@ import type {
 	TaskView,
 	TodayData,
 } from "./today-client.js";
+import type { UpcomingView } from "./upcoming-client.js";
 
 export {
 	decodeDeviceCredential,
@@ -134,6 +135,14 @@ export type TasksBridge = {
 	create(input: NewTaskInput): Promise<ConnectResult<TaskView>>;
 };
 
+/** Upcoming calls bound to the active credential: no token crosses this boundary. */
+export type UpcomingBridge = {
+	week(query: {
+		from: string;
+		days: number;
+	}): Promise<ConnectResult<UpcomingView>>;
+};
+
 /** Task detail calls bound to the active credential: no token crosses this boundary. */
 export type TaskDetailBridge = {
 	get(id: string, date: string): Promise<ConnectResult<TaskDetailView>>;
@@ -189,6 +198,8 @@ export type DesktopBridge = {
 	};
 	/** Absent on a preload without task calls. */
 	tasks?: TasksBridge;
+	/** Absent on a preload without Upcoming. */
+	upcoming?: UpcomingBridge;
 	/** Absent on a preload without task detail. */
 	taskDetail?: TaskDetailBridge;
 	/** Absent on a preload without projects calls. */

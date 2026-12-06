@@ -226,6 +226,28 @@ export const TodayResponseSchema = Type.Object({
 	}),
 });
 
+export const UPCOMING_DAYS_MAX = 7;
+export const UPCOMING_DAY_LIMIT = 200;
+
+export const UpcomingQuerySchema = Type.Object({
+	from: CalendarDateSchema,
+	days: Type.Integer({ minimum: 1, maximum: UPCOMING_DAYS_MAX }),
+});
+
+export const UpcomingDaySchema = Type.Object({
+	date: CalendarDateSchema,
+	tasks: Type.Array(TodayTaskSchema, { maxItems: UPCOMING_DAY_LIMIT }),
+	count: Type.Integer({ minimum: 0 }),
+});
+
+export const UpcomingResponseSchema = Type.Object({
+	from: CalendarDateSchema,
+	days: Type.Array(UpcomingDaySchema, {
+		minItems: 1,
+		maxItems: UPCOMING_DAYS_MAX,
+	}),
+});
+
 export const ProjectSchema = Type.Object({
 	id: TaskIdSchema,
 	name: Type.String(),
@@ -352,6 +374,9 @@ export type CreateTaskBody = Static<typeof CreateTaskBodySchema>;
 export type TodayQuery = Static<typeof TodayQuerySchema>;
 export type TodayGroup = Static<typeof TodayGroupSchema>;
 export type TodayResponse = Static<typeof TodayResponseSchema>;
+export type UpcomingQuery = Static<typeof UpcomingQuerySchema>;
+export type UpcomingDay = Static<typeof UpcomingDaySchema>;
+export type UpcomingResponse = Static<typeof UpcomingResponseSchema>;
 export type Project = Static<typeof ProjectSchema>;
 export type Section = Static<typeof SectionSchema>;
 export type ProjectSection = Static<typeof ProjectSectionSchema>;

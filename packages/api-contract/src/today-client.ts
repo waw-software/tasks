@@ -469,7 +469,7 @@ function replyError(reply: TaskReply): ConnectError {
 }
 
 /** The failure of a reply that is not the expected one. */
-function failureOf(reply: TaskReply | null): Failure {
+export function failureOf(reply: TaskReply | null): Failure {
 	return {
 		ok: false,
 		error: reply === null ? "unreachable" : replyError(reply),

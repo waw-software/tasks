@@ -119,6 +119,8 @@ export type TaskDetailHostProps = {
 	onClose(): void;
 	onChanged(): void;
 	onUnauthorized(): Promise<void>;
+	/** The width below which the detail is an overlay; Infinity always overlays. Default: beside from 1100 px. */
+	overlayFrom?: number;
 	move?: {
 		list(): ProjectListView | null;
 		sections: SectionsPort;
@@ -200,7 +202,12 @@ function dueChanges(draft: DueDraft, base: DueDraft): TaskPatch {
 
 export function TaskDetailHost(p: TaskDetailHostProps): React.JSX.Element {
 	const narrow = useViewportBelow(theme.size.sidebarFrom);
-	const overlay = useViewportBelow(DETAIL_BESIDE_FROM);
+	const overlayFrom = p.overlayFrom ?? DETAIL_BESIDE_FROM;
+	// An infinite width is no media query: it always overlays.
+	const belowOverlayFrom = useViewportBelow(
+		Number.isFinite(overlayFrom) ? overlayFrom : DETAIL_BESIDE_FROM,
+	);
+	const overlay = belowOverlayFrom || !Number.isFinite(overlayFrom);
 	const [mode, setMode] = useState<"view" | "edit">("view");
 	const [screen, setScreen] = useState<Screen>(null);
 	const [month, setMonth] = useState<string | null>(null);

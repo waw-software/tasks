@@ -63,6 +63,7 @@ function connection(
 		"quick-add",
 		"task-detail",
 		"projects",
+		"upcoming",
 	],
 	limitedAccepted = false,
 ): ConnectionView {
@@ -591,6 +592,7 @@ test("REQ-010 AC-35 desktop: an old server shows the update screen and continue 
 						"quick-add",
 						"task-detail",
 						"projects",
+						"upcoming",
 					]),
 				),
 			],
@@ -621,6 +623,7 @@ test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supe
 					"quick-add",
 					"task-detail",
 					"projects",
+					"upcoming",
 				]),
 			),
 		),
@@ -634,7 +637,7 @@ test.each<[string, ConnectionView, boolean]>([
 	[
 		"compatible",
 		connection(
-			["connect", "today", "quick-add", "task-detail", "projects"],
+			["connect", "today", "quick-add", "task-detail", "projects", "upcoming"],
 			true,
 		),
 		false,
@@ -1828,6 +1831,86 @@ test("REQ-004 AC-20 with projects the web flow renders the sidebar and reads /pr
 	);
 	expect(request?.init.credentials).toBe("same-origin");
 	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+});
+
+test("REQ-004 AC-20 a connected client with upcoming opens Upcoming and shows a task from the week reply", async () => {
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		const { pathname, searchParams } = new URL(url);
+		if (pathname === "/today") {
+			return new Response(
+				JSON.stringify({ ...mixedData, date: searchParams.get("date") }),
+				{ status: 200 },
+			);
+		}
+		if (pathname === "/projects") {
+			return new Response(JSON.stringify(galleryProjectList), { status: 200 });
+		}
+		if (pathname === "/upcoming") {
+			const from = searchParams.get("from") ?? "";
+			const days = Number(searchParams.get("days"));
+			const dates = Array.from({ length: days }, (_, offset) =>
+				new Date(Date.parse(`${from}T00:00:00Z`) + offset * 86_400_000)
+					.toISOString()
+					.slice(0, 10),
+			);
+			return new Response(
+				JSON.stringify({
+					from,
+					days: dates.map((date, index) => ({
+						date,
+						count: index === 0 ? 1 : 0,
+						tasks:
+							index === 0
+								? [
+										{
+											...fixtureTask({
+												id: "00000000-0000-4000-8000-0000000000f1",
+												title: "Book the car service",
+												dueDate: date,
+											}),
+											description: null,
+											parentId: null,
+											labels: [],
+											subtasks: { done: 0, total: 0 },
+											project: null,
+											sectionId: null,
+										},
+									]
+								: [],
+					})),
+				}),
+				{ status: 200 },
+			);
+		}
+		return new Response("[]", { status: 200 });
+	});
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+
+	try {
+		await act(async () => {
+			render(<ConnectFlow origin={origin} adapter={adapter} />);
+		});
+		const sidebar = await screen.findByRole("navigation", { name: "Sidebar" });
+		await act(async () => {
+			fireEvent.click(within(sidebar).getByRole("link", { name: "Upcoming" }));
+		});
+
+		expect(
+			await screen.findByRole("heading", { level: 2, name: "Upcoming" }),
+		).toBeDefined();
+		expect(
+			await screen.findByRole("checkbox", { name: "Book the car service" }),
+		).toBeDefined();
+		const request = requests.find(({ url }) =>
+			url.startsWith(`${origin}/upcoming?`),
+		);
+		expect(request?.init.credentials).toBe("same-origin");
+		expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+	} finally {
+		window.location.hash = "";
+	}
 });
 
 function fakeProjectsPreload(omit?: string) {

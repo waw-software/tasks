@@ -45,6 +45,8 @@ export type TodayScreenProps = {
 	move?: TodayMove;
 	/** Rows show their project; only the app shell, which lists projects, sets it. */
 	projectMarkers?: boolean;
+	/** With it, the all-done card offers Plan the week. */
+	onPlanWeek?: () => void;
 };
 
 export type QuickAddHostProps = {
@@ -54,6 +56,8 @@ export type QuickAddHostProps = {
 	shortcutHint?: boolean;
 	detail?: TaskDetailBridge;
 	projects?: QuickAddProjects;
+	/** The day quick add gives a task that has no date of its own; read when the dialog opens. */
+	defaultDueDate?: () => string | null;
 	onAdded(): void;
 	onUnauthorized(): Promise<void>;
 };
@@ -65,10 +69,12 @@ export function QuickAddHost({
 	shortcutHint,
 	detail,
 	projects,
+	defaultDueDate,
 	onAdded,
 	onUnauthorized,
 }: QuickAddHostProps): React.JSX.Element {
 	const quickAdd = useQuickAdd({
+		...(defaultDueDate === undefined ? {} : { dueDates: { defaultDueDate } }),
 		...(shortcutHint === undefined ? {} : { shortcutHint }),
 		...(detail === undefined ? {} : { detail }),
 		...(projects === undefined ? {} : { projects }),
@@ -111,6 +117,7 @@ export function TodayScreen({
 	detail,
 	move,
 	projectMarkers,
+	onPlanWeek,
 }: TodayScreenProps): React.JSX.Element {
 	const detailToday = detail?.today;
 	const todayOptions = useMemo(
@@ -156,6 +163,7 @@ export function TodayScreen({
 			onToggle={toggle}
 			onRetry={refresh}
 			{...(projectMarkers ? { projectMarkers } : {})}
+			{...(onPlanWeek ? { onPlanWeek } : {})}
 			{...(detail ? { onOpen: setOpenId, openId } : {})}
 		/>
 	);

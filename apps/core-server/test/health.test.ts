@@ -31,11 +31,12 @@ describe("GET /health", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 	});
 
-	it("REQ-001 AC-01 /health lists connect, today, quick-add, task-detail, projects", async () => {
+	it("REQ-001 AC-01 /health lists connect, today, quick-add, task-detail, projects, upcoming", async () => {
 		const res = await getHealth();
 
 		expect(res.json().capabilities).toEqual([
@@ -44,6 +45,7 @@ describe("GET /health", () => {
 			"quick-add",
 			"task-detail",
 			"projects",
+			"upcoming",
 		]);
 	});
 
@@ -80,6 +82,7 @@ describe("GET /health", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
@@ -97,6 +100,7 @@ describe("GET /health", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 	});

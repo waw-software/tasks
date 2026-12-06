@@ -179,25 +179,17 @@ function titleWithout(text: string, removed: QuickAddToken[]): string {
 	return rest.split(/\s+/).filter(Boolean).join(" ");
 }
 
-/**
- * The task to create: the text without the tokens the app shows, the parsed values of those
- * tokens, and the manual fields over them. Without quick-add no dueTime or recurrence.
- */
-export function taskInputOf(
+/** The current parse, its shown tokens, and the date a shown date or recurrence token gives. */
+function parsedPartsOf(
 	view: ParseView | null,
 	text: string,
-	manual: ManualFields,
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
-	projectId?: string | null,
-): NewTaskInput | { error: TitleError } {
-	const raw = checkTaskTitle(text);
-	if (
-		!raw.ok &&
-		(raw.error === "control-character" || raw.error === "malformed")
-	) {
-		return { error: raw.error };
-	}
+): {
+	parsed: ParseView | null;
+	shownTokens: QuickAddToken[];
+	parsedDate: string | null;
+} {
 	const parsed = quickAdd && view !== null && view.text === text ? view : null;
 	const shownTokens: QuickAddToken[] = [];
 	if (parsed !== null) {
@@ -208,15 +200,67 @@ export function taskInputOf(
 			cursor = token.end;
 		}
 	}
+	const parsedDate =
+		parsed !== null &&
+		shownTokens.some(
+			(token) => token.kind === "date" || token.kind === "recurrence",
+		)
+			? parsed.dueDate
+			: null;
+	return { parsed, shownTokens, parsedDate };
+}
+
+/**
+ * Whether the due date of the task would be the default day: no manual date (a date or
+ * "none") and no shown date or recurrence token in a current parse.
+ */
+export function usesDefaultDueDate(
+	view: ParseView | null,
+	text: string,
+	manual: ManualFields,
+	shown: ReadonlySet<QuickAddTokenKind>,
+	quickAdd: boolean,
+): boolean {
+	return (
+		manual.dueDate === undefined &&
+		parsedPartsOf(view, text, shown, quickAdd).parsedDate === null
+	);
+}
+
+/**
+ * The task to create: the text without the tokens the app shows, the parsed values of those
+ * tokens, and the manual fields over them. Without quick-add no dueTime or recurrence. The
+ * default day is the due date when no manual date and no parsed date or recurrence gives one.
+ */
+export function taskInputOf(
+	view: ParseView | null,
+	text: string,
+	manual: ManualFields,
+	shown: ReadonlySet<QuickAddTokenKind>,
+	quickAdd: boolean,
+	projectId?: string | null,
+	defaultDueDate?: string | null,
+): NewTaskInput | { error: TitleError } {
+	const raw = checkTaskTitle(text);
+	if (
+		!raw.ok &&
+		(raw.error === "control-character" || raw.error === "malformed")
+	) {
+		return { error: raw.error };
+	}
+	const { parsed, shownTokens, parsedDate } = parsedPartsOf(
+		view,
+		text,
+		shown,
+		quickAdd,
+	);
 	const has = (kind: QuickAddTokenKind) =>
 		shownTokens.some((token) => token.kind === kind);
 
-	const parsedDate =
-		parsed !== null && (has("date") || has("recurrence"))
-			? parsed.dueDate
-			: null;
 	const dueDate =
-		manual.dueDate === "none" ? null : (manual.dueDate ?? parsedDate);
+		manual.dueDate === "none"
+			? null
+			: (manual.dueDate ?? parsedDate ?? defaultDueDate ?? null);
 	// A time with no date stays in the title, unless the user chose "No date" or "No time".
 	const timeRemoved =
 		dueDate !== null || manual.dueDate === "none" || manual.dueTime === "none";

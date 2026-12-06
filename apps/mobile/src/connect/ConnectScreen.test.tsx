@@ -30,6 +30,7 @@ const probeReachable: ClientConnection["probe"] = async (serverUrl) => ({
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 	},

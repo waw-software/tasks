@@ -7,6 +7,7 @@ import {
 	DEV_PROJECT_TASK,
 	DEV_QUICK_ADD_LABEL,
 	DEV_SUBTASK_TITLE,
+	DEV_UPCOMING_TASK,
 	localServer,
 	NOT_PAIRING_QR,
 	UNREACHABLE_PAIRING_QR,
@@ -65,7 +66,17 @@ export type DevAction =
 	| "project-delete-confirm"
 	| "label-edit-money-rename"
 	| "label-delete-money"
-	| "quick-add-project";
+	| "quick-add-project"
+	| "upcoming-open"
+	| "upcoming-next-week"
+	| "upcoming-this-week"
+	| UpcomingPressAction
+	| "upcoming-complete-first"
+	| "upcoming-add"
+	| "today-plan-week";
+
+type UpcomingPressDay = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+type UpcomingPressAction = `upcoming-press-${UpcomingPressDay}`;
 
 export const QUICK_ADD_SAMPLE = "Pay rent every 1st at 9:00 p1 #Home @money";
 export const TYPE_STEP_MS = 120;
@@ -105,11 +116,48 @@ function on<T>(target: T | undefined, call: (target: T) => void): boolean {
 	return true;
 }
 
+type ActionEntry = {
+	on: readonly ScreenName[];
+	act(control: FlowControl): boolean;
+};
+
+const PRESS_DAYS: readonly UpcomingPressDay[] = [1, 2, 3, 4, 5, 6, 7];
+
+/** `upcoming-press-1` .. `upcoming-press-7`: press the nth day of the strip. */
+const PRESS_ACTIONS = Object.fromEntries(
+	PRESS_DAYS.map((n): [UpcomingPressAction, ActionEntry] => [
+		`upcoming-press-${n}`,
+		{ on: ["shell"], act: (control) => control.upcoming?.press(n) ?? false },
+	]),
+) as Record<UpcomingPressAction, ActionEntry>;
+
 /** The screens each action fits, and what it does there: false is no target. */
-const ACTIONS: Record<
-	DevAction,
-	{ on: readonly ScreenName[]; act(control: FlowControl): boolean }
-> = {
+const ACTIONS: Record<DevAction, ActionEntry> = {
+	...PRESS_ACTIONS,
+	"upcoming-open": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.open() ?? false,
+	},
+	"upcoming-next-week": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.nextWeek() ?? false,
+	},
+	"upcoming-this-week": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.thisWeek() ?? false,
+	},
+	"upcoming-complete-first": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.completeFirst() ?? false,
+	},
+	"upcoming-add": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.add(DEV_UPCOMING_TASK) ?? false,
+	},
+	"today-plan-week": {
+		on: ["shell"],
+		act: (control) => control.upcoming?.planWeek() ?? false,
+	},
 	"connect-local": {
 		on: ["connect"],
 		act: (control) => {

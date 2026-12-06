@@ -15,6 +15,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 	WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import type {
@@ -34,12 +35,14 @@ import {
 	sectionPages,
 } from "../task-detail/task-detail-fixtures.ts";
 import {
+	allDoneData,
 	FIXTURE_DATE,
 	fixtureTask,
 	galleryProjectList,
 	PROJECT_IDS,
 	projectsData,
 } from "../today/today-fixtures.ts";
+import { weekReply } from "../upcoming/upcoming-fixtures.ts";
 import { AppShell, type AppShellProps } from "./AppShell.tsx";
 import { type Nav, useNav } from "./useNav.ts";
 
@@ -258,6 +261,161 @@ test("REQ-004 AC-20 <700 px shows a tab bar with exactly Today and Browse", asyn
 	).toBeTruthy();
 	expect(await screen.findByRole("button", { name: STATUS })).toBeTruthy();
 	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+});
+
+function fakeUpcoming() {
+	return {
+		week: vi.fn<UpcomingBridge["week"]>(async (query) => ok(weekReply(query))),
+	};
+}
+
+test("REQ-004 AC-20 ≥700 px the sidebar lists Inbox, Today, Upcoming without a count", async () => {
+	stubViewport(1440);
+	const upcoming = fakeUpcoming();
+	await show(props(scriptedList(ok(galleryProjectList)), { upcoming }));
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	// By accessible name: Sidebar sets no aria-label on a link without a count.
+	const link = sidebar.getByRole("link", { name: "Upcoming" });
+	expect(sidebar.getAllByRole("link").slice(0, 3)).toEqual([
+		sidebar.getByRole("link", { name: "Inbox, 3 tasks" }),
+		sidebar.getByRole("link", { name: "Today, 5 tasks" }),
+		link,
+	]);
+	expect(link.textContent).toBe("Upcoming");
+	expect(link.getAttribute("href")).toBe("#/upcoming");
+	expect(link.getAttribute("aria-current")).toBeNull();
+	expect(upcoming.week).not.toHaveBeenCalled();
+
+	await act(async () => {
+		fireEvent.click(link);
+	});
+
+	expect(window.location.hash).toBe("#/upcoming");
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Upcoming" }),
+	).toBeTruthy();
+	expect(
+		sidebar
+			.getByRole("link", { name: "Upcoming" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	expect(
+		sidebar
+			.getByRole("link", { name: "Today, 5 tasks" })
+			.getAttribute("aria-current"),
+	).toBeNull();
+	await waitFor(() => expect(upcoming.week).toHaveBeenCalled());
+});
+
+test("REQ-004 AC-20 <700 px the tab bar has Today, Upcoming, Browse", async () => {
+	stubViewport(390);
+	const upcoming = fakeUpcoming();
+	await show(props(scriptedList(ok(galleryProjectList)), { upcoming }));
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Upcoming", "Browse"]);
+
+	await act(async () => {
+		fireEvent.click(within(main).getByRole("button", { name: "Upcoming" }));
+	});
+
+	expect(window.location.hash).toBe("#/upcoming");
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Upcoming" }),
+	).toBeTruthy();
+	expect(
+		within(screen.getByRole("navigation", { name: "Main" }))
+			.getByRole("button", { name: "Upcoming" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	await waitFor(() => expect(upcoming.week).toHaveBeenCalled());
+});
+
+test.each([
+	["the server lacks the capability", "capability"],
+	["the shell has no upcoming bridge", "bridge"],
+] as const)(
+	"REQ-010 AC-34 without upcoming: no row, tab bar Today and Browse, #/upcoming shows Today and no week request (%s)",
+	async (_name, missing) => {
+		const upcoming = fakeUpcoming();
+		const extra: Partial<AppShellProps> =
+			missing === "capability"
+				? { upcoming, hasCapability: (name) => name !== "upcoming" }
+				: { upcoming: null };
+
+		stubViewport(1440);
+		window.location.hash = "#/upcoming";
+		// Control: with the bridge and the capability the same route lists Upcoming.
+		await show(props(scriptedList(ok(galleryProjectList)), { upcoming }));
+		expect(screen.getByRole("link", { name: "Upcoming" })).toBeTruthy();
+		cleanup();
+		upcoming.week.mockClear();
+
+		await show(props(scriptedList(ok(galleryProjectList)), extra));
+
+		const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+		expect(sidebar.queryByRole("link", { name: "Upcoming" })).toBeNull();
+		expect(
+			await screen.findByRole("heading", { level: 2, name: "Today" }),
+		).toBeTruthy();
+		expect(screen.queryByRole("heading", { name: "Upcoming" })).toBeNull();
+		cleanup();
+
+		stubViewport(390);
+		await show(props(scriptedList(ok(galleryProjectList)), extra));
+
+		const main = screen.getByRole("navigation", { name: "Main" });
+		expect(
+			Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+		).toEqual(["Today", "Browse"]);
+		expect(
+			await screen.findByRole("heading", { level: 2, name: "Today" }),
+		).toBeTruthy();
+		expect(upcoming.week).not.toHaveBeenCalled();
+	},
+);
+
+test("REQ-004 AC-16 Plan the week opens #/upcoming", async () => {
+	stubViewport(1440);
+	const upcoming = fakeUpcoming();
+	const tasks: TasksBridge = {
+		...fakeTasks(),
+		today: async (query) => ok({ ...allDoneData, date: query.date }),
+	};
+	await show(props(scriptedList(ok(galleryProjectList)), { upcoming, tasks }));
+
+	await act(async () => {
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Plan the week" }),
+		);
+	});
+
+	expect(window.location.hash).toBe("#/upcoming");
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Upcoming" }),
+	).toBeTruthy();
+	await waitFor(() => expect(upcoming.week).toHaveBeenCalled());
+});
+
+test("REQ-004 an unauthorized week read calls the shell's onUnauthorized", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/upcoming";
+	const upcoming = {
+		week: vi.fn<UpcomingBridge["week"]>(async () => ({
+			ok: false,
+			error: "unauthorized",
+		})),
+	};
+	const onUnauthorized = vi.fn(async () => {});
+	await show(
+		props(scriptedList(ok(galleryProjectList)), { upcoming, onUnauthorized }),
+	);
+
+	await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+	expect(upcoming.week).toHaveBeenCalled();
 });
 
 test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => {

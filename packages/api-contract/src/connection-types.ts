@@ -10,6 +10,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "./connect.js";
 
 /** The parts of the platform AbortSignal the core uses. */
@@ -81,6 +82,8 @@ export type ClientConnection = DesktopBridge["connect"] & {
 	discard(timeoutMs: number): Promise<void>;
 	/** Task calls with the active credential; the core adds the Authorization header. */
 	tasks: TasksBridge;
+	/** Upcoming calls with the active credential. */
+	upcoming: UpcomingBridge;
 	/** Task detail calls with the active credential. */
 	taskDetail: TaskDetailBridge;
 	/** Projects calls with the active credential. */

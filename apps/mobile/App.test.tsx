@@ -135,6 +135,7 @@ const restored = {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 		persisted: true,
@@ -278,6 +279,20 @@ describe("App", () => {
 		expect(galleryRoute(`${base}/today`)).toBe("today");
 	});
 
+	it("REQ-004 the gallery link /--/gallery/upcoming opens the Upcoming gallery", () => {
+		const base = "exp://127.0.0.1:8081/--/gallery";
+
+		expect(galleryRoute(`${base}/upcoming`)).toBe("upcoming");
+		expect(galleryRoute(`${base}/upcoming?from=test#top`)).toBe("upcoming");
+		for (const url of [
+			`${base}/upcomingx`,
+			`${base}/upcoming/more`,
+			"exp://127.0.0.1:8081/?next=/--/gallery/upcoming",
+		]) {
+			expect(galleryRoute(url)).toBeNull();
+		}
+	});
+
 	it("REQ-004 galleryRoute maps project, archived and move-picker", () => {
 		const base = "exp://127.0.0.1:8081/--/gallery";
 
@@ -309,6 +324,7 @@ describe("App", () => {
 			"delete-project",
 			"edit-label",
 			"quick-add-project",
+			"quick-add-day",
 		]) {
 			expect(galleryRoute(`${base}/${name}`)).toBe(name);
 			expect(galleryRoute(`${base}/${name}?from=test#top`)).toBe(name);

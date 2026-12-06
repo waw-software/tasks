@@ -58,6 +58,9 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	if (path.endsWith("/--/gallery/today-tabs")) {
 		return "today-tabs";
 	}
+	if (path.endsWith("/--/gallery/upcoming")) {
+		return "upcoming";
+	}
 	if (path.endsWith("/--/gallery/browse")) {
 		return "browse";
 	}
@@ -81,6 +84,9 @@ export function galleryRoute(url: string | null): GallerySection | null {
 	}
 	if (path.endsWith("/--/gallery/edit-label")) {
 		return "edit-label";
+	}
+	if (path.endsWith("/--/gallery/quick-add-day")) {
+		return "quick-add-day";
 	}
 	if (path.endsWith("/--/gallery/quick-add-project")) {
 		return "quick-add-project";

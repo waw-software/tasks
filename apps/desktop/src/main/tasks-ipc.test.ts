@@ -10,6 +10,7 @@ import {
 	memoryStore,
 	ORIGIN,
 	unusedProjects,
+	unusedUpcoming,
 } from "./connection.fakes";
 import { type IpcEventLike, type IpcMainLike, isTrustedSender } from "./ipc";
 import { parseNewTaskInput, registerTasksHandlers } from "./tasks-ipc";
@@ -721,6 +722,7 @@ describe("wireConnection: task calls", () => {
 				createLabel: unused,
 			},
 			projects: unusedProjects(),
+			upcoming: unusedUpcoming(),
 			pairing: { issue: unused },
 		};
 		const shutdown = wireConnection({

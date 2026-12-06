@@ -1,6 +1,10 @@
 // Test support for the desktop connection tests: an in-memory credential store and
 // a scripted server behind a Transport.
-import type { HealthResponse, ProjectsBridge } from "@waw/api-contract/connect";
+import type {
+	HealthResponse,
+	ProjectsBridge,
+	UpcomingBridge,
+} from "@waw/api-contract/connect";
 import { createTransport } from "./transport";
 import type {
 	CredentialStore,
@@ -30,7 +34,14 @@ export const PAIRING_ISSUED: FakeRoute = {
 };
 export const HEALTH_FULL: HealthResponse = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 export const HEALTH_OLD: HealthResponse = { apiVersion: 1, capabilities: [] };
 
@@ -53,6 +64,11 @@ export function unusedProjects(): ProjectsBridge {
 		updateLabel: unused,
 		removeLabel: unused,
 	};
+}
+
+/** An upcoming bridge for tests that never call it: every call rejects. */
+export function unusedUpcoming(): UpcomingBridge {
+	return { week: () => Promise.reject(new Error("unused")) };
 }
 
 /** Only the stored fields, detached from the caller's object, as a file would be. */

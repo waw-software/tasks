@@ -1,5 +1,6 @@
 import type { ProjectsBridge } from "@waw/api-contract/connect";
 import {
+	dueDayLabel,
 	type HighlightSegment,
 	highlightSegments,
 	type LabelCountView,
@@ -12,6 +13,8 @@ import {
 	type SectionsPort,
 	shownKinds,
 	type TodayData,
+	type UpcomingSnapshot,
+	weekPage,
 } from "@waw/api-contract/today";
 import {
 	type LabelColor,
@@ -57,6 +60,8 @@ import {
 	projectsData,
 	readySnapshot,
 } from "./today/today-fixtures";
+import { upcomingWeek } from "./upcoming/upcoming-fixtures";
+import { UpcomingView } from "./upcoming/UpcomingView";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -213,6 +218,7 @@ export type GallerySection =
 	| "today-done"
 	| "today-empty"
 	| "today-tabs"
+	| "upcoming"
 	| "browse"
 	| "inbox"
 	| "project"
@@ -221,6 +227,7 @@ export type GallerySection =
 	| "quick-add"
 	| "quick-add-plain"
 	| "quick-add-project"
+	| "quick-add-day"
 	| "edit-project"
 	| "delete-project"
 	| "edit-label"
@@ -242,6 +249,7 @@ const titles: Record<GallerySection, string> = {
 	"today-done": "Today",
 	"today-empty": "Today",
 	"today-tabs": "Today",
+	upcoming: "Upcoming",
 	browse: "Browse",
 	inbox: "Inbox",
 	project: "Project",
@@ -250,6 +258,7 @@ const titles: Record<GallerySection, string> = {
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
 	"quick-add-project": "New task",
+	"quick-add-day": "New task",
 	"edit-project": "Edit project",
 	"delete-project": "Edit project",
 	"edit-label": "Browse",
@@ -295,6 +304,8 @@ const m6Shown = shownKinds((name) =>
 const plainShown = shownKinds((name) => ["connect", "today"].includes(name));
 
 type QuickAddFixture = {
+	/** The text in the sheet; the sample parse text when not given. */
+	text?: string;
 	segments: HighlightSegment[];
 	chips: QuickAddChip[];
 	showTime: boolean;
@@ -323,7 +334,14 @@ const homeChoice: ProjectChoice | null =
 		: { id: homeProject.id, name: homeProject.name, color: homeProject.color };
 
 const projectsShown = shownKinds((name) =>
-	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+	[
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	].includes(name),
 );
 
 const projectQuickAddFixture: QuickAddFixture = {
@@ -334,6 +352,14 @@ const projectQuickAddFixture: QuickAddFixture = {
 		homeChoice,
 	),
 	chips: quickAddChips(sampleParse, sampleToday, projectsShown, homeChoice),
+	showTime: true,
+};
+
+/** Quick add opened from Upcoming with Thursday 26 Nov pressed: its date chip shows before any date is typed. */
+const dayQuickAddFixture: QuickAddFixture = {
+	text: "Call Anna",
+	segments: highlightSegments("Call Anna", [], projectsShown),
+	chips: [{ kind: "date", text: dueDayLabel("2026-11-26", sampleToday) }],
 	showTime: true,
 };
 
@@ -605,6 +631,10 @@ export default function Gallery({
 		);
 	}
 
+	if (section === "quick-add-day") {
+		return <QuickAddGallery fixture={dayQuickAddFixture} />;
+	}
+
 	if (section === "edit-project" || section === "delete-project") {
 		return <EditProjectGallery deleting={section === "delete-project"} />;
 	}
@@ -623,6 +653,7 @@ export default function Gallery({
 
 	if (
 		section === "today-tabs" ||
+		section === "upcoming" ||
 		section === "browse" ||
 		section === "inbox" ||
 		section === "project" ||
@@ -682,10 +713,33 @@ function TodayGallery({ data }: { data: TodayData }) {
 				onShowCompleted={setShowCompleted}
 				onToggle={() => {}}
 				onRetry={() => {}}
+				{...(data === allDoneData ? { onPlanWeek: () => {} } : {})}
 			/>
 		</ConnectedShell>
 	);
 }
+
+/** The first Upcoming week of the fixtures, read on Sunday 2026-11-22. */
+const upcomingSnapshot: UpcomingSnapshot = {
+	status: "ready",
+	page: weekPage("2026-11-23", "2026-11-22"),
+	days: weekPage("2026-11-23", "2026-11-22").days.map((day) => {
+		const tasks = upcomingWeek.days.find((d) => d.date === day.date)?.tasks;
+		return {
+			day,
+			rows: (tasks ?? []).map((task) => ({
+				task,
+				checked: false,
+				pending: false,
+			})),
+			count: tasks?.length ?? 0,
+			more: 0,
+		};
+	}),
+	openCount: 4,
+	failure: null,
+	notice: null,
+};
 
 // Answers the section pages at once, so the move picker is full when photographed.
 const sectionsPort: SectionsPort = {
@@ -701,6 +755,7 @@ function NavGallery({
 }: {
 	section:
 		| "today-tabs"
+		| "upcoming"
 		| "browse"
 		| "inbox"
 		| "project"
@@ -709,9 +764,35 @@ function NavGallery({
 }) {
 	const [snapshot] = useState(() => readySnapshot(projectsData));
 	const [showCompleted, setShowCompleted] = useState(false);
+	if (section === "upcoming") {
+		// Not in the shell's ScrollView: the day list scrolls on its own.
+		return (
+			<NavFrame
+				tab="upcoming"
+				hasUpcoming
+				onTabChange={() => {}}
+				onAdd={() => {}}
+			>
+				<View style={styles.upcoming}>
+					<Text accessibilityRole="header" style={styles.upcomingHeading}>
+						WAW Tasks
+					</Text>
+					<UpcomingView
+						snapshot={upcomingSnapshot}
+						onToggle={() => {}}
+						onRetry={() => {}}
+						onPreviousWeek={() => {}}
+						onNextWeek={() => {}}
+						projectMarkers
+					/>
+				</View>
+			</NavFrame>
+		);
+	}
 	return (
 		<NavFrame
 			tab={section === "today-tabs" ? "today" : "browse"}
+			hasUpcoming={section === "today-tabs"}
 			onTabChange={() => {}}
 			{...(section === "browse" ||
 			section === "project" ||
@@ -805,9 +886,10 @@ function QuickAddGallery({
 	fixture: QuickAddFixture;
 	hintText?: string;
 }) {
-	const [text, setText] = useState(sampleText);
+	const initial = fixture.text ?? sampleText;
+	const [text, setText] = useState(initial);
 	const [manual, setManual] = useState<ManualFields>({});
-	const unchanged = text === sampleText;
+	const unchanged = text === initial;
 	return (
 		<>
 			<TodayGallery data={mixedData} />
@@ -1163,6 +1245,19 @@ const styles = StyleSheet.create({
 	screen: {
 		flex: 1,
 		backgroundColor: theme.color.bg,
+	},
+	upcoming: {
+		flex: 1,
+		gap: theme.space.dialogPadding,
+		// As the shell: clears the status bar.
+		paddingTop: 72,
+		paddingHorizontal: theme.space.sheetPadding,
+		backgroundColor: theme.color.bg,
+	},
+	upcomingHeading: {
+		fontFamily: fontFamilies.headingSemibold,
+		fontSize: theme.type.screen,
+		color: theme.color.ink,
 	},
 	content: {
 		padding: 20,

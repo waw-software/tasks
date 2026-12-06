@@ -23,6 +23,7 @@ import {
 	type TasksAuth,
 	type TaskView,
 	taskInputOf,
+	usesDefaultDueDate,
 } from "../src/today.js";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c";
@@ -1111,6 +1112,129 @@ describe("taskInputOf", () => {
 			);
 		},
 	);
+});
+
+describe("taskInputOf default day", () => {
+	const DAY = "2026-12-03";
+
+	it("REQ-005 AC-21 the default day is the due date when nothing is typed", () => {
+		const text = "Call Anna";
+		const parsed = view({ text, title: text });
+		const expected = { title: "Call Anna", dueDate: DAY };
+
+		expect(taskInputOf(parsed, text, {}, m6(), true, null, DAY)).toStrictEqual(
+			expected,
+		);
+		expect(taskInputOf(null, text, {}, m6(), true, null, DAY)).toStrictEqual(
+			expected,
+		);
+		expect(
+			taskInputOf(parsed, text, {}, none(), false, null, DAY),
+		).toStrictEqual(expected);
+		expect(usesDefaultDueDate(parsed, text, {}, m6(), true)).toBe(true);
+		expect(taskInputOf(parsed, text, {}, m6(), true, null, null)).toStrictEqual(
+			{ title: "Call Anna" },
+		);
+		expect(taskInputOf(parsed, text, {}, m6(), true, null)).toStrictEqual({
+			title: "Call Anna",
+		});
+	});
+
+	it("REQ-005 AC-21 a typed tomorrow wins over the default day", () => {
+		const text = "Call Anna tomorrow";
+		const parsed = view({
+			text,
+			title: "Call Anna",
+			dueDate: "2026-11-30",
+			tokens: [{ kind: "date", start: 10, end: 18 }],
+		});
+
+		expect(taskInputOf(parsed, text, {}, m6(), true, null, DAY)).toStrictEqual({
+			title: "Call Anna",
+			dueDate: "2026-11-30",
+		});
+		expect(usesDefaultDueDate(parsed, text, {}, m6(), true)).toBe(false);
+	});
+
+	it("REQ-005 AC-24 a manual date wins over the default day", () => {
+		const text = "Call Anna";
+		const parsed = view({ text, title: text });
+
+		expect(
+			taskInputOf(
+				parsed,
+				text,
+				{ dueDate: "2026-12-04" },
+				m6(),
+				true,
+				null,
+				DAY,
+			),
+		).toStrictEqual({ title: "Call Anna", dueDate: "2026-12-04" });
+		expect(
+			taskInputOf(parsed, text, { dueDate: "none" }, m6(), true, null, DAY),
+		).toStrictEqual({ title: "Call Anna" });
+		expect(
+			usesDefaultDueDate(null, text, { dueDate: "2026-12-04" }, m6(), true),
+		).toBe(false);
+	});
+
+	it("REQ-005 AC-21 a typed 9:00 with a default day keeps the day and the time and leaves the title", () => {
+		const text = "Call Anna at 9:00";
+		const parsed = view({
+			text,
+			title: "Call Anna",
+			dueTime: "09:00",
+			tokens: [{ kind: "time", start: 10, end: 17 }],
+		});
+
+		expect(taskInputOf(parsed, text, {}, m6(), true, null, DAY)).toStrictEqual({
+			title: "Call Anna",
+			dueDate: DAY,
+			dueTime: "09:00",
+		});
+		expect(taskInputOf(parsed, text, {}, m6(), true, null)).toStrictEqual({
+			title: "Call Anna at 9:00",
+		});
+		expect(usesDefaultDueDate(parsed, text, {}, m6(), true)).toBe(true);
+	});
+
+	it("REQ-005 usesDefaultDueDate is false with a date or recurrence token and with a manual date", () => {
+		const text = "Call Anna tomorrow";
+		const dateView = view({
+			text,
+			title: "Call Anna",
+			dueDate: "2026-11-30",
+			tokens: [{ kind: "date", start: 10, end: 18 }],
+		});
+		const timeText = "Call Anna at 9:00";
+		const timeView = view({
+			text: timeText,
+			title: "Call Anna",
+			dueTime: "09:00",
+			tokens: [{ kind: "time", start: 10, end: 17 }],
+		});
+
+		expect(usesDefaultDueDate(dateView, text, {}, m6(), true)).toBe(false);
+		expect(usesDefaultDueDate(VALID, SAMPLE, {}, m6(), true)).toBe(false);
+		expect(
+			usesDefaultDueDate(
+				timeView,
+				timeText,
+				{ dueDate: "2026-12-04" },
+				m6(),
+				true,
+			),
+		).toBe(false);
+		expect(
+			usesDefaultDueDate(timeView, timeText, { dueDate: "none" }, m6(), true),
+		).toBe(false);
+
+		expect(usesDefaultDueDate(timeView, timeText, {}, m6(), true)).toBe(true);
+		expect(usesDefaultDueDate(dateView, `${text}!`, {}, m6(), true)).toBe(true);
+		expect(usesDefaultDueDate(dateView, text, {}, none(), true)).toBe(true);
+		expect(usesDefaultDueDate(dateView, text, {}, m6(), false)).toBe(true);
+	});
 });
 
 describe("taskInputOf labels and recurrence", () => {

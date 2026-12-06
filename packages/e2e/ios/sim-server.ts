@@ -42,11 +42,13 @@ import {
 	requestsDoneLine,
 	seededLine,
 	seededProjectsLine,
+	seededUpcomingLine,
+	type SeedTask,
 	storedLine,
-	type TaskFixtureName,
 	type TaskRecord,
 	taskLine,
 	tasksLine,
+	upcomingFixture,
 } from "./sim-seed.ts";
 
 const beside = (name: string) => fileURLToPath(new URL(name, import.meta.url));
@@ -368,7 +370,7 @@ interface Harness {
 	token: string;
 	database: Client;
 	server: RunningServer | undefined;
-	/** Only in "up-no-task-detail" and "up-no-projects": it holds `port` and forwards to the server. */
+	/** Only in "up-no-task-detail", "up-no-projects" and "up-no-upcoming": it holds `port` and forwards to the server. */
 	recorder?: RequestRecorder | undefined;
 }
 
@@ -390,7 +392,8 @@ type State =
 	| "up-no-today"
 	| "up-no-quick-add"
 	| "up-no-task-detail"
-	| "up-no-projects";
+	| "up-no-projects"
+	| "up-no-upcoming";
 
 async function restart(harness: Harness, state: State): Promise<void> {
 	try {
@@ -410,9 +413,22 @@ async function restart(harness: Harness, state: State): Promise<void> {
 		"up-no-projects": {
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		},
+		"up-no-upcoming": {
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
+		},
 	}[state];
 	try {
-		if (state === "up-no-task-detail" || state === "up-no-projects") {
+		if (
+			state === "up-no-task-detail" ||
+			state === "up-no-projects" ||
+			state === "up-no-upcoming"
+		) {
 			// The app's port belongs to the recorder; the server takes any free one.
 			harness.server = await startServer(harness.databaseUrl, 0, capabilities);
 			harness.origin = await harness.server.process.listening();
@@ -570,8 +586,8 @@ async function postProjects(harness: Harness, today: string): Promise<boolean> {
 /** Creates and completes the fixture's tasks through the routes; returns their ids, or null after printing why it stopped. */
 async function postTasks(
 	harness: Harness,
-	fixture: TaskFixtureName,
-	today: string,
+	fixture: FixtureName,
+	tasks: readonly SeedTask[],
 ): Promise<string[] | null> {
 	const refused = (route: string, status: number) => {
 		println(`error seed ${fixture}: POST ${route} -> ${status}`);
@@ -580,7 +596,7 @@ async function postTasks(
 	const ids: string[] = [];
 	const completed: string[] = [];
 	try {
-		for (const task of fixtureTasks(fixture, today)) {
+		for (const task of tasks) {
 			const { title, dueDate, priority } = task;
 			const response = await post(harness, "/tasks", {
 				title,
@@ -651,7 +667,14 @@ async function seed(harness: Harness, fixture: FixtureName): Promise<void> {
 		}
 		return;
 	}
-	const ids = await postTasks(harness, fixture, today);
+	if (fixture === "upcoming") {
+		const upcoming = upcomingFixture(today);
+		if ((await postTasks(harness, fixture, upcoming.tasks)) !== null) {
+			println(seededUpcomingLine(upcoming));
+		}
+		return;
+	}
+	const ids = await postTasks(harness, fixture, fixtureTasks(fixture, today));
 	if (ids === null) return;
 	if (fixture === "done-before-due") {
 		// No route sets a past completion, so the harness writes it itself.
@@ -725,6 +748,7 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		case "up-no-quick-add":
 		case "up-no-task-detail":
 		case "up-no-projects":
+		case "up-no-upcoming":
 			await restart(harness, command.kind);
 			return;
 		case "parse-count":

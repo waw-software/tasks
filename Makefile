@@ -8,18 +8,18 @@ IP ?= $(shell ipconfig getifaddr en0 2>/dev/null)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help up down logs ps health setup-code token reset desktop mobile web install check caddy
+.PHONY: help up down logs ps health setup-code token reset desktop mobile web install check caddy up\:lan
 
 help: ## List the targets
 	@echo 'Usage: make <target> [VAR=value]'
 	@echo
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk '/^[a-zA-Z_\\:-]+: ## / {name = $$0; sub(/: ## .*/, "", name); gsub(/\\/, "", name); desc = $$0; sub(/^[^#]*## /, "", desc); printf "  %-12s %s\n", name, desc}' $(MAKEFILE_LIST)
 	@echo
 	@echo 'Variables:'
 	@echo '  PUBLIC_URL   public address of the server (up)'
 	@echo '  WAW_PORT     port on 127.0.0.1, default 3000 (up, health, caddy)'
 	@echo '  CONFIRM=yes  confirm the deletion (reset)'
-	@echo '  IP           address of this Mac on the LAN (caddy)'
+	@echo '  IP           address of this Mac on the LAN (caddy, up:lan)'
 
 up: ## Build and start the server and Postgres in Docker
 	$(COMPOSE) up -d --build
@@ -74,3 +74,10 @@ caddy: ## HTTPS proxy for phones on the LAN (macOS; start the server with PUBLIC
 	@command -v caddy >/dev/null 2>&1 || { echo 'caddy is not installed: brew install caddy' >&2; exit 1; }
 	@[ -n "$(IP)" ] || { echo 'No IP address on en0: pass one, make caddy IP=192.168.0.10' >&2; exit 1; }
 	caddy reverse-proxy --from https://$(IP):8443 --to 127.0.0.1:$(PORT) --internal-certs --disable-redirects
+
+up\:lan: ## Start the server for phones on the LAN (PUBLIC_URL from IP) and the HTTPS proxy
+	@command -v caddy >/dev/null 2>&1 || { echo 'caddy is not installed: brew install caddy' >&2; exit 1; }
+	@[ -n "$(IP)" ] || { echo 'No IP address on en0: pass one, make up:lan IP=192.168.0.10' >&2; exit 1; }
+	PUBLIC_URL=$(if $(PUBLIC_URL),$(PUBLIC_URL),https://$(IP):8443) $(COMPOSE) up -d --build
+	@echo 'Server: $(if $(PUBLIC_URL),$(PUBLIC_URL),https://$(IP):8443) (phones on the LAN; the Caddy root must be trusted)'
+	@$(MAKE) --no-print-directory caddy IP=$(IP)

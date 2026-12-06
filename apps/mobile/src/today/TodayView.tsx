@@ -22,6 +22,8 @@ export type TodayViewProps = {
 	onOpen?(id: string): void;
 	/** Given with the capability projects: a row shows its project. */
 	projectMarkers?: boolean;
+	/** Given with the capability upcoming: the all-done card offers Plan the week. */
+	onPlanWeek?: () => void;
 };
 
 const LOADING = "Loading…";
@@ -80,6 +82,7 @@ function Lists({
 	onToggle,
 	onOpen,
 	projectMarkers,
+	onPlanWeek,
 	leaving,
 	onLeft,
 }: ReadyProps): React.JSX.Element {
@@ -191,6 +194,7 @@ function Lists({
 						tomorrowSentence={model.tomorrowSentence}
 						showCompleted={showCompleted}
 						onShowCompleted={() => onShowCompleted(true)}
+						{...(onPlanWeek ? { onPlanWeek } : {})}
 					/>
 					{tomorrow}
 					{showCompleted ? completed : null}

@@ -9,6 +9,7 @@ import { registerProjectsHandlers } from "./projects-ipc";
 import { registerTaskDetailHandlers } from "./task-detail-ipc";
 import { registerTasksHandlers } from "./tasks-ipc";
 import type { DesktopConnection } from "./types";
+import { registerUpcomingHandlers } from "./upcoming-ipc";
 
 /**
  * Puts the connection behind the IPC handlers. From the first quit request on,
@@ -30,6 +31,7 @@ export function wireConnection(deps: {
 		!shutdown.isShuttingDown() && deps.isTrustedSender(event);
 	registerConnectHandlers(deps.ipc, deps.connection, isTrusted);
 	registerTasksHandlers(deps.ipc, deps.connection.tasks, isTrusted);
+	registerUpcomingHandlers(deps.ipc, deps.connection.upcoming, isTrusted);
 	registerTaskDetailHandlers(deps.ipc, deps.connection.taskDetail, isTrusted);
 	registerProjectsHandlers(deps.ipc, deps.connection.projects, isTrusted);
 	registerPairingHandlers(deps.ipc, deps.connection.pairing, isTrusted);

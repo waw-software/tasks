@@ -24,6 +24,7 @@ import {
 	type TaskView,
 	type TitleError,
 	taskInputOf,
+	usesDefaultDueDate,
 } from "@waw/api-contract/today";
 import { useEffect, useRef, useState } from "react";
 import { labelHues } from "./HighlightField.tsx";
@@ -65,6 +66,8 @@ export type UseQuickAddOptions = {
 	detail?: TaskDetailBridge;
 	/** With it, #project matches these projects; without it quick add ignores the projects capability. */
 	projects?: QuickAddProjects;
+	/** The day a task lands on when nothing typed or chosen gives one; read when the dialog opens. */
+	dueDates?: { defaultDueDate(): string | null };
 };
 
 /** A caller without `projects` stays as in M7 on a server that lists projects. */
@@ -125,9 +128,18 @@ function finalChips(
 	shown: ReadonlySet<QuickAddTokenKind>,
 	quickAdd: boolean,
 	project: ProjectChoice | null,
+	defaultDueDate: string | null,
 ): QuickAddChip[] {
 	if (!quickAdd) return [];
-	const input = taskInputOf(applied, text, manual, shown, true);
+	const input = taskInputOf(
+		applied,
+		text,
+		manual,
+		shown,
+		true,
+		undefined,
+		defaultDueDate,
+	);
 	if ("error" in input) return [];
 	const base =
 		applied !== null && applied.text === text
@@ -137,6 +149,12 @@ function finalChips(
 	if (manual.dueDate === undefined) {
 		const date = base.find((chip) => chip.kind === "date");
 		if (date !== undefined) chips.push(date);
+		else if (
+			defaultDueDate !== null &&
+			usesDefaultDueDate(applied, text, manual, shown, true)
+		) {
+			chips.push({ kind: "date", text: dueDayLabel(defaultDueDate, today) });
+		}
 	} else if (manual.dueDate !== "none") {
 		chips.push({ kind: "date", text: dueDayLabel(manual.dueDate, today) });
 	}
@@ -192,6 +210,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 	const seqRef = useRef(0);
 	const flightRef = useRef<Flight | null>(null);
 	const sessionRef = useRef(0);
+	const defaultDayRef = useRef<string | null>(null);
 	const pendingRef = useRef(false);
 	const mountedRef = useRef(true);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -269,6 +288,8 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		const session = sessionRef.current;
 		supersedeParse();
 		reset();
+		defaultDayRef.current =
+			optionsRef.current.dueDates?.defaultDueDate() ?? null;
 		setKnown([]);
 		openRef.current = true;
 		setOpen(true);
@@ -376,6 +397,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			kinds,
 			isQuickAdd,
 			projectId,
+			defaultDayRef.current,
 		);
 		if ("error" in input) {
 			setError(TITLE_ERROR_TEXT[input.error]);
@@ -430,6 +452,8 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 				manual.dueDate === undefined ? {} : { dueDate: manual.dueDate },
 				shown,
 				quickAdd,
+				undefined,
+				defaultDayRef.current,
 			)
 		: null;
 	const parsed =
@@ -535,6 +559,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			shown,
 			quickAdd,
 			matched.project,
+			defaultDayRef.current,
 		),
 		manual,
 		onManualChange,

@@ -29,22 +29,29 @@ describe("client compatibility policy", () => {
 		{
 			capabilities: [],
 			needsUpdate: true,
-			missing: ["connect", "today", "quick-add", "task-detail", "projects"],
+			missing: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			],
 		},
 		{
 			capabilities: ["connect", "today"],
 			needsUpdate: true,
-			missing: ["quick-add", "task-detail", "projects"],
+			missing: ["quick-add", "task-detail", "projects", "upcoming"],
 		},
 		{
 			capabilities: ["connect", "today", "quick-add"],
 			needsUpdate: true,
-			missing: ["task-detail", "projects"],
+			missing: ["task-detail", "projects", "upcoming"],
 		},
 		{
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 			needsUpdate: true,
-			missing: ["projects"],
+			missing: ["projects", "upcoming"],
 		},
 		{
 			capabilities: [
@@ -53,6 +60,7 @@ describe("client compatibility policy", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 			needsUpdate: false,
 			missing: [],
@@ -60,12 +68,19 @@ describe("client compatibility policy", () => {
 		{
 			capabilities: ["connect"],
 			needsUpdate: true,
-			missing: ["today", "quick-add", "task-detail", "projects"],
+			missing: ["today", "quick-add", "task-detail", "projects", "upcoming"],
 		},
 		{
 			capabilities: ["future-x"],
 			needsUpdate: true,
-			missing: ["connect", "today", "quick-add", "task-detail", "projects"],
+			missing: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			],
 		},
 	])(
 		"REQ-010 AC-35 a server without a known capability needs an update: $capabilities",
@@ -87,6 +102,7 @@ describe("client compatibility policy", () => {
 						"quick-add",
 						"task-detail",
 						"projects",
+						"upcoming",
 					],
 				},
 				2,
@@ -102,6 +118,7 @@ describe("client compatibility policy", () => {
 						"quick-add",
 						"task-detail",
 						"projects",
+						"upcoming",
 					],
 				},
 				1,
@@ -218,6 +235,7 @@ describe("client compatibility policy", () => {
 			"quick-add",
 			"task-detail",
 			"projects",
+			"upcoming",
 		]);
 		expect(CAPABILITY_LABELS).toStrictEqual({
 			connect: "Connecting new devices",
@@ -225,12 +243,33 @@ describe("client compatibility policy", () => {
 			"quick-add": "Quick add",
 			"task-detail": "Task detail",
 			projects: "Projects",
+			upcoming: "Upcoming",
 		});
 		const m7 = {
 			apiVersion: 1,
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		};
-		expect(missingCapabilities(m7)).toEqual(["projects"]);
+		expect(missingCapabilities(m7)).toEqual(["projects", "upcoming"]);
 		expect(needsServerUpdate(m7)).toBe(true);
+	});
+
+	it("REQ-010 AC-35 a server without upcoming is too old and names Upcoming", () => {
+		const m8 = {
+			apiVersion: 1,
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
+		};
+
+		expect(KNOWN_CAPABILITIES).toContain("upcoming");
+		expect(
+			(CAPABILITY_LABELS as Readonly<Record<string, string>>).upcoming,
+		).toBe("Upcoming");
+		expect(missingCapabilities(m8)).toEqual(["upcoming"]);
+		expect(needsServerUpdate(m8)).toBe(true);
 	});
 });

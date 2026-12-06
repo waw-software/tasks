@@ -1,5 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { Text } from "react-native";
 import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
+
+type Drawn = { type?: string; children?: Drawn[] | string[] | null };
+
+/** How many scroll views are drawn. */
+function scrollViews(node: unknown = screen.toJSON()): number {
+	if (node === null || typeof node === "string") return 0;
+	if (Array.isArray(node)) {
+		return node.reduce((sum: number, child) => sum + scrollViews(child), 0);
+	}
+	const { type, children } = node as Drawn;
+	return (type === "RCTScrollView" ? 1 : 0) + scrollViews(children ?? []);
+}
 
 const NOT_SAVED =
 	"This phone could not save the connection. You will need to connect again after the app restarts.";
@@ -20,6 +33,29 @@ function props(
 }
 
 describe("ConnectedShell", () => {
+	it("REQ-004 AC-18 the shell does not scroll when scrolls is false", async () => {
+		const view = await render(
+			<ConnectedShell {...props({ onOpenGallery: jest.fn() })}>
+				<Text>Child</Text>
+			</ConnectedShell>,
+		);
+
+		expect(scrollViews()).toBe(1);
+
+		await view.rerender(
+			<ConnectedShell {...props({ onOpenGallery: jest.fn() })} scrolls={false}>
+				<Text>Child</Text>
+			</ConnectedShell>,
+		);
+
+		expect(scrollViews()).toBe(0);
+		expect(screen.getByText("Child")).toBeOnTheScreen();
+		expect(screen.getByRole("header", { name: "WAW Tasks" })).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "Component gallery" }),
+		).toBeOnTheScreen();
+	});
+
 	it("REQ-010 AC-35 the limited shell shows the update banner with Check again", async () => {
 		const onCheckAgain = jest.fn();
 		await render(

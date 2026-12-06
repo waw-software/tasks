@@ -27,7 +27,14 @@ const SAVED_TOKEN = `waw_dev_${"S".repeat(43)}`;
 const ID = "11111111-1111-4111-8111-111111111111";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 const REVOKE = `DELETE /tokens/${ID}`;
 const SAVED_ITEM = JSON.stringify({

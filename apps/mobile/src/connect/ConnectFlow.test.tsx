@@ -33,12 +33,14 @@ import {
 	recordReads,
 } from "../test-support/react-native-reads";
 import {
+	allDoneData,
 	fixtureTask,
 	inboxData,
 	mixedData,
 	navList,
 	projectsData,
 } from "../today/today-fixtures";
+import { UPCOMING_NOW, upcomingWeek } from "../upcoming/upcoming-fixtures";
 import { ConnectFlow, type FlowControl } from "./ConnectFlow";
 import type { CameraPort } from "./camera-port";
 import {
@@ -81,7 +83,14 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const PAY_RENT_ID = "00000000-0000-4000-8000-000000000002";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 const OLD_HEALTH = { apiVersion: 1, capabilities: [] };
 const SAVED_ITEM = JSON.stringify({
@@ -206,11 +215,29 @@ function todayQuery(url: string): { date: string; tz: string } {
 	return { date: values.get("date") ?? "", tz: values.get("tz") ?? "" };
 }
 
+/** The query of a `/upcoming` request. */
+function upcomingQuery(url: string): { from: string; days: number } {
+	const values = new Map(
+		url
+			.slice(url.indexOf("?") + 1)
+			.split("&")
+			.map((pair) => {
+				const [name = "", value = ""] = pair.split("=");
+				return [name, decodeURIComponent(value)] as const;
+			}),
+	);
+	return {
+		from: values.get("from") ?? "",
+		days: Number(values.get("days") ?? "0"),
+	};
+}
+
 /** The server boundary: raw replies by request line; a case replaces some. */
 function fakeServer() {
 	/** Request lines, without their query. */
 	const requests: string[] = [];
 	const todayQueries: { date: string; tz: string }[] = [];
+	const upcomingQueries: { from: string; days: number }[] = [];
 	/** The raw request bodies by request line. */
 	const bodies: Record<string, string[]> = {};
 	const routes: Record<string, Route> = {
@@ -219,6 +246,11 @@ function fakeServer() {
 		// The reply is for the day that was asked for.
 		"GET /today": (url) =>
 			json(200, { ...mixedData, date: todayQuery(url).date })(),
+		// The pinned week of upcomingWeek; a query for any other first day does not decode.
+		"GET /upcoming": (url) => {
+			const { from, days } = upcomingQuery(url);
+			return json(200, { from, days: upcomingWeek.days.slice(0, days) })();
+		},
 		[`GET /tasks/${PAY_RENT_ID}`]: json(200, payRentDetail),
 		[`PATCH /tasks/${PAY_RENT_ID}`]: (_url, body) =>
 			json(200, { ...payRentDetail, ...JSON.parse(body ?? "{}") })(),
@@ -257,6 +289,7 @@ function fakeServer() {
 		const line = `${init.method} ${path}`;
 		requests.push(line);
 		if (line === "GET /today") todayQueries.push(todayQuery(url));
+		if (line === "GET /upcoming") upcomingQueries.push(upcomingQuery(url));
 		const body = typeof init.body === "string" ? init.body : undefined;
 		if (body !== undefined) bodies[line] = [...(bodies[line] ?? []), body];
 		const route = routes[line];
@@ -293,6 +326,7 @@ function fakeServer() {
 		allBodiesOf,
 		hold,
 		todayQueries,
+		upcomingQueries,
 		fetch: mobileFetch(reply, "stream"),
 	};
 }
@@ -2606,5 +2640,136 @@ describe("ConnectFlow credentials", () => {
 		await press("Sign out");
 		expectHidden(CONNECT_TITLE);
 		// afterEach: no console method was called.
+	});
+});
+
+describe("ConnectFlow Upcoming", () => {
+	const allDoneToday = (url: string) =>
+		json(200, { ...allDoneData, date: todayQuery(url).date })();
+
+	/** Runs a case on Sunday 2026-11-22, so the first page is 23 to 29 November. */
+	async function onSunday(run: () => Promise<void>) {
+		jest.useFakeTimers({
+			doNotFake: ["setImmediate", "nextTick", "queueMicrotask"],
+		});
+		try {
+			jest.setSystemTime(new Date(UPCOMING_NOW));
+			await run();
+		} finally {
+			jest.useRealTimers();
+		}
+	}
+
+	it("REQ-004 AC-16 Plan the week on the all-done Today opens the first Upcoming week", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			given.server.routes["GET /today"] = allDoneToday;
+			const { server } = await open({}, given);
+
+			expect(screen.getByText("Nothing left for today")).toBeOnTheScreen();
+			expect(
+				screen
+					.getAllByRole("button")
+					.map((node) => node.props.accessibilityLabel)
+					.filter((name) => ["Today", "Upcoming", "Browse"].includes(name)),
+			).toEqual(["Today", "Upcoming", "Browse"]);
+			// The tab mounts the screen: nothing is read before it opens.
+			expect(server.sent("GET /upcoming")).toBe(0);
+
+			await press("Plan the week");
+
+			expect(server.upcomingQueries).toEqual([{ from: "2026-11-23", days: 7 }]);
+			expect(button("Upcoming")).toBeSelected();
+			expect(
+				screen.getByRole("header", { name: "Mon 23 Nov · Tomorrow" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.getByRole("header", { name: "Tue 24 Nov" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.getByRole("header", { name: "Wed 25 Nov · Nothing planned" }),
+			).toBeOnTheScreen();
+			expect(
+				screen.getByRole("checkbox", { name: "Send the weekly report" }),
+			).toBeOnTheScreen();
+			expect(screen.queryByText("Nothing left for today")).toBeNull();
+		});
+	});
+
+	it("REQ-005 AC-23 the Upcoming add button opens quick add on the pressed day and saves it", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			const { server } = await open({}, given);
+
+			await press("Upcoming");
+			await press("Next week");
+			await press("Wednesday 2 December");
+			await press("Add task");
+
+			const surface = () => screen.getByTestId("sheet-surface");
+			expect(within(surface()).getByText("Wed 2 Dec")).toBeOnTheScreen();
+			// The date controls start on that day: its month, and Repeat can open.
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: "Set date" }),
+			);
+			await flush();
+			expect(screen.getByText("December 2026")).toBeOnTheScreen();
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: /^Repeat/ }),
+			);
+			await flush();
+			expect(screen.queryByText("Pick a date first.")).toBeNull();
+			await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+			await flush();
+
+			await fireEvent.changeText(
+				screen.getByLabelText("New task"),
+				"Call Anna",
+			);
+			await waitFor(() =>
+				expect(JSON.parse(server.lastBody("POST /parse") ?? "{}").text).toBe(
+					"Call Anna",
+				),
+			);
+			await flush();
+			await fireEvent.press(
+				within(surface()).getByRole("button", { name: "Add task" }),
+			);
+			await flush();
+
+			expect(JSON.parse(server.lastBody("POST /tasks") ?? "{}")).toMatchObject({
+				title: "Call Anna",
+				dueDate: "2026-12-02",
+			});
+		});
+	});
+
+	it("REQ-010 AC-34 without upcoming there is no Upcoming tab, no Plan the week and no /upcoming request", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			given.server.routes["GET /health"] = json(200, {
+				apiVersion: 1,
+				capabilities: [
+					"connect",
+					"today",
+					"quick-add",
+					"task-detail",
+					"projects",
+				],
+			});
+			given.server.routes["GET /today"] = allDoneToday;
+			const { server } = await open({}, given);
+			await press("Continue with limited features");
+
+			expect(screen.getByText("Nothing left for today")).toBeOnTheScreen();
+			expect(screen.queryByText("Plan the week")).toBeNull();
+			expect(screen.queryByRole("button", { name: "Upcoming" })).toBeNull();
+			expect(button("Browse")).toBeOnTheScreen();
+			await press("Browse");
+			await press("Today");
+
+			expect(server.sent("GET /upcoming")).toBe(0);
+			expect(server.upcomingQueries).toEqual([]);
+		});
 	});
 });

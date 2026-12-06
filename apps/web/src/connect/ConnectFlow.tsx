@@ -9,6 +9,7 @@ import {
 	type ProjectsBridge,
 	type TaskDetailBridge,
 	type TasksBridge,
+	type UpcomingBridge,
 	type WebConnectAdapter,
 } from "@waw/api-contract/connect";
 import { localToday } from "@waw/api-contract/today";
@@ -23,6 +24,7 @@ import {
 	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
+	createBrowserUpcomingPort,
 } from "../today/browser-port.ts";
 import { TodayScreen } from "../today/TodayScreen.tsx";
 import { Banner } from "../ui/Banner.tsx";
@@ -32,8 +34,10 @@ import { DesktopConnectView } from "./DesktopConnectView.tsx";
 import {
 	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
+	createDesktopUpcomingAdapter,
 	findDesktopProjects,
 	findDesktopTaskDetail,
+	findDesktopUpcoming,
 	type ProbeReply,
 } from "./desktop.ts";
 import { Shell } from "./Shell.tsx";
@@ -210,6 +214,16 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 	});
 	const projects: ProjectsBridge | null =
 		props.projects === undefined ? defaultProjects : props.projects;
+	const [upcoming] = useState<UpcomingBridge | null>(() => {
+		if ("origin" in props) {
+			return createBrowserUpcomingPort(
+				(url, init) => window.fetch(url, init),
+				props.origin,
+			);
+		}
+		const found = findDesktopUpcoming(window as { wawDesktop?: unknown });
+		return found ? createDesktopUpcomingAdapter(found) : null;
+	});
 	const detail = useMemo(
 		() =>
 			taskDetail === null ? null : { bridge: taskDetail, today: clientToday },
@@ -441,6 +455,7 @@ export function ConnectFlow(props: ConnectFlowProps): React.JSX.Element {
 								: null
 						}
 						pairing={pair ? pairingPort : null}
+						upcoming={upcoming}
 						onUnauthorized={checkAgain}
 						onSignOut={() =>
 							signOut(screen.limited, screen.health, screen.serverUrl)

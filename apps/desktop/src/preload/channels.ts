@@ -54,6 +54,9 @@ export const PROJECTS_CHANNELS = {
 
 export type ProjectsMethod = keyof typeof PROJECTS_CHANNELS;
 
+/** The Upcoming call of the desktop bridge. */
+export const UPCOMING_CHANNELS = { week: "waw:upcoming:week" } as const;
+
 /** The pairing call of the desktop bridge; no arguments. */
 export const PAIRING_CHANNELS = { issue: "waw:pairing:issue" } as const;
 

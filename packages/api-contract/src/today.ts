@@ -11,3 +11,6 @@ export * from "./task-title.js";
 export * from "./today-client.js";
 export * from "./today-model.js";
 export * from "./today-store.js";
+export * from "./upcoming-client.js";
+export * from "./upcoming-model.js";
+export * from "./upcoming-store.js";

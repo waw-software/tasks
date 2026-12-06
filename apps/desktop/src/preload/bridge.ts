@@ -5,6 +5,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import {
 	CONNECT_CHANNELS,
@@ -13,6 +14,7 @@ import {
 	QUICK_ADD_CHANNELS,
 	TASK_DETAIL_CHANNELS,
 	TASKS_CHANNELS,
+	UPCOMING_CHANNELS,
 } from "./channels";
 
 export type Invoke = (channel: string, ...args: unknown[]) => Promise<unknown>;
@@ -26,6 +28,7 @@ export type Listen = (
 /** The desktop bridge with the quick-add task calls and the quick-add request. */
 export type DesktopQuickAddBridge = DesktopBridge & {
 	tasks: TasksBridge;
+	upcoming: UpcomingBridge;
 	taskDetail: TaskDetailBridge;
 	projects: ProjectsBridge;
 	pairing: PairingBridge;
@@ -62,6 +65,9 @@ export function createBridge(
 			parse: (body) => forward(TASKS_CHANNELS.parse, body),
 			cancelParse: () => forward(TASKS_CHANNELS.cancelParse),
 			create: (input) => forward(TASKS_CHANNELS.create, input),
+		}),
+		upcoming: Object.freeze<UpcomingBridge>({
+			week: (query) => forward(UPCOMING_CHANNELS.week, query),
 		}),
 		taskDetail: Object.freeze<TaskDetailBridge>({
 			get: (id, date) => forward(TASK_DETAIL_CHANNELS.get, id, date),

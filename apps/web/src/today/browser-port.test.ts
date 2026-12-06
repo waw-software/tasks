@@ -8,6 +8,7 @@ import {
 	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
+	createBrowserUpcomingPort,
 } from "./browser-port.ts";
 import { FIXTURE_DATE, fixtureTask, mixedData } from "./today-fixtures.ts";
 
@@ -580,6 +581,67 @@ describe("createBrowserProjectsPort", () => {
 			expect(result).toStrictEqual(row.result);
 		},
 	);
+});
+
+describe("createBrowserUpcomingPort", () => {
+	it("REQ-004 the browser port sends GET /upcoming with credentials same-origin", async () => {
+		const days = [
+			{ date: "2026-11-23", tasks: [], count: 0 },
+			{ date: "2026-11-24", tasks: [], count: 0 },
+			{ date: "2026-11-25", tasks: [], count: 0 },
+			{ date: "2026-11-26", tasks: [], count: 0 },
+			{ date: "2026-11-27", tasks: [], count: 0 },
+			{ date: "2026-11-28", tasks: [], count: 0 },
+			{ date: "2026-11-29", tasks: [], count: 0 },
+		];
+		const { calls, fetcher } = fakeFetcher({
+			status: 200,
+			body: {
+				from: "2026-11-23",
+				extra: "x",
+				days: [{ ...days[0], extra: "y" }, ...days.slice(1)],
+			},
+		});
+
+		const result = await createBrowserUpcomingPort(fetcher, origin).week({
+			from: "2026-11-23",
+			days: 7,
+		});
+
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://tasks.example.com/upcoming?from=2026-11-23&days=7",
+		]);
+		expectCookieRequest(calls[0]?.init, "GET");
+		expect(result).toStrictEqual({
+			ok: true,
+			value: { from: "2026-11-23", days },
+		});
+	});
+
+	it("REQ-004 the browser port answers invalid-response for a week that is not the one asked", async () => {
+		const { fetcher } = fakeFetcher({
+			status: 200,
+			body: {
+				from: "2026-11-24",
+				days: [
+					{ date: "2026-11-24", tasks: [], count: 0 },
+					{ date: "2026-11-25", tasks: [], count: 0 },
+					{ date: "2026-11-26", tasks: [], count: 0 },
+					{ date: "2026-11-27", tasks: [], count: 0 },
+					{ date: "2026-11-28", tasks: [], count: 0 },
+					{ date: "2026-11-29", tasks: [], count: 0 },
+					{ date: "2026-11-30", tasks: [], count: 0 },
+				],
+			},
+		});
+
+		const result = await createBrowserUpcomingPort(fetcher, origin).week({
+			from: "2026-11-23",
+			days: 7,
+		});
+
+		expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
+	});
 });
 
 const parseBody = { text: "Buy milk tomorrow", date: "2026-11-22" };

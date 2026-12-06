@@ -22,6 +22,7 @@ export default defineConfig({
 		"quick-add-electron.spec.ts",
 		"task-detail-electron.spec.ts",
 		"today-electron.spec.ts",
+		"upcoming-electron.spec.ts",
 		"update-electron.spec.ts",
 	],
 	retries: 0,

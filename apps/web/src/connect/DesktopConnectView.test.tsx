@@ -39,6 +39,7 @@ const reachable: ProbeReply = {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 	},

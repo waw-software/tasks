@@ -511,7 +511,7 @@ test("REQ-002 AC-12 Move an Inbox task with two subtasks to Home / Bills: Inbox 
 	});
 });
 
-test('REQ-004 AC-20 the sidebar lists Add task, Inbox, Today, pinned first, a sub-project indented, Archived (1), Labels and "<host> · connected"; the status menu offers Pair a phone and Sign out', async ({
+test('REQ-004 AC-20 the sidebar lists Add task, Inbox, Today, Upcoming, pinned first, a sub-project indented, Archived (1), Labels and "<host> · connected"; the status menu offers Pair a phone and Sign out', async ({
 	page,
 }) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
@@ -536,12 +536,13 @@ test('REQ-004 AC-20 the sidebar lists Add task, Inbox, Today, pinned first, a su
 		await expect
 			.poll(() =>
 				links.evaluateAll((els) =>
-					els.map((e) => e.getAttribute("aria-label")),
+					els.map((e) => e.getAttribute("aria-label") ?? e.textContent?.trim()),
 				),
 			)
 			.toEqual([
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
+				"Upcoming",
 				"Zeta, 0 tasks",
 				"Alpha, 0 tasks",
 				"Alpha sub, 0 tasks",
@@ -573,7 +574,7 @@ test('REQ-004 AC-20 the sidebar lists Add task, Inbox, Today, pinned first, a su
 	});
 });
 
-test("REQ-004 AC-20 below 700 px the tab bar has exactly Today and Browse and Browse lists the projects and the status pill", async ({
+test("REQ-004 AC-20 below 700 px the tab bar has exactly Today, Upcoming and Browse and Browse lists the projects and the status pill", async ({
 	page,
 }) => {
 	await withSetupServer(async ({ origin, setupCode }) => {
@@ -585,7 +586,7 @@ test("REQ-004 AC-20 below 700 px the tab bar has exactly Today and Browse and Br
 		const tabs = page
 			.getByRole("navigation", { name: "Main", exact: true })
 			.getByRole("button");
-		await expect(tabs).toHaveText(["Today", "Browse"]);
+		await expect(tabs).toHaveText(["Today", "Upcoming", "Browse"]);
 		await expect(sidebar(page)).toHaveCount(0);
 
 		await tabs.filter({ hasText: "Browse" }).click();
@@ -889,12 +890,13 @@ test('REQ-002 a new project Home is red; "home" is refused with "A project with 
 		await expect
 			.poll(() =>
 				links.evaluateAll((els) =>
-					els.map((e) => e.getAttribute("aria-label")),
+					els.map((e) => e.getAttribute("aria-label") ?? e.textContent?.trim()),
 				),
 			)
 			.toEqual([
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
+				"Upcoming",
 				"HOME, 0 tasks",
 				"Work, 0 tasks",
 			]);
@@ -915,12 +917,13 @@ test('REQ-002 a new project Home is red; "home" is refused with "A project with 
 		await expect
 			.poll(() =>
 				links.evaluateAll((els) =>
-					els.map((e) => e.getAttribute("aria-label")),
+					els.map((e) => e.getAttribute("aria-label") ?? e.textContent?.trim()),
 				),
 			)
 			.toEqual([
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
+				"Upcoming",
 				"Work, 0 tasks",
 				"HOME, 0 tasks",
 			]);
