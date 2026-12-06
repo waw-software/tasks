@@ -943,6 +943,56 @@ describe("filters routes", () => {
 		expect(setOf(update as Statement)).not.toHaveProperty("conditions");
 	});
 
+	it("D1 a stored filter with an unrecognised value of a known key is listed, matches nothing and keeps its conditions", async () => {
+		const stored = { due: "tomorrow", colour: "red" };
+		// The connection would list a task and count it, if it were asked.
+		const { db, statements, rows } = filtersDb(
+			[filterRow({ conditions: stored })],
+			{ openCounts: [3], openTasks: [taskRow] },
+		);
+		const target = await start(db);
+		const reply = {
+			id: filterId,
+			name: "Work",
+			conditions: stored,
+			createdAt: CREATED,
+			project: null,
+			label: null,
+		};
+
+		const list = await send(target, "GET", `/filters?date=${date}`);
+
+		expect(list.statusCode).toBe(200);
+		expect(list.json()).toStrictEqual({ filters: [{ ...reply, count: 0 }] });
+
+		const tasks = await send(
+			target,
+			"GET",
+			`/filters/${filterId}/tasks?date=${date}`,
+		);
+
+		expect(tasks.statusCode).toBe(200);
+		expect(tasks.json()).toStrictEqual({
+			filter: reply,
+			open: { tasks: [], count: 0 },
+			completed: { tasks: [], count: 0 },
+		});
+
+		const conflict = await patch(target, filterId, {
+			conditions: { due: "today" },
+		});
+
+		expect(conflict.statusCode).toBe(409);
+		expect(conflict.json()).toStrictEqual({ error: "conflict" });
+		expect(updates(statements)).toStrictEqual([]);
+
+		const renamed = await patch(target, filterId, { name: "Renamed" });
+
+		expect(renamed.statusCode).toBe(200);
+		expect(renamed.json()).toStrictEqual({ ...reply, name: "Renamed" });
+		expect(rows[filterId]?.conditions).toStrictEqual(stored);
+	});
+
 	it("Q11 POST /search refuses an unknown condition key", async () => {
 		const { db } = filtersDb();
 		const target = await start(db);
