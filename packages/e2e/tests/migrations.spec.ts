@@ -579,6 +579,102 @@ test("REQ-011 AC-38 0006_projects keeps the tasks of 0005 and gives them null pr
 	});
 });
 
+test("REQ-011 AC-38 0007_filters keeps the data of 0006 and adds filters with its constraints", async () => {
+	await withDatabase(async (url) => {
+		await withClient(url, async (client) => {
+			await migrateTo(client, "0006_projects");
+			expect(await journalCount(client)).toBe(7);
+			const projectId = "00000000-0000-4000-8000-000000000051";
+			const taskId = "00000000-0000-4000-8000-000000000052";
+			const labelId = "00000000-0000-4000-8000-000000000053";
+			await client.query(
+				"INSERT INTO public.projects (id, name, color) VALUES ($1, 'Home', 'red')",
+				[projectId],
+			);
+			await client.query(
+				"INSERT INTO public.tasks (id, title, project_id) VALUES ($1, 'Seeded', $2)",
+				[taskId, projectId],
+			);
+			await client.query(
+				"INSERT INTO public.labels (id, name, color) VALUES ($1, 'Money', 'green')",
+				[labelId],
+			);
+
+			const server = spawnServer(url, undefined, { PUBLIC_URL: undefined });
+			try {
+				const origin = await server.listening();
+				const claim = await fetch(`${origin}/setup/claim`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ code: setupCodeFrom(server.output()) }),
+				});
+				expect(claim.status).toBe(201);
+				const { accessToken } = (await claim.json()) as {
+					accessToken: string;
+				};
+				const response = await fetch(`${origin}/filters?date=2026-12-01`, {
+					headers: { authorization: `Bearer ${accessToken}` },
+				});
+				expect(response.status).toBe(200);
+				expect(await response.json()).toEqual({ filters: [] });
+			} finally {
+				await server.stop();
+			}
+
+			expect(await journalCount(client)).toBe(8);
+			expect(await tableExists(client, "public.filters")).toBe(true);
+			const projects = await client.query(
+				"SELECT id, name, color, deleted_at FROM public.projects",
+			);
+			expect(projects.rows).toEqual([
+				{ id: projectId, name: "Home", color: "red", deleted_at: null },
+			]);
+			const tasks = await client.query(
+				"SELECT id, title, project_id FROM public.tasks",
+			);
+			expect(tasks.rows).toEqual([
+				{ id: taskId, title: "Seeded", project_id: projectId },
+			]);
+			const labels = await client.query(
+				"SELECT id, name, color FROM public.labels",
+			);
+			expect(labels.rows).toEqual([
+				{ id: labelId, name: "Money", color: "green" },
+			]);
+
+			// The database constraints of 0007, each by its SQLSTATE.
+			await expect(
+				client.query(
+					"INSERT INTO public.filters (id, name, conditions) VALUES (gen_random_uuid(), '', '{}'::jsonb)",
+				),
+				"a blank filter name",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"INSERT INTO public.filters (id, name, conditions) VALUES (gen_random_uuid(), $1, '{}'::jsonb)",
+					["x".repeat(121)],
+				),
+				"a filter name of 121 characters",
+			).rejects.toMatchObject({ code: "23514" });
+			await expect(
+				client.query(
+					"INSERT INTO public.filters (id, name, conditions) VALUES (gen_random_uuid(), 'Array', '[]'::jsonb)",
+				),
+				"conditions that are not an object",
+			).rejects.toMatchObject({ code: "23514" });
+			await client.query(
+				"INSERT INTO public.filters (id, name, conditions) VALUES (gen_random_uuid(), 'Work', '{}'::jsonb)",
+			);
+			await expect(
+				client.query(
+					"INSERT INTO public.filters (id, name, conditions) VALUES (gen_random_uuid(), 'WORK', '{}'::jsonb)",
+				),
+				"a filter name that differs only in case",
+			).rejects.toMatchObject({ code: "23505" });
+		});
+	});
+});
+
 test("REQ-011 AC-38 accepts no connection while another session holds the migration lock", async () => {
 	await withDatabase(async (url) => {
 		await withClient(url, async (client) => {

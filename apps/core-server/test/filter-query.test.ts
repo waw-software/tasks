@@ -1,9 +1,16 @@
 import { type SQL, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { PgDialect } from "drizzle-orm/pg-core";
+import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import type { AppDb } from "../src/auth/device-store.js";
+import * as schema from "../src/db/schema.js";
 import { projects, taskLabels, tasks } from "../src/db/schema.js";
-import { conditionSql, searchTasks } from "../src/tasks/filter-query.js";
+import {
+	conditionSql,
+	filterCounts,
+	searchTasks,
+} from "../src/tasks/filter-query.js";
 import type { readSnapshot } from "../src/tasks/upcoming-query.js";
 
 const TODAY = "2026-11-22";
@@ -293,6 +300,55 @@ describe("search conditions", () => {
 			sql: "true",
 			params: [],
 		});
+	});
+});
+
+describe("filter counts", () => {
+	/** Real drizzle over a fake pg client: it records the statements; rows come in selection order. */
+	function sqlDb(rows: Record<string, unknown>[]) {
+		const statements: { text: string; params: unknown[] }[] = [];
+		const client = {
+			query: async (
+				config: { text: string; rowMode?: string },
+				params: unknown[] = [],
+			) => {
+				statements.push({ text: config.text, params });
+				return {
+					rows:
+						config.rowMode === "array"
+							? rows.map((r) => Object.values(r))
+							: rows,
+					rowCount: rows.length,
+				};
+			},
+		};
+		const db: AppDb = drizzle({ client: client as unknown as Pool, schema });
+		return { db, statements };
+	}
+
+	it("filterCounts builds one statement with a count filter per filter", async () => {
+		const { db, statements } = sqlDb([{ c0: "3", c1: "0" }]);
+
+		const counts = await filterCounts(
+			db,
+			[{ label: L1 }, { priority: "p1" }],
+			TODAY,
+		);
+
+		expect(counts).toStrictEqual([3, 0]);
+		expect(statements).toHaveLength(1);
+		const [statement] = statements;
+		const head = `select count(*) filter (where ${LABEL(1)}), count(*) filter (where "tasks"."priority" = $2) from "tasks" where `;
+		expect(statement?.text.startsWith(head)).toBe(true);
+		const where = statement?.text.slice(head.length) ?? "";
+		expect(where).toContain('"tasks"."parent_id" is null');
+		expect(where).toContain(VISIBLE);
+		expect(where.endsWith('"tasks"."completed_at" is null)')).toBe(true);
+		expect(statement?.params).toEqual([L1, 1]);
+
+		const none = sqlDb([]);
+		expect(await filterCounts(none.db, [], TODAY)).toStrictEqual([]);
+		expect(none.statements).toHaveLength(0);
 	});
 });
 
