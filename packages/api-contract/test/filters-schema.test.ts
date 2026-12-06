@@ -93,6 +93,6 @@ describe("SearchGroupSchema tasks are ListTaskSchema", () => {
 		expect(SearchGroupSchema.properties.tasks.items).toStrictEqual(
 			ListTaskSchema,
 		);
-		expect(SearchGroupSchema.properties.tasks.maxItems).toBe(500);
+		expect(SearchGroupSchema.properties.tasks).toMatchObject({ maxItems: 500 });
 	});
 });
