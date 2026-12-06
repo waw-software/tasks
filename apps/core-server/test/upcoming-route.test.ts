@@ -1,4 +1,5 @@
-import { getTableName, is, Subquery, type Table } from "drizzle-orm";
+import { EventEmitter } from "node:events";
+import { getTableColumns, getTableName, type Table } from "drizzle-orm";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
@@ -26,33 +27,72 @@ const listRows = [
 		dueTime: null,
 		recurrence: null,
 		completedAt: null,
-		createdAt: new Date("2026-11-26T10:00:00.000Z"),
-		updatedAt: new Date("2026-11-26T10:00:00.000Z"),
+		// The driver hands timestamps over as strings.
+		createdAt: "2026-11-26T10:00:00.000Z",
+		updatedAt: "2026-11-26T10:00:00.000Z",
 		description: "Notes",
 		parentId: null,
 		projectId: null,
 		sectionId: null,
-		dayRank: 1,
+		dayRank: "1",
 	},
 ];
-const countRows = [{ date: "2026-11-30", count: 1 }];
+// The driver answers a count as a string.
+const countRows = [["2026-11-30", "1"]];
+
+/** A list row as the driver answers it in array mode: the `tasks` columns, then `day_rank`. */
+function arrayRow(row: Record<string, unknown>): unknown[] {
+	return [...Object.keys(getTableColumns(tasks)), "dayRank"].map(
+		(key) => row[key] ?? null,
+	);
+}
+
+/**
+ * A pg client checked out of a pool, as `readSnapshot` uses it: an EventEmitter (its class name
+ * has no "Pool" in it, or Drizzle would take it for a pool) that answers by the query text.
+ * `begin …`, `commit` and `rollback` answer no rows; the ranked list select (it has
+ * `row_number()`) answers `listRows` in array mode and the count select (its `group by` is
+ * on `due_date`) answers `countRows`. Both of those are counted as task selects.
+ */
+class FakeConnection extends EventEmitter {
+	answer: (text: string) => Promise<unknown>;
+
+	constructor(answer: (text: string) => Promise<unknown>) {
+		super();
+		this.answer = answer;
+	}
+
+	query(config: string | { text: string }): Promise<unknown> {
+		return this.answer(typeof config === "string" ? config : config.text);
+	}
+
+	release(): void {}
+}
 
 /**
  * A database that counts device lookups and task selects. One Upcoming query runs two counted
- * task selects (the ranked list and the counts) in one transaction, then the labels and the
- * subtask counts of the listed rows; the subtask-count select is not counted.
+ * task selects (the ranked list and the counts) on a connection of its own, then the labels and
+ * the subtask counts of the listed rows on the database; the subtask-count select is not counted.
  */
 function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 	const counts = { lookups: 0, taskSelects: 0 };
-	const answer = (rows: unknown[]) =>
-		options.fail
-			? Promise.reject(
-					Object.assign(
-						new Error("Failed query: select … params: 2026-11-30,2026-12-01"),
-						{ cause: { code: "22008" } },
-					),
-				)
-			: Promise.resolve(rows);
+	const failure = () =>
+		Object.assign(
+			new Error("Failed query: select … params: 2026-11-30,2026-12-01"),
+			{ cause: { code: "22008" } },
+		);
+	const connection = new FakeConnection(async (text) => {
+		if (text.includes("row_number()")) {
+			counts.taskSelects += 1;
+			if (options.fail) throw failure();
+			return { rows: listRows.map(arrayRow) };
+		}
+		if (text.includes('group by "tasks"."due_date"')) {
+			counts.taskSelects += 1;
+			return { rows: countRows };
+		}
+		return { rows: [] };
+	});
 	const deviceQuery = {
 		where: () => deviceQuery,
 		limit: () => {
@@ -60,39 +100,30 @@ function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 			return Promise.resolve(options.unknownTokens ? [] : [{ id: deviceId }]);
 		},
 	};
+	// The builder fake of the labels, subtask counts, project refs and device lookups.
 	const db = {
-		select: (fields?: Record<string, unknown>) => ({
+		$client: { connect: () => Promise.resolve(connection) },
+		select: () => ({
 			from: (source: Table) => {
-				if (is(source, Subquery)) {
-					counts.taskSelects += 1;
-					return {
-						where: () => ({ orderBy: () => answer(listRows) }),
-					};
-				}
 				// By name: the autoloaded route has its own copy of the schema module.
 				if (getTableName(source) === getTableName(taskLabels)) {
 					return {
 						innerJoin: () => ({
-							where: () => ({ orderBy: () => answer([]) }),
+							where: () => ({ orderBy: () => Promise.resolve([]) }),
 						}),
 					};
 				}
 				if (getTableName(source) === getTableName(projects)) {
-					return { innerJoin: () => ({ where: () => answer([]) }) };
+					return { innerJoin: () => ({ where: () => Promise.resolve([]) }) };
 				}
 				if (getTableName(source) === getTableName(tasks)) {
-					const isCount = fields !== undefined && "date" in fields;
-					if (isCount) counts.taskSelects += 1;
 					return {
-						where: () => ({
-							groupBy: () => answer(isCount ? countRows : []),
-						}),
+						where: () => ({ groupBy: () => Promise.resolve([]) }),
 					};
 				}
 				return deviceQuery;
 			},
 		}),
-		transaction: (run: (inner: unknown) => Promise<unknown>) => run(db),
 	};
 	return { db: db as unknown as AppDb, counts };
 }

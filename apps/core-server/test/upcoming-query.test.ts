@@ -1,9 +1,10 @@
+import { EventEmitter } from "node:events";
 import { is, type SQL, sql, Subquery } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import type { AppDb } from "../src/auth/device-store.js";
 import { projects, taskLabels, tasks } from "../src/db/schema.js";
-import { queryUpcoming } from "../src/tasks/upcoming-query.js";
+import { queryUpcoming, readSnapshot } from "../src/tasks/upcoming-query.js";
 
 const F = "2026-11-30";
 const L = "2026-12-06";
@@ -32,22 +33,23 @@ type Extras = {
 	projectRefs?: unknown[];
 };
 
-type Config = { isolationLevel?: string; accessMode?: string };
-
 /**
- * A database that records its selects, and the selects of its one transaction, in call order.
- * In the transaction the ranked subquery answers `result(0)` (where, then orderBy) and the
- * count select from `tasks` answers `result(1)` (where, then groupBy). On the database itself
- * the labels, the subtask counts (from `tasks`) and the project refs answer `extras`.
+ * A database that records its selects, and the selects of the snapshot runner it is handed
+ * with, in call order. In the snapshot the ranked subquery answers `result(0)` (where, then
+ * orderBy) and the count select from `tasks` answers `result(1)` (where, then groupBy). On the
+ * database itself the labels, the subtask counts (from `tasks`) and the project refs answer
+ * `extras`. `snapshot` is the fake runner for the 4th parameter of `queryUpcoming`: it records
+ * the database it is called with and runs the callback on the recording transaction, unless
+ * `options.snapshotFails` makes it reject.
  */
 function fakeDb(
 	result: (index: number) => Promise<unknown[]>,
 	extras: Extras = {},
-	options: { begin?: Error } = {},
+	options: { snapshotFails?: Error } = {},
 ) {
 	const dbCalls: Call[] = [];
 	const txCalls: Call[] = [];
-	const configs: Config[] = [];
+	const snapshotDbs: unknown[] = [];
 
 	function selector(sink: Call[], inTransaction: boolean) {
 		return (fields?: Record<string, unknown>) => {
@@ -117,18 +119,54 @@ function fakeDb(
 	}
 
 	const tx = { select: selector(txCalls, true) };
-	const db = {
-		select: selector(dbCalls, false),
-		transaction: (
-			run: (inner: unknown) => Promise<unknown>,
-			config: Config,
-		) => {
-			configs.push(config);
-			return options.begin ? Promise.reject(options.begin) : run(tx);
-		},
-	} as unknown as AppDb;
-	return { db, dbCalls, txCalls, configs };
+	const db = { select: selector(dbCalls, false) } as unknown as AppDb;
+	const snapshot = ((
+		runOn: unknown,
+		run: (inner: unknown) => Promise<unknown>,
+	) => {
+		snapshotDbs.push(runOn);
+		return options.snapshotFails
+			? Promise.reject(options.snapshotFails)
+			: run(tx);
+	}) as unknown as typeof readSnapshot;
+	return { db, dbCalls, txCalls, snapshot, snapshotDbs };
 }
+
+/**
+ * A pg client checked out of a pool: an EventEmitter that records the text of each query and
+ * each `release` call. Its class name has no "Pool" in it, or Drizzle would take it for a pool.
+ */
+class FakeConnection extends EventEmitter {
+	texts: string[] = [];
+	released: unknown[] = [];
+	answer: (text: string, connection: FakeConnection) => Promise<unknown>;
+
+	constructor(
+		answer: (text: string, connection: FakeConnection) => Promise<unknown>,
+	) {
+		super();
+		this.answer = answer;
+	}
+
+	query(config: string | { text: string }): Promise<unknown> {
+		const text = typeof config === "string" ? config : config.text;
+		this.texts.push(text);
+		return this.answer(text, this);
+	}
+
+	release(error?: unknown): void {
+		this.released.push(error);
+	}
+}
+
+/** A database whose `$client` pool hands out `connection`. */
+function poolOf(connection: FakeConnection): AppDb {
+	return {
+		$client: { connect: () => Promise.resolve(connection) },
+	} as unknown as AppDb;
+}
+
+const BEGIN = "begin isolation level repeatable read read only";
 
 function render(fragment: unknown) {
 	return new PgDialect().sqlToQuery(fragment as SQL);
@@ -169,14 +207,13 @@ function emptyDb() {
 
 describe("upcoming query", () => {
 	it("REQ-004 AC-17 selects open top-level visible tasks between from and the last day, timed first, then priority and creation", async () => {
-		const { db, txCalls, dbCalls, configs } = emptyDb();
+		const { db, txCalls, dbCalls, snapshot, snapshotDbs } = emptyDb();
 
-		await queryUpcoming(db, F, 7);
+		await queryUpcoming(db, F, 7, snapshot);
 
-		// Both selects ran in one read-only repeatable-read transaction, none on the database.
-		expect(configs).toStrictEqual([
-			{ isolationLevel: "repeatable read", accessMode: "read only" },
-		]);
+		// Both selects ran in the one snapshot of this database, none on the database itself.
+		expect(snapshotDbs).toHaveLength(1);
+		expect(snapshotDbs[0]).toBe(db);
 		expect(dbCalls).toHaveLength(0);
 		expect(txCalls).toHaveLength(2);
 		const [list, count] = txCalls;
@@ -216,7 +253,7 @@ describe("upcoming query", () => {
 	});
 
 	it("REQ-004 AC-17 returns every requested day, empty ones with count 0", async () => {
-		const { db } = fakeDb(async (index) =>
+		const { db, snapshot } = fakeDb(async (index) =>
 			index === 0
 				? [
 						taskRow(T1, "Water plants", "2026-12-01", {
@@ -227,7 +264,7 @@ describe("upcoming query", () => {
 				: [{ date: "2026-12-01", count: 1 }],
 		);
 
-		const upcoming = await queryUpcoming(db, F, 3);
+		const upcoming = await queryUpcoming(db, F, 3, snapshot);
 
 		expect(upcoming).toStrictEqual({
 			from: "2026-11-30",
@@ -260,7 +297,7 @@ describe("upcoming query", () => {
 	});
 
 	it("REQ-004 AC-17 rows carry labels, subtasks and the project ref", async () => {
-		const { db, dbCalls } = fakeDb(
+		const { db, dbCalls, snapshot } = fakeDb(
 			async (index) =>
 				index === 0
 					? [taskRow(T1, "Water plants", F, { projectId: PA })]
@@ -272,7 +309,7 @@ describe("upcoming query", () => {
 			},
 		);
 
-		const upcoming = await queryUpcoming(db, F, 1);
+		const upcoming = await queryUpcoming(db, F, 1, snapshot);
 
 		expect(upcoming.days[0]?.tasks[0]).toMatchObject({
 			labels: [{ id: LA, name: "home", color: "blue" }],
@@ -292,11 +329,11 @@ describe("upcoming query", () => {
 				{ dayRank: n + 1 },
 			),
 		);
-		const { db, txCalls } = fakeDb(async (index) =>
+		const { db, txCalls, snapshot } = fakeDb(async (index) =>
 			index === 0 ? rows : [{ date: F, count: 230 }],
 		);
 
-		const upcoming = await queryUpcoming(db, F, 1);
+		const upcoming = await queryUpcoming(db, F, 1, snapshot);
 
 		expect(upcoming.days[0]?.tasks).toHaveLength(200);
 		expect(upcoming.days[0]?.count).toBe(230);
@@ -304,9 +341,9 @@ describe("upcoming query", () => {
 	});
 
 	it("REQ-004 refuses an impossible from or a range past 9999-12-31 before any query", async () => {
-		const { db, txCalls, dbCalls, configs } = emptyDb();
+		const { db, txCalls, dbCalls, snapshot, snapshotDbs } = emptyDb();
 
-		await expect(queryUpcoming(db, "2026-02-30", 7)).rejects.toThrow(
+		await expect(queryUpcoming(db, "2026-02-30", 7, snapshot)).rejects.toThrow(
 			/^invalid calendar date$/,
 		);
 		for (const [from, days] of [
@@ -317,15 +354,15 @@ describe("upcoming query", () => {
 			[F, 1.5],
 		] as const) {
 			await expect(
-				queryUpcoming(db, from, days),
+				queryUpcoming(db, from, days, snapshot),
 				`${from} ${days}`,
 			).rejects.toThrow(/^invalid range$/);
 		}
-		expect(configs).toHaveLength(0);
+		expect(snapshotDbs).toHaveLength(0);
 		expect(txCalls).toHaveLength(0);
 		expect(dbCalls).toHaveLength(0);
 
-		const edge = await queryUpcoming(db, "9999-12-27", 5);
+		const edge = await queryUpcoming(db, "9999-12-27", 5, snapshot);
 
 		expect(edge.days.map((day) => day.date)).toStrictEqual([
 			"9999-12-27",
@@ -343,33 +380,107 @@ describe("upcoming query", () => {
 					new Error('Failed query: select from "tasks"\nparams: 2026-11-30'),
 					extra,
 				);
-			}).db;
+			});
+		const run = (extra: object) => {
+			const { db, snapshot } = failingWith(extra);
+			return queryUpcoming(db, F, 7, snapshot);
+		};
 
-		await expect(
-			queryUpcoming(failingWith({ cause: { code: "57014" } }), F, 7),
-		).rejects.toThrow(/^upcoming query failed \(57014\)$/);
-		await expect(queryUpcoming(failingWith({}), F, 7)).rejects.toThrow(
+		await expect(run({ cause: { code: "57014" } })).rejects.toThrow(
+			/^upcoming query failed \(57014\)$/,
+		);
+		await expect(run({})).rejects.toThrow(/^upcoming query failed$/);
+		await expect(run({ cause: { code: 123 } })).rejects.toThrow(
 			/^upcoming query failed$/,
 		);
-		await expect(
-			queryUpcoming(failingWith({ cause: { code: 123 } }), F, 7),
-		).rejects.toThrow(/^upcoming query failed$/);
 
-		// The transaction itself fails, as BEGIN does.
-		const { db } = fakeDb(
+		// The snapshot itself fails, as its BEGIN does.
+		const { db, snapshot } = fakeDb(
 			async () => [],
 			{},
 			{
-				begin: Object.assign(
+				snapshotFails: Object.assign(
 					new Error("Failed query: begin params: 2026-11-30"),
-					{
-						cause: { code: "40001" },
-					},
+					{ cause: { code: "40001" } },
 				),
 			},
 		);
-		await expect(queryUpcoming(db, F, 7)).rejects.toThrow(
+		await expect(queryUpcoming(db, F, 7, snapshot)).rejects.toThrow(
 			/^upcoming query failed \(40001\)$/,
 		);
+	});
+});
+
+describe("read snapshot", () => {
+	it("REQ-004 AC-17 reads in one read-only repeatable-read transaction on its own connection and releases it", async () => {
+		const connection = new FakeConnection(async () => ({ rows: [] }));
+
+		const result = await readSnapshot(poolOf(connection), async (tx) => {
+			await tx.execute(sql`select 1`);
+			return "snapshot-result";
+		});
+
+		expect(result).toBe("snapshot-result");
+		expect(connection.texts).toStrictEqual([BEGIN, "select 1", "commit"]);
+		expect(connection.released).toStrictEqual([undefined]);
+		expect(connection.listenerCount("error")).toBe(0);
+	});
+
+	it("REQ-004 a dropped connection during the snapshot rejects instead of crashing and destroys the connection", async () => {
+		let listenersDuringDrop = -1;
+		const connection = new FakeConnection(async (text, self) => {
+			if (text === "select 1") {
+				listenersDuringDrop = self.listenerCount("error");
+				// Without a listener this throws: on a real client the process would crash.
+				self.emit("error", new Error("Connection terminated"));
+				throw new Error("Connection terminated");
+			}
+			if (text === "rollback") {
+				throw new Error("Client has encountered a connection error");
+			}
+			return { rows: [] };
+		});
+
+		await expect(
+			readSnapshot(poolOf(connection), (tx) => tx.execute(sql`select 1`)),
+		).rejects.toThrow();
+
+		expect(listenersDuringDrop).toBe(1);
+		expect(connection.released).toHaveLength(1);
+		expect(connection.released[0]).toBeInstanceOf(Error);
+		expect(connection.listenerCount("error")).toBe(0);
+	});
+
+	it("REQ-004 a failed BEGIN releases the connection", async () => {
+		const connection = new FakeConnection(async () => {
+			throw Object.assign(new Error("Failed query: begin"), {
+				cause: { code: "57P01" },
+			});
+		});
+
+		await expect(
+			readSnapshot(poolOf(connection), (tx) => tx.execute(sql`select 1`)),
+		).rejects.toThrow();
+
+		expect(connection.texts).toStrictEqual([BEGIN]);
+		expect(connection.released).toHaveLength(1);
+		expect(connection.released[0]).toBeInstanceOf(Error);
+		expect(connection.listenerCount("error")).toBe(0);
+	});
+
+	it("REQ-004 a failing query inside the snapshot rolls back and releases", async () => {
+		const connection = new FakeConnection(async () => ({ rows: [] }));
+
+		await expect(
+			readSnapshot(poolOf(connection), async (tx) => {
+				await tx.execute(sql`select 1`);
+				throw new Error("the query failed");
+			}),
+		).rejects.toThrow(/^the query failed$/);
+
+		expect(connection.texts).toStrictEqual([BEGIN, "select 1", "rollback"]);
+		expect(connection.released).toHaveLength(1);
+		expect(connection.released[0]).toBeInstanceOf(Error);
+		expect(connection.listenerCount("error")).toBe(0);
 	});
 });
