@@ -27,6 +27,7 @@ export type SidebarProps = {
 		color: LabelColor;
 	})[];
 	filters?: readonly SidebarLink[] | undefined;
+	filtersEmptyText?: string;
 	activeId?: string;
 	serverStatus: {
 		label: string;
@@ -320,6 +321,7 @@ export function Sidebar({
 	archived,
 	labels,
 	filters,
+	filtersEmptyText,
 	activeId,
 	serverStatus,
 	wordmarkHeading,
@@ -517,7 +519,22 @@ export function Sidebar({
 					</ul>
 				</Group>
 				{filters === undefined ? null : (
-					<Group title="Filters">{rows(filters)}</Group>
+					<Group title="Filters">
+						{rows(filters)}
+						{filters.length === 0 && filtersEmptyText ? (
+							<p
+								style={{
+									margin: 0,
+									padding: `0 ${theme.space.sidebarRowInline}px`,
+									fontSize: theme.type.meta,
+									fontWeight: theme.font.regular,
+									color: theme.color.muted,
+								}}
+							>
+								{filtersEmptyText}
+							</p>
+						) : null}
+					</Group>
 				)}
 			</nav>
 			<ServerStatus {...serverStatus} />

@@ -1,4 +1,5 @@
 import type {
+	FiltersBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
@@ -29,6 +30,7 @@ export type UseNavOptions = {
 	projects: ProjectsBridge;
 	tasks: TasksBridge;
 	detail: DetailPort | null;
+	filters?: FiltersBridge | null;
 	host: string;
 	today(): string;
 	onUnauthorized(): void;
@@ -70,6 +72,18 @@ export function useNav(o: UseNavOptions): Nav {
 						? detail.bridge.labels()
 						: Promise.resolve({ ok: true as const, value: [] });
 				},
+				// Without a bridge the store makes no /filters request and
+				// snapshot.filters stays null.
+				...(o.filters
+					? {
+							filters: (date: string) => {
+								const bridge = latest.current.filters;
+								return bridge
+									? bridge.list(date)
+									: Promise.resolve({ ok: true as const, value: [] });
+							},
+						}
+					: {}),
 			},
 			{
 				host: o.host,
