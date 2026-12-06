@@ -7,6 +7,7 @@ import {
 	within,
 } from "@testing-library/react-native";
 import type { NavSnapshot } from "@waw/api-contract/today";
+import { browseFilters } from "../search/search-fixtures";
 import { NAV_HOST, navLabels, navSnapshot } from "../today/today-fixtures";
 import { BrowseScreen, type BrowseScreenProps } from "./BrowseScreen";
 
@@ -146,4 +147,35 @@ test("REQ-004 a list not loaded yet shows Loading…, and not reachable shows Re
 	).toBeOnTheScreen();
 	await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
 	expect(props.onRetry).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-004 AC-20 FILTERS lists each filter with its count, and a tap opens it (when onOpenFilter is given)", async () => {
+	const onOpenFilter = jest.fn();
+	const view = await render(
+		<BrowseScreen {...screenProps({ filters: browseFilters, onOpenFilter })} />,
+	);
+
+	expect(screen.getByRole("header", { name: "Filters" })).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Priority 1" })).toHaveTextContent(
+		/3/,
+	);
+	const second = screen.getByRole("button", { name: "This week at work" });
+	expect(second).toHaveTextContent(/5/);
+
+	await fireEvent.press(second);
+	expect(onOpenFilter).toHaveBeenCalledTimes(1);
+	expect(onOpenFilter).toHaveBeenCalledWith(browseFilters[1]?.id);
+
+	await view.rerender(
+		<BrowseScreen {...screenProps({ filters: browseFilters })} />,
+	);
+	expect(screen.queryByRole("button", { name: "Priority 1" })).toBeNull();
+	expect(screen.getByText("Priority 1")).toBeOnTheScreen();
+
+	await view.rerender(<BrowseScreen {...screenProps()} />);
+	expect(screen.queryByRole("header", { name: "Filters" })).toBeNull();
+
+	await view.rerender(<BrowseScreen {...screenProps({ filters: [] })} />);
+	expect(screen.getByRole("header", { name: "Filters" })).toBeOnTheScreen();
+	expect(screen.getByText("No filters yet")).toBeOnTheScreen();
 });
