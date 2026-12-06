@@ -258,6 +258,100 @@ test("REQ-004 AC-18 wide: the seven columns share one wrapping row with flex 1 1
 	}
 });
 
+/** The store's snapshot while "Book the car service" is moving from Tue 24 to Thu 26. */
+function movingSnapshot(): ReadyUpcoming {
+	const base = ready();
+	const moving = weekTasks["2026-11-24"]?.[0];
+	if (moving === undefined) throw new Error("fixture lost its Tuesday task");
+	return {
+		...base,
+		days: base.days.map((entry) => {
+			if (entry.day.date === "2026-11-24") {
+				return { ...entry, rows: [], count: 0 };
+			}
+			if (entry.day.date === "2026-11-26") {
+				return {
+					...entry,
+					rows: [
+						...entry.rows,
+						{
+							task: { ...moving, dueDate: "2026-11-26" },
+							checked: false,
+							pending: true,
+						},
+					],
+					count: entry.count + 1,
+				};
+			}
+			return entry;
+		}),
+	};
+}
+
+test("REQ-003 the moving card shows in the target column while pending", () => {
+	renderView(movingSnapshot(), { onMove: vi.fn() });
+
+	const moving = within(column("2026-11-26"))
+		.getByText("Book the car service")
+		.closest('[data-part="card"]');
+	expect(moving?.getAttribute("aria-busy")).toBe("true");
+	expect(
+		within(column("2026-11-24")).queryByText("Book the car service"),
+	).toBeNull();
+	expect(
+		within(column("2026-11-26"))
+			.getByRole<HTMLInputElement>("checkbox", {
+				name: "Book the car service",
+			})
+			.hasAttribute("disabled"),
+	).toBe(true);
+	const settled = within(column("2026-11-26"))
+		.getByText("Call the dentist")
+		.closest('[data-part="card"]');
+	expect(settled).not.toBeNull();
+	expect(settled?.getAttribute("aria-busy") ?? "false").toBe("false");
+});
+
+test("REQ-003 the move failure shows Couldn't move the task. Check the connection and try again.", () => {
+	const { props } = renderView(ready({ failure: "move" }), {
+		onMove: vi.fn(),
+	});
+
+	expect(
+		screen.getByText(
+			"Couldn't move the task. Check the connection and try again.",
+		),
+	).toBeTruthy();
+	expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	expect(props.onRetry).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-003 the notice Moved to Mon 30 Nov is in a polite live region", () => {
+	renderView(ready({ notice: "Moved to Mon 30 Nov" }), { onMove: vi.fn() });
+
+	const notice = screen.getByText("Moved to Mon 30 Nov");
+	expect(notice.closest("[aria-live='polite']")).not.toBeNull();
+	cleanup();
+
+	renderView(ready(), { onMove: vi.fn() });
+	expect(screen.queryByText(/^Moved to /)).toBeNull();
+});
+
+test("the drag hint shows only when drag is on", () => {
+	const hint = "Drag a task to another day to reschedule it.";
+	renderView(ready(), { onMove: vi.fn() });
+	expect(screen.getByText(hint)).toBeTruthy();
+	cleanup();
+
+	renderView(ready());
+	expect(screen.queryByText(hint)).toBeNull();
+	cleanup();
+
+	renderView(ready(), { narrow: true, onMove: vi.fn() });
+	expect(screen.queryByText(hint)).toBeNull();
+});
+
 type FakeObserver = {
 	callback: IntersectionObserverCallback;
 	observed: Set<Element>;
