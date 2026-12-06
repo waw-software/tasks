@@ -27,7 +27,14 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+	TextInput as NativeTextInput,
+	Pressable,
+	ScrollView,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
 import { fontFamilies } from "../fonts";
 import { chipOptions } from "../search/ChipSheet";
 import { Banner } from "../ui/Banner";
@@ -332,7 +339,7 @@ export function FilterEditScreen(p: FilterEditScreenProps): React.JSX.Element {
 		const priority = `P${task.priority}`;
 		if (task.dueDate === null) return priority;
 		const day = dueDayLabel(task.dueDate, today);
-		return `${priority} · ${task.dueTime ? `${day} ${task.dueTime}` : day}`;
+		return `${priority} · ${task.dueTime ? `${day}, ${task.dueTime}` : day}`;
 	}
 
 	function preview() {
@@ -395,44 +402,48 @@ export function FilterEditScreen(p: FilterEditScreenProps): React.JSX.Element {
 					disabled={readOnly}
 					{...(nameError !== undefined && { errorText: nameError })}
 				/>
-				{ROW_ORDER.filter((kind) => kinds.has(kind)).map((kind) =>
-					kind === "text" ? (
-						<TextInput
-							key={kind}
-							label={`${ROW_TITLES.text} ${VERB.text}`}
-							value={draft.text}
-							onValueChange={(text) =>
-								changeDraft({ text, conditions: draft.conditions })
-							}
-							disabled={readOnly}
-						/>
-					) : (
-						<View key={kind} style={styles.field}>
+				<GroupHeader label="Show tasks where" />
+				{ROW_ORDER.filter((kind) => kinds.has(kind)).map((kind) => (
+					<View key={kind} style={styles.condition}>
+						<Text style={styles.fieldLabel}>
+							{`${ROW_TITLES[kind]} ${VERB[kind]}`}
+						</Text>
+						{kind === "text" ? (
+							<NativeTextInput
+								value={draft.text}
+								onChangeText={(text) =>
+									changeDraft({ text, conditions: draft.conditions })
+								}
+								accessibilityLabel={`${ROW_TITLES.text} ${VERB.text}`}
+								accessibilityState={{ disabled: readOnly }}
+								editable={!readOnly}
+								style={[styles.fieldRow, styles.textField]}
+							/>
+						) : (
 							<Pressable
 								accessibilityRole="button"
 								accessibilityLabel={`${ROW_TITLES[kind]} ${VERB[kind]} ${valueText(kind)}`}
 								accessibilityState={{ disabled: readOnly }}
 								disabled={readOnly}
 								onPress={() => setSheet(kind)}
-								style={styles.fieldRow}
+								style={[styles.fieldRow, styles.fieldPressable]}
 							>
-								<Text style={styles.fieldLabel}>
-									{`${ROW_TITLES[kind]} ${VERB[kind]}`}
-								</Text>
-								<View style={styles.fieldValue}>
-									<Text style={styles.valueText}>{valueText(kind)}</Text>
-									<Text style={styles.chevron}>›</Text>
-								</View>
+								<Text style={styles.valueText}>{valueText(kind)}</Text>
+								<Text style={styles.chevron}>⌄</Text>
 							</Pressable>
-						</View>
-					),
-				)}
+						)}
+					</View>
+				))}
 				{!readOnly && missing.length > 0 && (
-					<Button
-						variant="text"
-						label="Add a condition"
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel="Add a condition"
 						onPress={() => setAdding(true)}
-					/>
+						style={styles.add}
+					>
+						<Text style={styles.addText}>+</Text>
+						<Text style={styles.addText}>Add a condition</Text>
+					</Pressable>
 				)}
 				{preview()}
 				{p.hasMcp && <Banner tone="update" title={BOT_NOTE_TEXT} />}
@@ -521,12 +532,13 @@ const styles = StyleSheet.create({
 		gap: theme.space.overlayGap,
 		padding: theme.space.overlayGap,
 	},
-	field: { gap: theme.space.fieldGap },
-	fieldRow: {
+	condition: {
 		flexDirection: "row",
 		alignItems: "center",
-		justifyContent: "space-between",
 		gap: theme.space.optionGap,
+	},
+	fieldRow: {
+		flex: 1,
 		minHeight: theme.size.mobileInputMax,
 		paddingHorizontal: theme.space.inputInline,
 		borderWidth: theme.size.controlBorder,
@@ -534,15 +546,34 @@ const styles = StyleSheet.create({
 		borderColor: theme.color.muted,
 		backgroundColor: theme.color.surface,
 	},
+	fieldPressable: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: theme.space.optionGap,
+	},
+	textField: {
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMax,
+		color: theme.color.ink,
+	},
 	fieldLabel: {
+		width: theme.size.touchTarget + theme.space.mainBlock,
 		fontFamily: fontFamilies.bodyMedium,
 		fontSize: theme.type.meta,
 		color: theme.color.muted,
 	},
-	fieldValue: {
+	add: {
 		flexDirection: "row",
 		alignItems: "center",
+		alignSelf: "flex-start",
 		gap: theme.space.fieldGap,
+		minHeight: theme.size.touchTarget,
+	},
+	addText: {
+		fontFamily: fontFamilies.bodyMedium,
+		fontSize: theme.type.bodyMin,
+		color: theme.color["accent-text"],
 	},
 	valueText: {
 		fontFamily: fontFamilies.bodyRegular,
