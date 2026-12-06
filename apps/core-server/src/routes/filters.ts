@@ -1,15 +1,16 @@
-import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import { Type, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
 	CreateFilterBodySchema,
 	checkConditions,
 	checkProjectName,
+	FILTERS_MAX,
 	FilterConflictSchema,
 	FilterDateQuerySchema,
 	FilterIdParamsSchema,
-	FilterListSchema,
 	FilterSchema,
-	FilterTasksResponseSchema,
+	FilterSummarySchema,
 	isEmptyConditions,
+	SearchGroupSchema,
 	SessionForbiddenSchema,
 	TaskNotFoundSchema,
 	UnauthorizedSchema,
@@ -48,6 +49,28 @@ const EMPTY_CONDITIONS = { error: "empty_conditions" } as const;
 const INVALID_QUERY = { error: "invalid_query" } as const;
 const NOT_FOUND = { error: "not_found" } as const;
 const NO_TASKS = { tasks: [], count: 0 };
+
+// Write validation stays strict (the raw rules and checkConditions), but a reply carries the
+// conditions as stored, so a stored unrecognised value or key is serialized, not a 500 (D1, D4).
+const StoredConditionsSchema = Type.Object({}, { additionalProperties: true });
+const StoredFilterSchema = Type.Object({
+	...FilterSchema.properties,
+	conditions: StoredConditionsSchema,
+});
+const StoredFilterListSchema = Type.Object({
+	filters: Type.Array(
+		Type.Object({
+			...FilterSummarySchema.properties,
+			conditions: StoredConditionsSchema,
+		}),
+		{ maxItems: FILTERS_MAX },
+	),
+});
+const StoredFilterTasksSchema = Type.Object({
+	filter: StoredFilterSchema,
+	open: SearchGroupSchema,
+	completed: SearchGroupSchema,
+});
 
 // Runs before ajv: the conditions schema keeps unknown keys, so ajv would not refuse them.
 const bodyKeysRule: preValidationAsyncHookHandler = async (request, reply) => {
@@ -115,7 +138,7 @@ const filtersRoutes: FastifyPluginAsync<AppOptions> = async (
 			schema: {
 				querystring: FilterDateQuerySchema,
 				response: {
-					200: FilterListSchema,
+					200: StoredFilterListSchema,
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
 					403: SessionForbiddenSchema,
@@ -142,7 +165,7 @@ const filtersRoutes: FastifyPluginAsync<AppOptions> = async (
 			schema: {
 				body: CreateFilterBodySchema,
 				response: {
-					201: FilterSchema,
+					201: StoredFilterSchema,
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
 					403: SessionForbiddenSchema,
@@ -187,7 +210,7 @@ const filtersRoutes: FastifyPluginAsync<AppOptions> = async (
 				params: FilterIdParamsSchema,
 				body: UpdateFilterBodySchema,
 				response: {
-					200: FilterSchema,
+					200: StoredFilterSchema,
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
 					403: SessionForbiddenSchema,
@@ -231,7 +254,7 @@ const filtersRoutes: FastifyPluginAsync<AppOptions> = async (
 				params: FilterIdParamsSchema,
 				querystring: FilterDateQuerySchema,
 				response: {
-					200: FilterTasksResponseSchema,
+					200: StoredFilterTasksSchema,
 					400: BadRequestSchema,
 					401: UnauthorizedSchema,
 					403: SessionForbiddenSchema,
