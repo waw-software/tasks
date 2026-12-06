@@ -9,7 +9,11 @@ import {
 } from "@testing-library/react-native";
 import type { ConnectResult, ProjectsBridge } from "@waw/api-contract/connect";
 import { useState } from "react";
-import { EditLabelSheet, type EditLabelSheetProps } from "./EditLabelSheet";
+import {
+	type EditLabelActions,
+	EditLabelSheet,
+	type EditLabelSheetProps,
+} from "./EditLabelSheet";
 
 type LabelReply = Awaited<ReturnType<EditLabelSheetProps["labels"]>>;
 type UpdateReply = ConnectResult<unknown>;
@@ -219,4 +223,38 @@ test("REQ-002 a failed delete keeps the confirm with the error", async () => {
 	expect(await screen.findByText(SAVE_ERROR)).toBeTruthy();
 	expect(f.props.onDeleted).not.toHaveBeenCalled();
 	expect(screen.getByText(DELETE_COPY)).toBeTruthy();
+});
+
+test("REQ-004 Show tasks shows only with onShowTasks", async () => {
+	const without = fakes();
+	await render(<Harness {...without.props} />);
+
+	expect(screen.queryByRole("button", { name: "Show tasks" })).toBeNull();
+
+	await screen.unmount();
+	const onShowTasks = jest.fn();
+	const actions: { current: EditLabelActions | null } = { current: null };
+	const withIt = fakes();
+	await render(
+		<Harness {...withIt.props} onShowTasks={onShowTasks} actions={actions} />,
+	);
+
+	await fireEvent.press(button("Show tasks"));
+
+	expect(onShowTasks).toHaveBeenCalledTimes(1);
+
+	let shown = false;
+	await act(async () => {
+		shown = actions.current?.showTasks() ?? false;
+	});
+
+	expect(shown).toBe(true);
+	expect(onShowTasks).toHaveBeenCalledTimes(2);
+
+	await screen.unmount();
+	const bare: { current: EditLabelActions | null } = { current: null };
+	const none = fakes();
+	await render(<Harness {...none.props} actions={bare} />);
+
+	expect(bare.current?.showTasks()).toBe(false);
 });
