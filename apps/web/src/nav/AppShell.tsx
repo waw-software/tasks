@@ -10,6 +10,7 @@ import {
 	archivedRows,
 	type ChipKind,
 	createSearchStore,
+	type FilterView as FilterData,
 	type LabelCountView,
 	type ProjectView as ProjectData,
 	type ProjectListView,
@@ -21,6 +22,8 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FilterEditor } from "../filters/FilterEditor.tsx";
+import { FilterScreen } from "../filters/FilterScreen.tsx";
 import { EditLabelPanel } from "../labels/EditLabelPanel.tsx";
 import { EditProjectPanel } from "../projects/EditProjectPanel.tsx";
 import { InboxView } from "../projects/InboxView.tsx";
@@ -49,7 +52,9 @@ import { useRoute } from "./useRoute.ts";
 export type ShellPanel =
 	| { kind: "new-project" }
 	| { kind: "edit-project"; id: string; confirmDelete?: boolean }
-	| { kind: "edit-label"; id: string };
+	| { kind: "edit-label"; id: string }
+	| { kind: "new-filter"; draft: SearchDraft }
+	| { kind: "edit-filter"; id: string };
 
 export type AppShellProps = {
 	tasks: TasksBridge;
@@ -180,7 +185,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	else if (route.name === "upcoming" && upcomingBridge === null)
 		shown = "today";
 	else if (route.name === "search" && filtersBridge === null) shown = "today";
-	else if (route.name === "filter") shown = "today";
+	else if (route.name === "filter" && filtersBridge === null) shown = "today";
 
 	// The search store lives here, so the text and the chips survive a change of route. It is made
 	// at the first render (no request until a draft is set) and disposed by the effect's cleanup;
@@ -190,6 +195,8 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	latestTasks.current = nav.tasks;
 	const latestUnauthorized = useRef(p.onUnauthorized);
 	latestUnauthorized.current = p.onUnauthorized;
+	const latestToday = useRef(p.today);
+	latestToday.current = p.today;
 	const latestFilters = useRef(filtersBridge);
 	latestFilters.current = filtersBridge;
 	const makeSearchStore = useCallback(
@@ -261,6 +268,78 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		next.setDraft(draft);
 		setSearchStore(next);
 	};
+	// Today's header field and "Show tasks" open Search on a draft they set.
+	const openSearchWith = (draft: SearchDraft) => {
+		searchStore?.setDraft(draft);
+		navigate({ name: "search" });
+		setNavigated((count) => count + 1);
+	};
+	// The signal is bumped once Search is shown: a view that mounts with the bumped value would
+	// take it as its first value and not focus.
+	const [focusSignal, setFocusSignal] = useState(0);
+	const [focusPending, setFocusPending] = useState(false);
+	useEffect(() => {
+		if (!focusPending || shown !== "search") return;
+		setFocusPending(false);
+		setFocusSignal((count) => count + 1);
+	}, [focusPending, shown]);
+	// The filter views and the editor read the date from the shell, as the other screens do.
+	const filterClock = useMemo<TodayClock>(
+		() => ({
+			...browserClock,
+			now: () => {
+				const real = new Date();
+				const wanted = latestToday.current();
+				const here = real.toLocaleDateString("en-CA", {
+					timeZone: browserClock.timeZone(),
+				});
+				return here === wanted ? real : new Date(`${wanted}T12:00:00`);
+			},
+		}),
+		[],
+	);
+	const [filterVersion, setFilterVersion] = useState(0);
+	// The filter the pencil passed: what Edit filter starts from, until the nav list has it.
+	const editedFilter = useRef<FilterData | null>(null);
+	const filterUnauthorized = useCallback(
+		() => latestUnauthorized.current(),
+		[],
+	);
+
+	const slashPanelOpen = panel !== null;
+	const slashOnToday = shown === "today" && !narrow;
+	useEffect(() => {
+		if (!hasFilters) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "/") return;
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			if (slashPanelOpen) return;
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(
+					'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+				)
+			)
+				return;
+			if (document.querySelector('dialog[open], [role="dialog"]')) return;
+			event.preventDefault();
+			if (slashOnToday) {
+				const field = document.querySelector<HTMLInputElement>(
+					'main input[aria-label="Search tasks"]',
+				);
+				if (field) {
+					field.focus();
+					return;
+				}
+			}
+			navigate({ name: "search" });
+			setNavigated((count) => count + 1);
+			setFocusPending(true);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [hasFilters, slashPanelOpen, slashOnToday, navigate]);
 
 	// Quick add targets the live, non-archived projects of the list and the project of the open route;
 	// both are read when saving, through refs.
@@ -337,6 +416,12 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			projectMarkers
 			{...(upcomingBridge
 				? { onPlanWeek: () => navigate({ name: "upcoming" }) }
+				: {})}
+			{...(filtersBridge && !narrow
+				? {
+						onSearch: (text: string) =>
+							openSearchWith({ text, conditions: {} }),
+					}
 				: {})}
 			{...(p.quickAdd
 				? {
@@ -429,12 +514,42 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 						today={p.today}
 						onUnauthorized={p.onUnauthorized}
 						onReset={resetSearch}
+						focusSignal={focusSignal}
+						onSaveAsFilter={() =>
+							changePanel({
+								kind: "new-filter",
+								draft: searchStore.getSnapshot().draft,
+							})
+						}
 						{...(p.initialSearch?.picker
 							? { initialPicker: p.initialSearch.picker }
 							: {})}
 						{...(nav.detail ? { detail: nav.detail } : {})}
 					/>
 				) : null}
+			</>
+		) : shown === "filter" &&
+			filtersBridge !== null &&
+			route.name === "filter" ? (
+			<>
+				{host(() => setFilterVersion((version) => version + 1))}
+				<FilterScreen
+					key={`${route.id}:${filterVersion}`}
+					id={route.id}
+					filters={filtersBridge}
+					tasks={nav.tasks}
+					narrow={narrow}
+					today={p.today}
+					clock={filterClock}
+					onUnauthorized={filterUnauthorized}
+					onChanged={() => void nav.refresh()}
+					onEdit={(filter) => {
+						editedFilter.current = filter;
+						changePanel({ kind: "edit-filter", id: filter.id });
+					}}
+					{...(narrow ? { onBack: () => navigate({ name: "browse" }) } : {})}
+					{...(nav.detail ? { detail: nav.detail } : {})}
+				/>
 			</>
 		) : shown === "inbox" ? (
 			<>
@@ -497,6 +612,68 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					projects={p.projects}
 					onSaved={closePanel}
 					onDeleted={closePanel}
+					{...(filtersBridge
+						? {
+								onShowTasks: () => {
+									changePanel(null);
+									openSearchWith({
+										text: "",
+										conditions: { label: label.id },
+									});
+								},
+							}
+						: {})}
+				/>
+			);
+		}
+		if (panel.kind === "new-filter" || panel.kind === "edit-filter") {
+			if (filtersBridge === null) return null;
+			const filterProps = {
+				layout,
+				filters: filtersBridge,
+				list: panelList,
+				labels:
+					snapshot.labels.length > 0
+						? snapshot.labels
+						: (p.panelSeed?.labels ?? []),
+				hasMcp: p.hasCapability("mcp"),
+				clock: filterClock,
+				onClose: closePanel,
+				onUnauthorized: () => void p.onUnauthorized(),
+			};
+			if (panel.kind === "new-filter") {
+				return (
+					<FilterEditor
+						key="new-filter"
+						{...filterProps}
+						mode={{ kind: "new", draft: panel.draft }}
+						onSaved={(saved) => {
+							changePanel(null);
+							navigate({ name: "filter", id: saved.id });
+							setNavigated((count) => count + 1);
+							void nav.refresh();
+						}}
+					/>
+				);
+			}
+			const editId = panel.id;
+			const known =
+				editedFilter.current?.id === editId ? editedFilter.current : null;
+			const summary = (snapshot.filters ?? []).find(
+				(item) => item.id === editId,
+			);
+			const filter: FilterData | null = known ?? summary ?? null;
+			if (filter === null) return null;
+			return (
+				<FilterEditor
+					key={`filter:${editId}`}
+					{...filterProps}
+					mode={{ kind: "edit", filter }}
+					onSaved={() => {
+						changePanel(null);
+						setFilterVersion((version) => version + 1);
+						void nav.refresh();
+					}}
 				/>
 			);
 		}
@@ -750,11 +927,13 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 							? "inbox"
 							: route.name === "project"
 								? route.id
-								: shown === "upcoming"
-									? "upcoming"
-									: shown === "search"
-										? "search"
-										: "today"
+								: shown === "filter" && route.name === "filter"
+									? route.id
+									: shown === "upcoming"
+										? "upcoming"
+										: shown === "search"
+											? "search"
+											: "today"
 					}
 					serverStatus={{
 						label: statusText(snapshot.status),
