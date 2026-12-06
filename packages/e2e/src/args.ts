@@ -53,6 +53,13 @@ const galleryHashes: readonly string[] = [
 	"#/gallery/upcoming",
 	"#/gallery/upcoming-later",
 	"#/gallery/quick-add-day",
+	"#/gallery/search",
+	"#/gallery/search-idle",
+	"#/gallery/search-picker",
+	"#/gallery/search-save",
+	"#/gallery/filter-edit",
+	"#/gallery/filter-view",
+	"#/gallery/delete-filter",
 ];
 
 export function needsGalleryBuild(screens: readonly Screen[]): boolean {
