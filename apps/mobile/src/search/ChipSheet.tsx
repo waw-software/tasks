@@ -8,7 +8,7 @@ import {
 	projectRows,
 	type SearchDraft,
 } from "@waw/api-contract/today";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { type ListOption, OptionList } from "../ui/OptionList";
 import { Sheet } from "../ui/Sheet";
 
@@ -19,6 +19,12 @@ export type ChipSheetProps = {
 	labels: readonly LabelCountView[];
 	onChoose(kind: ChipKind, value: string | null): void;
 	onClose(): void;
+	controls?: { current: ChipSheetControls | null };
+};
+
+export type ChipSheetControls = {
+	state(): { sheet: ChipKind; ticked: string | null; first: string } | null;
+	pick(label: string): boolean;
 };
 
 const ANY: ListOption<string> = { value: "any", label: "Any" };
@@ -83,6 +89,47 @@ export function ChipSheet(p: ChipSheetProps) {
 	if (p.kind !== null) lastKind.current = p.kind;
 	const kind = lastKind.current;
 	const title = CHIP_TITLES[kind];
+	const options = chipOptions(kind, p.list, p.labels);
+
+	function onPick(value: string): void {
+		p.onChoose(kind, value === "any" ? null : value);
+		p.onClose();
+	}
+
+	const latest = useRef({ p, kind, options, onPick });
+	latest.current = { p, kind, options, onPick };
+	if (p.controls) {
+		p.controls.current = {
+			state: () => {
+				const s = latest.current;
+				if (s.p.kind === null) return null;
+				const value = s.p.draft.conditions[s.kind];
+				const ticked =
+					value === undefined || value === "any"
+						? undefined
+						: s.options.find((o) => o.value === value);
+				return {
+					sheet: s.kind,
+					ticked: ticked?.label ?? null,
+					first: s.options[0]?.label ?? "",
+				};
+			},
+			pick: (label) => {
+				const s = latest.current;
+				if (s.p.kind === null) return false;
+				const option = s.options.find((o) => o.label === label && !o.disabled);
+				if (option === undefined) return false;
+				s.onPick(option.value);
+				return true;
+			},
+		};
+	}
+	useEffect(() => {
+		const holder = latest.current.p.controls;
+		return () => {
+			if (holder) holder.current = null;
+		};
+	}, []);
 
 	return (
 		<Sheet
@@ -94,12 +141,9 @@ export function ChipSheet(p: ChipSheetProps) {
 			<OptionList
 				mode="single"
 				label={title}
-				options={chipOptions(kind, p.list, p.labels)}
+				options={options}
 				value={p.draft.conditions[kind] ?? "any"}
-				onValueChange={(value) => {
-					p.onChoose(kind, value === "any" ? null : value);
-					p.onClose();
-				}}
+				onValueChange={onPick}
 			/>
 		</Sheet>
 	);

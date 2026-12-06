@@ -22,7 +22,10 @@ export const LABEL_NAME_ERROR_TEXT =
 export const LABEL_LOAD_ERROR_TEXT =
 	"Couldn't load the label. Check the connection and try again.";
 
-export type EditLabelActions = { confirmDelete(): boolean };
+export type EditLabelActions = {
+	confirmDelete(): boolean;
+	showTasks(): boolean;
+};
 
 export type EditLabelSheetProps = {
 	open: boolean;
@@ -36,6 +39,7 @@ export type EditLabelSheetProps = {
 	onDeleted(): void;
 	onChanged(): void;
 	onUnauthorized(): Promise<void>;
+	onShowTasks?: () => void;
 	actions?: { current: EditLabelActions | null };
 };
 
@@ -125,6 +129,11 @@ export function EditLabelSheet(p: EditLabelSheetProps): React.JSX.Element {
 				void confirmDelete();
 				return true;
 			},
+			showTasks: () => {
+				if (!p.open || p.deleting || p.onShowTasks === undefined) return false;
+				onShowTasks();
+				return true;
+			},
 		};
 	}
 	useEffect(() => {
@@ -133,6 +142,10 @@ export function EditLabelSheet(p: EditLabelSheetProps): React.JSX.Element {
 			if (holder) holder.current = null;
 		};
 	}, []);
+
+	function onShowTasks(): void {
+		p.onShowTasks?.();
+	}
 
 	async function save() {
 		const checked = checkLabelName(name);
@@ -228,6 +241,14 @@ export function EditLabelSheet(p: EditLabelSheetProps): React.JSX.Element {
 						disabled={pending}
 						onPress={() => void save()}
 					/>
+					{p.onShowTasks !== undefined && (
+						<Button
+							variant="secondary"
+							label="Show tasks"
+							fullWidth
+							onPress={onShowTasks}
+						/>
+					)}
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel="Delete label"

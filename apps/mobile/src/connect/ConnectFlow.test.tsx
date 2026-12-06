@@ -2937,4 +2937,32 @@ describe("ConnectFlow Upcoming", () => {
 			).toBeTruthy();
 		});
 	});
+
+	it("REQ-004 AC-19 detail-open-first on the Search tab opens the first search result", async () => {
+		await onSunday(async () => {
+			const given = world({ item: SAVED_ITEM });
+			const payRent = fixtureTask({
+				id: PAY_RENT_ID,
+				title: "Pay rent",
+				dueDate: "2026-11-22",
+			});
+			given.server.routes["POST /search"] = json(200, {
+				open: { tasks: [payRent], count: 1 },
+				completed: { tasks: [], count: 0 },
+			});
+			const { server, drive } = await open({}, given);
+			const todayFirstId = mixedData.overdue.tasks[0]?.id;
+			server.routes[`GET /tasks/${todayFirstId}`] = json(200, {
+				...payRentDetail,
+				id: todayFirstId,
+			});
+
+			await press("Search");
+			await typeSearch("rent");
+			await drive((c) => c.today?.openFirst?.());
+
+			expect(server.sent(`GET /tasks/${PAY_RENT_ID}`)).toBe(1);
+			expect(server.sent(`GET /tasks/${todayFirstId}`)).toBe(0);
+		});
+	});
 });

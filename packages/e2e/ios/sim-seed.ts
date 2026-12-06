@@ -9,7 +9,7 @@ export type TaskFixtureName =
 	| "empty"
 	| "detail";
 
-export type FixtureName = TaskFixtureName | "projects" | "upcoming";
+export type FixtureName = TaskFixtureName | "projects" | "upcoming" | "filters";
 
 export interface SeedTask {
 	title: string;
@@ -315,6 +315,133 @@ export function seededUpcomingLine(fixture: UpcomingFixture): string {
 	return `seeded upcoming tomorrow=${count(dates[0])} day2=${count(dates[1])} day4=${count(dates[2])} weekly=${weekly}`;
 }
 
+type FiltersProjectKey = "home" | "work" | "personal";
+
+export interface FiltersFixture {
+	projects: { key: FiltersProjectKey; name: string; color: string }[];
+	tasks: {
+		title: string;
+		project: FiltersProjectKey | null;
+		priority: 1 | 2 | 3 | 4;
+		dueDate: string | null;
+		labels?: string[];
+		completed: boolean;
+	}[];
+	filters: {
+		name: string;
+		conditions: { priority?: "p1"; project?: "work"; due?: "this-week" };
+	}[];
+}
+
+/**
+ * The filters fixture: three projects, ten tasks and two filters. "Priority 1" matches 3 open
+ * tasks and "This week at work" 5; a task due tomorrow is always in this week.
+ */
+export function filtersFixture(today: string): FiltersFixture {
+	const tomorrow = addDays(today, 1);
+	return {
+		projects: [
+			{ key: "home", name: "Home", color: "red" },
+			{ key: "work", name: "Work", color: "blue" },
+			{ key: "personal", name: "Personal", color: "green" },
+		],
+		tasks: [
+			{
+				title: "Pay rent",
+				project: "home",
+				priority: 3,
+				dueDate: today,
+				labels: ["money"],
+				completed: false,
+			},
+			{
+				title: "Renew the rental insurance",
+				project: "personal",
+				priority: 2,
+				dueDate: tomorrow,
+				labels: ["money"],
+				completed: false,
+			},
+			{
+				title: "Pay rent",
+				project: "home",
+				priority: 1,
+				dueDate: null,
+				labels: ["money"],
+				completed: true,
+			},
+			{
+				title: "Send the invoice to the client",
+				project: "work",
+				priority: 1,
+				dueDate: today,
+				labels: ["calls"],
+				completed: false,
+			},
+			{
+				title: "Call the bank",
+				project: "personal",
+				priority: 1,
+				dueDate: today,
+				labels: ["calls"],
+				completed: false,
+			},
+			{
+				title: "Book the flights",
+				project: "work",
+				priority: 1,
+				dueDate: tomorrow,
+				completed: false,
+			},
+			{
+				title: "Review the pull request",
+				project: "work",
+				priority: 2,
+				dueDate: tomorrow,
+				labels: ["waiting"],
+				completed: false,
+			},
+			{
+				title: "Prepare the slides",
+				project: "work",
+				priority: 3,
+				dueDate: today,
+				completed: false,
+			},
+			{
+				title: "Plan the sprint",
+				project: "work",
+				priority: 4,
+				dueDate: tomorrow,
+				completed: false,
+			},
+			{
+				title: "Buy groceries",
+				project: "personal",
+				priority: 4,
+				dueDate: null,
+				labels: ["errands"],
+				completed: false,
+			},
+		],
+		filters: [
+			{ name: "Priority 1", conditions: { priority: "p1" } },
+			{
+				name: "This week at work",
+				conditions: { project: "work", due: "this-week" },
+			},
+		],
+	};
+}
+
+export function seededFiltersLine(fixture: FiltersFixture): string {
+	return `seeded filters tasks=${fixture.tasks.length} filters=${fixture.filters.length}`;
+}
+
+/** The statement of the "reset" command. */
+export const RESET_SQL =
+	"TRUNCATE task_labels, labels, tasks, sections, projects, filters";
+
 export function seededLine(
 	name: TaskFixtureName,
 	tasks: readonly SeedTask[],
@@ -420,6 +547,11 @@ export interface TaskRecord {
 
 const hide = (text: string): string => (text.includes("waw_") ? "?" : text);
 
+/** The "filters" line: the names of the saved filters in creation order. Text that holds a credential prefix is not printed. */
+export function filtersLine(names: readonly string[]): string {
+	return `filters n=${names.length} names=${JSON.stringify(names.map(hide))}`;
+}
+
 /** The "task" line: the saved fields of one task, or "none". Text that holds a credential prefix is not printed. */
 export function taskLine(task: TaskRecord | null): string {
 	if (task === null) return "task none";
@@ -459,6 +591,7 @@ export type Command =
 				| "requests"
 				| "requests-clear"
 				| "devices"
+				| "filters"
 				| "reset"
 				| "tasks"
 				| "exit";
@@ -485,6 +618,7 @@ const PLAIN_COMMANDS = [
 	"requests",
 	"requests-clear",
 	"devices",
+	"filters",
 	"reset",
 	"tasks",
 	"exit",
@@ -492,7 +626,10 @@ const PLAIN_COMMANDS = [
 
 function isFixtureName(name: string): name is FixtureName {
 	return (
-		Object.hasOwn(FIXTURES, name) || name === "projects" || name === "upcoming"
+		Object.hasOwn(FIXTURES, name) ||
+		name === "projects" ||
+		name === "upcoming" ||
+		name === "filters"
 	);
 }
 

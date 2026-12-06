@@ -6,6 +6,7 @@ import {
 } from "@testing-library/react-native";
 import { theme } from "@waw/design-tokens";
 import { StyleSheet } from "react-native";
+import { galleryRoute } from "../App";
 import Gallery from "./Gallery";
 
 describe("Gallery", () => {
@@ -830,5 +831,54 @@ describe("Gallery", () => {
 		expect(
 			screen.getByRole("checkbox", { name: "@calls, 3 tasks" }),
 		).toBeChecked();
+	});
+
+	it("REQ-004 AC-26 the filter-edit section shows New filter, This week at work, Work, This week, MATCHES NOW · 5 TASKS, and 2 more and the bot note", async () => {
+		await render(<Gallery section="filter-edit" onBack={jest.fn()} />);
+
+		expect(await screen.findByText("MATCHES NOW · 5 TASKS")).toBeOnTheScreen();
+		expect(screen.getAllByText("New filter").length).toBeGreaterThan(0);
+		expect(screen.getByLabelText("Name").props.value).toBe("This week at work");
+		expect(
+			within(screen.getByLabelText(/^Project is/)).getByText("Work"),
+		).toBeOnTheScreen();
+		expect(
+			within(screen.getByLabelText(/^Due is/)).getByText("This week"),
+		).toBeOnTheScreen();
+		expect(screen.getByText("and 2 more")).toBeOnTheScreen();
+		expect(
+			screen.getByText(
+				"Bots see saved filters too, so you can ask WAW Bot for this list by name.",
+			),
+		).toBeOnTheScreen();
+	});
+
+	it("REQ-004 the filter-view section shows This week at work, 5 tasks and 3 completed · Show", async () => {
+		await render(<Gallery section="filter-view" onBack={jest.fn()} />);
+
+		expect(
+			await screen.findByRole("header", { name: "This week at work" }),
+		).toBeOnTheScreen();
+		expect(screen.getByText("5 tasks")).toBeOnTheScreen();
+		expect(
+			screen.getByRole("button", { name: "3 completed · Show" }),
+		).toBeOnTheScreen();
+	});
+
+	it("the edit-label section shows Show tasks", async () => {
+		await render(<Gallery section="edit-label" onBack={jest.fn()} />);
+
+		expect(
+			await screen.findByRole("button", { name: "Show tasks" }),
+		).toBeOnTheScreen();
+	});
+
+	it("galleryRoute maps filter-edit and filter-view", () => {
+		expect(galleryRoute("exp://127.0.0.1:8081/--/gallery/filter-edit")).toBe(
+			"filter-edit",
+		);
+		expect(galleryRoute("exp://127.0.0.1:8081/--/gallery/filter-view")).toBe(
+			"filter-view",
+		);
 	});
 });
