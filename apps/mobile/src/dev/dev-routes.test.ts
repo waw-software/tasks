@@ -137,6 +137,61 @@ function navControl() {
 	return { control, nav, calls: base.calls };
 }
 
+/** An action name the DevAction union does not list yet, or lists as a template literal. */
+const devAction = (name: string) => name as unknown as DevAction;
+
+const FILTER_METHODS = [
+	"openSearch",
+	"searchText",
+	"tapChip",
+	"pickOption",
+	"sheetState",
+	"searchState",
+	"saveAsFilter",
+	"openFilter",
+	"editFilterOpen",
+	"editFilterSave",
+	"showLabelTasks",
+] as const;
+
+type FilterMethod = (typeof FILTER_METHODS)[number];
+
+/** The filters actions as they appear in a link, with the method each calls and its arguments. */
+const FILTERS_CALLS: [string, FilterMethod, unknown[]][] = [
+	["search-open", "openSearch", []],
+	["search-type-rent", "searchText", ["rent"]],
+	["search-chip-tap-project", "tapChip", ["project"]],
+	["search-chip-tap-priority", "tapChip", ["priority"]],
+	["search-chip-tap-label", "tapChip", ["label"]],
+	["search-chip-tap-due", "tapChip", ["due"]],
+	["search-sheet-pick-Home", "pickOption", ["Home"]],
+	["search-sheet-state", "sheetState", []],
+	["search-state", "searchState", []],
+	["search-save-as-Rent", "saveAsFilter", ["Rent"]],
+	["filter-open-Rent", "openFilter", ["Rent"]],
+	["filter-edit-open", "editFilterOpen", []],
+	["filter-edit-save", "editFilterSave", [null]],
+	["filter-edit-save-Home%20rent", "editFilterSave", ["Home rent"]],
+	["label-show-tasks-money", "showLabelTasks", ["money"]],
+];
+
+const FILTERS_URL_ACTIONS = FILTERS_CALLS.map(([name]) => name);
+
+/** A shell control whose `filters` is a set of jest.fn; every one finds its target. */
+function filtersControl() {
+	const base = fakeControl("shell");
+	const filters = Object.fromEntries(
+		FILTER_METHODS.map((name) => [
+			name,
+			jest.fn(() =>
+				name === "sheetState" || name === "searchState" ? "line" : true,
+			),
+		]),
+	) as Record<FilterMethod, jest.Mock>;
+	const control = { ...base.control, filters } as unknown as FlowControl;
+	return { control, filters, calls: base.calls };
+}
+
 const QUICK_ADD_ACTIONS = [
 	"quick-add-open",
 	"quick-add-type-sample",
@@ -512,6 +567,229 @@ describe("devRoute", () => {
 		} finally {
 			info.mockRestore();
 		}
+	});
+
+	it("REQ-004 today-open calls the tab bar's openToday", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const openToday = jest.fn(() => true);
+			const { control } = fakeControl("shell");
+			Object.assign(control, { nav: { openToday } });
+
+			expect(runDevAction(devAction("today-open"), control)).toBe("done");
+			expect(openToday).toHaveBeenCalledTimes(1);
+			expect(openToday).toHaveBeenCalledWith();
+
+			openToday.mockReturnValue(false);
+			expect(runDevAction(devAction("today-open"), control)).toBe("no-target");
+
+			const bare = fakeControl("shell");
+			Reflect.deleteProperty(bare.control, "nav");
+			expect(runDevAction(devAction("today-open"), bare.control)).toBe(
+				"no-target",
+			);
+			expect(runDevAction(devAction("today-open"), null)).toBe("not-here");
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("REQ-010 AC-34 each filters action is no-target without the Search tab", () => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			for (const name of FILTERS_URL_ACTIONS) {
+				// A server with projects but no filters: Browse navigation works.
+				const { control, nav, calls } = navControl();
+				Reflect.deleteProperty(control, "filters");
+				const route = devRoute(`${BASE}/dev/do/${name}`);
+
+				expect(route?.kind).toBe("action");
+				if (route?.kind !== "action") continue;
+				expect(runDevAction(route.action, control)).toBe("no-target");
+				expect(calls).toEqual([]);
+				for (const method of NAV_METHODS) {
+					expect(nav[method]).not.toHaveBeenCalled();
+				}
+			}
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it.each(FILTERS_CALLS)(
+		"REQ-004 %s calls filters.%s with the decoded argument and is no-target when it finds nothing",
+		(name, method, args) => {
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+			const info = jest.spyOn(console, "info").mockImplementation(() => {});
+			try {
+				const route = devRoute(`${BASE}/dev/do/${name}`);
+				if (route?.kind !== "action") throw new Error("not an action");
+				const hit = filtersControl();
+
+				expect(runDevAction(route.action, hit.control)).toBe("done");
+				for (const other of FILTER_METHODS) {
+					expect(hit.filters[other]).toHaveBeenCalledTimes(
+						other === method ? 1 : 0,
+					);
+				}
+				expect(hit.filters[method]).toHaveBeenCalledWith(...args);
+
+				const miss = filtersControl();
+				// The two state actions find nothing when the line is null.
+				miss.filters[method]?.mockReturnValue(
+					method === "sheetState" || method === "searchState" ? null : false,
+				);
+				expect(runDevAction(route.action, miss.control)).toBe("no-target");
+			} finally {
+				info.mockRestore();
+			}
+		},
+	);
+
+	it("REQ-004 search-chip-tap-project is no-target when the chip is not rendered", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const { control, filters } = filtersControl();
+			filters.tapChip?.mockReturnValue(false);
+
+			expect(runDevAction(devAction("search-chip-tap-project"), control)).toBe(
+				"no-target",
+			);
+
+			filters.tapChip?.mockReturnValue(true);
+
+			expect(runDevAction(devAction("search-chip-tap-project"), control)).toBe(
+				"done",
+			);
+			expect(filters.tapChip).toHaveBeenLastCalledWith("project");
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("REQ-004 search-sheet-pick-Home is no-target with no open sheet", () => {
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const { control, filters } = filtersControl();
+			filters.pickOption?.mockReturnValue(false);
+
+			expect(runDevAction(devAction("search-sheet-pick-Home"), control)).toBe(
+				"no-target",
+			);
+
+			filters.pickOption?.mockReturnValue(true);
+
+			expect(runDevAction(devAction("search-sheet-pick-Home"), control)).toBe(
+				"done",
+			);
+			expect(filters.pickOption).toHaveBeenLastCalledWith("Home");
+
+			const route = devRoute(
+				`${BASE}/dev/do/search-sheet-pick-Priority%201%20or%202`,
+			);
+			expect(route).toEqual({
+				kind: "action",
+				action: "search-sheet-pick-Priority 1 or 2",
+			});
+			if (route?.kind !== "action") return;
+			expect(runDevAction(route.action, control)).toBe("done");
+			expect(filters.pickOption).toHaveBeenLastCalledWith("Priority 1 or 2");
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("REQ-004 search-sheet-state and search-state print their lines", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const { control, filters } = filtersControl();
+			filters.sheetState?.mockReturnValue(
+				"sheet=project ticked=none first=Any",
+			);
+			filters.searchState?.mockReturnValue(
+				"chips=Project|Priority|Label|Date open=2 completed=1",
+			);
+
+			expect(runDevAction(devAction("search-sheet-state"), control)).toBe(
+				"done",
+			);
+			expect(runDevAction(devAction("search-state"), control)).toBe("done");
+
+			expect(info.mock.calls.map((args) => args.join(" "))).toEqual([
+				"waw-dev search-sheet-state sheet=project ticked=none first=Any",
+				"waw-dev search-sheet-state done",
+				"waw-dev search-state chips=Project|Priority|Label|Date open=2 completed=1",
+				"waw-dev search-state done",
+			]);
+
+			info.mockClear();
+			filters.sheetState?.mockReturnValue(null);
+			filters.searchState?.mockReturnValue(null);
+
+			expect(runDevAction(devAction("search-sheet-state"), control)).toBe(
+				"no-target",
+			);
+			expect(runDevAction(devAction("search-state"), control)).toBe(
+				"no-target",
+			);
+			expect(info.mock.calls.map((args) => args.join(" "))).toEqual([
+				"waw-dev search-sheet-state no-target",
+				"waw-dev search-state no-target",
+			]);
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("REQ-004 each filters action is known only from 127.0.0.1:8081 with the flag", () => {
+		for (const name of FILTERS_URL_ACTIONS) {
+			const url = `${BASE}/dev/do/${name}`;
+			const decoded = decodeURIComponent(name);
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action: decoded });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${name}`)).toBeNull();
+			expect(devRoute(`exp://localhost:8081/--/dev/do/${name}`)).toBeNull();
+			expect(devRoute(`${url}?x=1`)).toBeNull();
+			expect(devRoute(`${url}?`)).toBeNull();
+			expect(devRoute(`https://127.0.0.1:8081/--/dev/do/${name}`)).toBeNull();
+
+			for (const other of SCREENS.filter((screen) => screen !== "shell")) {
+				const { control, filters } = filtersControl();
+				expect(
+					runDevAction(devAction(decoded), { ...control, screen: other }),
+				).toBe("not-here");
+				for (const method of FILTER_METHODS) {
+					expect(filters[method]).not.toHaveBeenCalled();
+				}
+			}
+		}
+
+		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+		const refused = [
+			"search-chip-tap-week",
+			"search-chip-tap-",
+			"search-type-",
+			"search-type-%E0%A4%A",
+			"search-type-a%01b",
+			"search-type-a%C2%85b",
+			`search-type-${"a".repeat(121)}`,
+			"search-sheet-pick-",
+			"filter-edit-save-%",
+		];
+		for (const name of refused) {
+			expect(devRoute(`${BASE}/dev/do/${name}`), name).toBeNull();
+		}
+		expect(devRoute(`${BASE}/dev/do/search-type-${"a".repeat(120)}`)).toEqual({
+			kind: "action",
+			action: `search-type-${"a".repeat(120)}`,
+		});
 	});
 
 	it("REQ-007 AC-28 enables actions for the flag 1", () => {

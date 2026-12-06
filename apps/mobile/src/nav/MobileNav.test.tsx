@@ -9,12 +9,16 @@ import {
 } from "@testing-library/react-native";
 import type {
 	ConnectResult,
+	FiltersBridge,
 	ProjectsBridge,
 	TasksBridge,
 } from "@waw/api-contract/connect";
 import {
 	createSearchStore,
+	type FilterTasksView,
+	type FilterView,
 	type InboxView,
+	type NewFilterInput,
 	type ProjectTasksView,
 } from "@waw/api-contract/today";
 import { Text, View } from "react-native";
@@ -22,6 +26,7 @@ import { SearchScreen } from "../search/SearchScreen";
 import {
 	browseFilters,
 	fakeSearchPort,
+	HOME_ID,
 	manualClock,
 	rentResult,
 } from "../search/search-fixtures";
@@ -481,4 +486,192 @@ test("REQ-004 the search text and chips survive a tab change", async () => {
 	expect(
 		screen.getByRole("button", { name: "Project: Home" }),
 	).toBeOnTheScreen();
+});
+
+const NEW_FILTER_ID = "00000000-0000-4000-8000-000000000499";
+
+/** The filters boundary: the created filter is echoed back by name and conditions. */
+function fakeFiltersBridge() {
+	const known: FilterView[] = [...browseFilters];
+	const create = jest.fn(
+		async (input: NewFilterInput): Promise<ConnectResult<FilterView>> => {
+			const filter: FilterView = {
+				id: NEW_FILTER_ID,
+				name: input.name,
+				conditions: input.conditions,
+				unknownKeys: [],
+				createdAt: "2026-11-22T12:00:00.000Z",
+				project: null,
+				label: null,
+			};
+			known.push(filter);
+			return { ok: true, value: filter };
+		},
+	);
+	const tasks = jest.fn(
+		async (id: string): Promise<ConnectResult<FilterTasksView>> => {
+			const filter = known.find((f) => f.id === id);
+			if (filter === undefined) return { ok: false, error: "unreachable" };
+			return {
+				ok: true,
+				value: {
+					filter,
+					open: { tasks: [], count: 0 },
+					completed: { tasks: [], count: 0 },
+				},
+			};
+		},
+	);
+	const bridge: FiltersBridge = {
+		search: async () => ({ ok: true, value: rentResult }),
+		list: async () => ({ ok: true, value: browseFilters }),
+		tasks,
+		create,
+		update: async () => ({ ok: false, error: "unreachable" }),
+	};
+	return { bridge, create, tasks };
+}
+
+/** MobileNav with the Search tab and the filters kit, the search screen wired as the app wires it. */
+function filtersProps() {
+	const given = fakes();
+	const timers = manualClock();
+	const store = createSearchStore(
+		fakeSearchPort({ ok: true, value: rentResult }).port,
+		timers.clock,
+	);
+	const fakeBridge = fakeFiltersBridge();
+	const openNewFilter: { current: (() => void) | null } = { current: null };
+	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
+	const props: MobileNavProps = {
+		...given.props,
+		projects: {
+			...given.props.projects,
+			updateLabel: jest.fn(),
+			removeLabel: jest.fn(),
+		} as unknown as ProjectsBridge,
+		upcoming: upcomingScreen,
+		filters: browseFilters,
+		filtersKit: {
+			bridge: fakeBridge.bridge,
+			store,
+			hasMcp: false,
+			clock: timers.clock,
+		},
+		openNewFilter,
+		actions,
+		search: (
+			<SearchScreen
+				store={store}
+				list={navList}
+				labels={navLabels}
+				clock={timers.clock}
+				onOpenTask={jest.fn()}
+				onSaveAsFilter={() => openNewFilter.current?.()}
+			/>
+		),
+	};
+	return { ...given, ...fakeBridge, props, timers, store, actions };
+}
+
+/** Types into the Search field and lets the debounced search finish. */
+async function searchFor(timers: { fire(): void }, text: string) {
+	await fireEvent.changeText(screen.getByLabelText("Search tasks"), text);
+	await act(async () => {
+		timers.fire();
+	});
+	await act(async () => {});
+}
+
+test("REQ-004 Save as filter pushes New filter and saving opens the filter in Browse", async () => {
+	const given = filtersProps();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Search");
+	await fireEvent.press(screen.getByRole("button", { name: "Project" }));
+	await fireEvent.press(screen.getByRole("radio", { name: "Home" }));
+	await searchFor(given.timers, "rent");
+
+	await press("Save as filter");
+
+	expect(screen.getByRole("header", { name: "New filter" })).toBeOnTheScreen();
+	for (const tab of ["Today", "Search", "Browse"]) {
+		expect(screen.queryByRole("button", { name: tab })).toBeNull();
+	}
+	expect(given.create).not.toHaveBeenCalled();
+	const refreshes = given.refresh.mock.calls.length;
+
+	await press("Save");
+
+	expect(given.create).toHaveBeenCalledTimes(1);
+	expect(given.create.mock.calls[0]?.[0]).toMatchObject({
+		name: "rent",
+		conditions: { project: HOME_ID },
+	});
+	expect(screen.getByRole("header", { name: "rent" })).toBeOnTheScreen();
+	expect(screen.queryByRole("header", { name: "New filter" })).toBeNull();
+	expect(given.refresh.mock.calls.length).toBeGreaterThan(refreshes);
+	expect(screen.getByRole("button", { name: "Browse" })).toBeSelected();
+});
+
+test("REQ-004 Show tasks opens the Search tab with Label: @money", async () => {
+	const given = filtersProps();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+	await press("@money");
+
+	await press("Show tasks");
+
+	expect(screen.getByRole("button", { name: "Search" })).toBeSelected();
+	expect(
+		screen.getByRole("button", { name: "Label: @money" }),
+	).toBeOnTheScreen();
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("");
+	expect(screen.queryByRole("button", { name: "Show tasks" })).toBeNull();
+});
+
+test("REQ-004 AC-20 a Browse FILTERS row opens the filter screen when the app gives no onOpenFilter", async () => {
+	const given = filtersProps();
+	expect(given.props.onOpenFilter).toBeUndefined();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Browse");
+
+	await press("Priority 1");
+
+	expect(given.tasks).toHaveBeenCalledWith(browseFilters[0]?.id, "2026-11-22");
+	expect(screen.getByRole("header", { name: "Priority 1" })).toBeOnTheScreen();
+	expect(screen.queryByRole("header", { name: "Browse" })).toBeNull();
+
+	await press("Back");
+
+	expect(screen.getByRole("header", { name: "Browse" })).toBeOnTheScreen();
+});
+
+test("REQ-004 the openToday action switches to the Today tab", async () => {
+	const given = filtersProps();
+	await render(<MobileNav {...given.props} />);
+	await act(async () => {});
+	await press("Search");
+	await searchFor(given.timers, "rent");
+	expect(screen.queryByTestId("today")).toBeNull();
+
+	let opened: boolean | undefined;
+	await act(async () => {
+		opened = given.actions.current?.openToday();
+	});
+
+	expect(opened).toBe(true);
+	expect(screen.getByTestId("today")).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Today" })).toBeSelected();
+	expect(screen.queryByLabelText("Search tasks")).toBeNull();
+
+	let back: boolean | undefined;
+	await act(async () => {
+		back = given.actions.current?.openSearch();
+	});
+
+	expect(back).toBe(true);
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("rent");
 });

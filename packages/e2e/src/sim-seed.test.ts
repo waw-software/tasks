@@ -4,6 +4,8 @@ import {
 	createRequestLog,
 	devicesLine,
 	failureLine,
+	filtersFixture,
+	filtersLine,
 	fixtureTasks,
 	isDisposableDatabaseUrl,
 	isParseRequestLine,
@@ -12,8 +14,10 @@ import {
 	parseCommand,
 	parseCountLine,
 	projectsFixture,
+	RESET_SQL,
 	requestLine,
 	requestsDoneLine,
+	seededFiltersLine,
 	seededLine,
 	seededProjectsLine,
 	seededUpcomingLine,
@@ -726,6 +730,128 @@ describe("sim-seed", () => {
 			kind: "error",
 			line: "error unknown command",
 		});
+	});
+
+	it("REQ-004 the filters fixture seeds the mockup tasks and two filters", () => {
+		const seed = filtersFixture("2026-11-22");
+
+		expect(seed.projects).toEqual([
+			{ key: "home", name: "Home", color: "red" },
+			{ key: "work", name: "Work", color: "blue" },
+			{ key: "personal", name: "Personal", color: "green" },
+		]);
+		expect(seed.tasks).toEqual([
+			{
+				title: "Pay rent",
+				project: "home",
+				priority: 3,
+				dueDate: "2026-11-22",
+				labels: ["money"],
+				completed: false,
+			},
+			{
+				title: "Renew the rental insurance",
+				project: "personal",
+				priority: 2,
+				dueDate: "2026-11-23",
+				labels: ["money"],
+				completed: false,
+			},
+			{
+				title: "Pay rent",
+				project: "home",
+				priority: 1,
+				dueDate: null,
+				labels: ["money"],
+				completed: true,
+			},
+			{
+				title: "Send the invoice to the client",
+				project: "work",
+				priority: 1,
+				dueDate: "2026-11-22",
+				labels: ["calls"],
+				completed: false,
+			},
+			{
+				title: "Call the bank",
+				project: "personal",
+				priority: 1,
+				dueDate: "2026-11-22",
+				labels: ["calls"],
+				completed: false,
+			},
+			{
+				title: "Book the flights",
+				project: "work",
+				priority: 1,
+				dueDate: "2026-11-23",
+				completed: false,
+			},
+			{
+				title: "Review the pull request",
+				project: "work",
+				priority: 2,
+				dueDate: "2026-11-23",
+				labels: ["waiting"],
+				completed: false,
+			},
+			{
+				title: "Prepare the slides",
+				project: "work",
+				priority: 3,
+				dueDate: "2026-11-22",
+				completed: false,
+			},
+			{
+				title: "Plan the sprint",
+				project: "work",
+				priority: 4,
+				dueDate: "2026-11-23",
+				completed: false,
+			},
+			{
+				title: "Buy groceries",
+				project: "personal",
+				priority: 4,
+				dueDate: null,
+				labels: ["errands"],
+				completed: false,
+			},
+		]);
+		expect(seed.filters).toEqual([
+			{ name: "Priority 1", conditions: { priority: "p1" } },
+			{
+				name: "This week at work",
+				conditions: { project: "work", due: "this-week" },
+			},
+		]);
+		expect(seededFiltersLine(seed)).toBe("seeded filters tasks=10 filters=2");
+		expect(filtersFixture("2026-12-17").tasks[1]?.dueDate).toBe("2026-12-18");
+	});
+
+	it("REQ-004 parseCommand reads seed filters and filters, and filtersLine prints the names", () => {
+		expect(parseCommand("seed filters")).toEqual({
+			kind: "seed",
+			fixture: "filters",
+		});
+		expect(parseCommand("filters")).toEqual({ kind: "filters" });
+		expect(parseCommand("  filters ")).toEqual({ kind: "filters" });
+		expect(parseCommand("filters now")).toEqual({
+			kind: "error",
+			line: "error unknown command",
+		});
+		expect(filtersLine(["Priority 1", "Rent"])).toBe(
+			'filters n=2 names=["Priority 1","Rent"]',
+		);
+		expect(filtersLine([])).toBe("filters n=0 names=[]");
+		expect(filtersLine([`Rent ${fake("dev", "x")}`])).not.toMatch(/waw_/);
+	});
+
+	it("REQ-004 reset empties the filters table too", () => {
+		expect(RESET_SQL).toBe(
+			"TRUNCATE task_labels, labels, tasks, sections, projects, filters",
+		);
 	});
 
 	it.each([

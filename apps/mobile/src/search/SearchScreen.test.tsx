@@ -7,7 +7,7 @@ import {
 	SEARCH_IDLE_TEXT,
 } from "@waw/api-contract/today";
 import { navLabels, navList } from "../today/today-fixtures";
-import { SearchScreen } from "./SearchScreen";
+import { type SearchControls, SearchScreen } from "./SearchScreen";
 import {
 	fakeSearchPort,
 	HOME_ID,
@@ -213,6 +213,81 @@ test("REQ-004 AC-19 pressing the Project chip opens its sheet with Any first; pr
 		screen.getByRole("button", { name: "Project: Home" }),
 	).toBeOnTheScreen();
 	expect(s.fake.queries.at(-1)?.conditions).toEqual({ project: HOME_ID });
+});
+
+test("REQ-004 the dev controls go through the rendered field, chips and sheet", async () => {
+	const fake = fakeSearchPort();
+	const { clock, fire } = manualClock(SEARCH_NOW);
+	const store = createSearchStore(fake.port, clock, { debounceMs: 250 });
+	const onSaveAsFilter = jest.fn();
+	const controls: { current: SearchControls | null } = { current: null };
+	await render(
+		<SearchScreen
+			store={store}
+			list={navList}
+			labels={navLabels}
+			clock={clock}
+			onOpenTask={jest.fn()}
+			onSaveAsFilter={onSaveAsFilter}
+			controls={controls}
+		/>,
+	);
+
+	await act(async () => {
+		controls.current?.type("rent");
+	});
+	expect(screen.getByLabelText("Search tasks").props.value).toBe("rent");
+
+	await act(async () => {
+		expect(controls.current?.tapChip("project")).toBe(true);
+	});
+	expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+	expect(controls.current?.sheetLine()).toBe(
+		"sheet=project ticked=none first=Any",
+	);
+
+	await act(async () => {
+		expect(controls.current?.pick("Home")).toBe(true);
+	});
+	await act(async () => {
+		fire();
+	});
+	await act(async () => {});
+	expect(
+		screen.getByRole("button", { name: "Project: Home" }),
+	).toBeOnTheScreen();
+	expect(controls.current?.sheetLine()).toBe(
+		"sheet=none ticked=none first=none",
+	);
+	expect(controls.current?.stateLine()).toMatch(
+		/^chips=Project: Home\|Priority\|Label\|Date /,
+	);
+	expect(controls.current?.stateLine()).toMatch(/ open=2 completed=1$/);
+
+	expect(controls.current?.saveAsFilter()).toBe(true);
+	expect(onSaveAsFilter).toHaveBeenCalledTimes(1);
+});
+
+test("REQ-004 the dev controls miss with no sheet open, no Save as filter button and no result row", async () => {
+	const { clock } = manualClock(SEARCH_NOW);
+	const store = createSearchStore(fakeSearchPort().port, clock);
+	const controls: { current: SearchControls | null } = { current: null };
+	await render(
+		<SearchScreen
+			store={store}
+			list={navList}
+			labels={navLabels}
+			clock={clock}
+			controls={controls}
+		/>,
+	);
+
+	expect(controls.current?.pick("Home")).toBe(false);
+	expect(controls.current?.saveAsFilter()).toBe(false);
+	expect(controls.current?.openFirst()).toBe(false);
+	expect(controls.current?.stateLine()).toBe(
+		"chips=Project|Priority|Label|Date open=- completed=-",
+	);
 });
 
 test("REQ-004 AC-19 Any in the Project sheet clears the chip", async () => {
