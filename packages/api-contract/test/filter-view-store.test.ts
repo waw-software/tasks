@@ -306,6 +306,34 @@ describe("the filter view store", () => {
 		ctx.store.onResume();
 		await flush();
 		expect(ctx.reads).toHaveLength(2);
+		ctx.store.dispose();
+
+		vi.setSystemTime(new Date("2026-12-06T22:59:00.000Z"));
+		const resumed = setup();
+		read(resumed, 0).resolve(ok(reply([A], [])));
+		await flush();
+		vi.setSystemTime(new Date("2026-12-06T23:00:30.000Z"));
+		resumed.store.onResume();
+		await flush();
+		expect(resumed.reads).toHaveLength(2);
+		expect(read(resumed, 1).args).toStrictEqual([ID, "2026-12-07"]);
+	});
+
+	it("an unauthorized toggle calls onUnauthorized once and stops the store", async () => {
+		const ctx = await loaded();
+		const toggled = ctx.store.toggle("a", true);
+		await flush();
+		complete(ctx, 0).resolve({ ok: false, error: "unauthorized" });
+		await toggled;
+		await flush();
+		expect(ctx.store.getSnapshot()).toStrictEqual({
+			status: "error",
+			error: "unauthorized",
+		});
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+		await ctx.store.refresh();
+		expect(ctx.reads).toHaveLength(1);
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
 	});
 
 	it("an unauthorized read calls onUnauthorized once", async () => {

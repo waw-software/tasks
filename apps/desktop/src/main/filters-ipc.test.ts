@@ -152,6 +152,11 @@ describe("registerFiltersHandlers", () => {
 			SEARCH,
 			[{ conditions: {}, date: D, preview: "yes" }],
 		],
+		[
+			"search: text over 200 code points made of surrogate pairs",
+			SEARCH,
+			[{ conditions: { text: "😀".repeat(201) }, date: D }],
+		],
 		["search: no date", SEARCH, [{ conditions: {} }]],
 		["search: no conditions", SEARCH, [{ date: D }]],
 		["search: null conditions", SEARCH, [{ conditions: null, date: D }]],
@@ -192,6 +197,11 @@ describe("registerFiltersHandlers", () => {
 			"create: a name over 480 units",
 			CREATE,
 			[{ name: "a".repeat(481), conditions: { text: "r" } }],
+		],
+		[
+			"create: a name of 481 UTF-16 units made of surrogate pairs",
+			CREATE,
+			[{ name: `${"😀".repeat(240)}a`, conditions: { text: "r" } }],
 		],
 		[
 			"create: a numeric name",
@@ -236,6 +246,11 @@ describe("registerFiltersHandlers", () => {
 		};
 		const rename = { name: "Bills" };
 		const reconditioned = { conditions: { label: ID } };
+		const emojiSearch = { conditions: { text: "😀".repeat(200) }, date: D };
+		const emojiCreate = {
+			name: "😀".repeat(240),
+			conditions: { text: "r" },
+		};
 
 		expect([...handlers.keys()]).toStrictEqual([
 			SEARCH,
@@ -269,6 +284,14 @@ describe("registerFiltersHandlers", () => {
 			ok: true,
 			value: "update",
 		});
+		expect(await invoke(SEARCH, emojiSearch)).toStrictEqual({
+			ok: true,
+			value: "search",
+		});
+		expect(await invoke(CREATE, emojiCreate)).toStrictEqual({
+			ok: true,
+			value: "create",
+		});
 
 		expect(log).toStrictEqual([
 			[
@@ -284,12 +307,19 @@ describe("registerFiltersHandlers", () => {
 			["create", { name: "a".repeat(480), conditions: { due: "today" } }],
 			["update", ID, { name: "Bills" }],
 			["update", ID, { conditions: { label: ID } }],
+			["search", emojiSearch],
+			["create", emojiCreate],
 		]);
-		expect(log[0]?.[1]).not.toBe(search);
-		expect(log[1]?.[1]).not.toBe(preview);
-		expect(log[4]?.[1]).not.toBe(create);
+		const forwarded = (index: number, position = 1) =>
+			log[index]?.[position] as { conditions: object };
+		expect(forwarded(0)).not.toBe(search);
+		expect(forwarded(0).conditions).not.toBe(search.conditions);
+		expect(forwarded(1)).not.toBe(preview);
+		expect(forwarded(4)).not.toBe(create);
+		expect(forwarded(4).conditions).not.toBe(create.conditions);
 		expect(log[5]?.[2]).not.toBe(rename);
-		expect(log[6]?.[2]).not.toBe(reconditioned);
+		expect(forwarded(6, 2)).not.toBe(reconditioned);
+		expect(forwarded(6, 2).conditions).not.toBe(reconditioned.conditions);
 	});
 });
 

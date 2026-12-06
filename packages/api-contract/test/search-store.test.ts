@@ -159,10 +159,9 @@ function rows(list: Ready["open"] | null) {
 /** A ready store with open [a, b] (count 2) and completed [c] (count 1). */
 async function loaded(options: Parameters<typeof setup>[0] = {}) {
 	const ctx = setup(options);
-	const pending = ctx.store.refresh();
+	ctx.store.setDraft({ text: "rent", conditions: {} });
 	await flush();
 	search(ctx, 0).resolve(ok(view([A, B], [C])));
-	await pending;
 	await flush();
 	return ctx;
 }
@@ -258,6 +257,20 @@ describe("the search store", () => {
 		await flush();
 		expect(rows(ready(ctx).open).map((r) => r.id)).toStrictEqual(["b"]);
 		expect(ctx.store.getSnapshot().draft.text).toBe("b");
+
+		const reverse = setup();
+		reverse.store.setDraft({ text: "a", conditions: {} });
+		reverse.store.setDraft({ text: "b", conditions: {} });
+		await flush();
+		expect(reverse.searches).toHaveLength(2);
+		search(reverse, 0).resolve(ok(view([A], [])));
+		await flush();
+		const stillLoading = reverse.store.getSnapshot();
+		expect(stillLoading.status).toBe("loading");
+		expect(stillLoading.draft.text).toBe("b");
+		search(reverse, 1).resolve(ok(view([B], [])));
+		await flush();
+		expect(rows(ready(reverse).open).map((r) => r.id)).toStrictEqual(["b"]);
 	});
 
 	it("clearing the text and chips goes idle and drops the reply in flight", async () => {
@@ -377,19 +390,22 @@ describe("the search store", () => {
 		expect(read.searches).toHaveLength(1);
 		expect(read.onUnauthorized).toHaveBeenCalledTimes(1);
 
-		const both = await loaded();
-		const toggled = both.store.toggle("a", true);
-		const refreshed = both.store.refresh();
+		const toggle = await loaded();
+		const toggled = toggle.store.toggle("a", true);
 		await flush();
-		complete(both, 0).resolve({ ok: false, error: "unauthorized" });
-		search(both, 1).resolve({ ok: false, error: "unauthorized" });
+		complete(toggle, 0).resolve({ ok: false, error: "unauthorized" });
 		await toggled;
-		await refreshed;
 		await flush();
-		expect(both.onUnauthorized).toHaveBeenCalledTimes(1);
-		const snap = both.store.getSnapshot();
+		expect(toggle.onUnauthorized).toHaveBeenCalledTimes(1);
+		const snap = toggle.store.getSnapshot();
 		expect(snap.status).toBe("error");
 		if (snap.status === "error") expect(snap.error).toBe("unauthorized");
+		await toggle.store.refresh();
+		toggle.store.setText("x");
+		vi.advanceTimersByTime(250);
+		await flush();
+		expect(toggle.searches).toHaveLength(1);
+		expect(toggle.onUnauthorized).toHaveBeenCalledTimes(1);
 	});
 
 	it("REQ-006 AC-26 preview sends preview true even with an empty draft", async () => {
@@ -440,6 +456,22 @@ describe("the search store", () => {
 		ctx.store.onResume();
 		await flush();
 		expect(ctx.searches).toHaveLength(2);
+		ctx.store.dispose();
+
+		vi.setSystemTime(new Date("2026-12-06T22:59:00.000Z"));
+		const resumed = setup();
+		resumed.store.setDraft({ text: "rent", conditions: { due: "today" } });
+		await flush();
+		search(resumed, 0).resolve(ok(view([A], [])));
+		await flush();
+		vi.setSystemTime(new Date("2026-12-06T23:00:30.000Z"));
+		resumed.store.onResume();
+		await flush();
+		expect(resumed.searches).toHaveLength(2);
+		expect(search(resumed, 1).query).toStrictEqual({
+			conditions: { text: "rent", due: "today" },
+			date: "2026-12-07",
+		});
 	});
 
 	it("the request uses the local date of Pacific/Kiritimati and Pacific/Pago_Pago at the same instant", async () => {
