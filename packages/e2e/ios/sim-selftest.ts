@@ -482,6 +482,7 @@ async function sharedCases(): Promise<void> {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			]);
 			await send("up-no-today", "state up-no-today");
 			await checkCapabilities(port, ["connect"]);
@@ -498,6 +499,27 @@ async function sharedCases(): Promise<void> {
 			});
 			await send("requests", "request GET /upcoming keys=none at=-");
 			await waitFor(harness(), "requests n=1");
+			await send("up-no-filters", "state up-no-filters");
+			await checkCapabilities(port, [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			]);
+			await fetch(`http://127.0.0.1:${port}/search`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ conditions: {}, date: "2026-12-07" }),
+				signal: AbortSignal.timeout(10_000),
+			});
+			await fetch(`http://127.0.0.1:${port}/filters?date=2026-12-07`, {
+				signal: AbortSignal.timeout(10_000),
+			});
+			await send("requests", "request POST /search keys=conditions,date at=-");
+			await waitFor(harness(), "request GET /filters keys=none at=-");
+			await waitFor(harness(), "requests n=2");
 			await send("up", "state up");
 			await checkCapabilities(port, [
 				"connect",
@@ -506,6 +528,7 @@ async function sharedCases(): Promise<void> {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			]);
 		},
 		"seed-mixed": async () => {

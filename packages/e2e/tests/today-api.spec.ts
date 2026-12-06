@@ -395,6 +395,7 @@ test("REQ-010 AC-36 a server without the fixture lists today", async () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 	});

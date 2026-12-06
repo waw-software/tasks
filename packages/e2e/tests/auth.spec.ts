@@ -113,6 +113,7 @@ test("REQ-010 AC-36 REQ-001 AC-01 keeps /health public with the token routes ins
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 	});

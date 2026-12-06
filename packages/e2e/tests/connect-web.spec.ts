@@ -407,6 +407,7 @@ test("REQ-010 AC-35 an old server shows the update screen; Check again reaches t
 					"task-detail",
 					"projects",
 					"upcoming",
+					"filters",
 				],
 				async () => {
 					await page

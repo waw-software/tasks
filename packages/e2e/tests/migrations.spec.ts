@@ -89,6 +89,7 @@ async function expectHealthy(baseUrl: string): Promise<void> {
 			"task-detail",
 			"projects",
 			"upcoming",
+			"filters",
 		],
 	});
 }

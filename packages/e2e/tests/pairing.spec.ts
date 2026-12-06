@@ -215,6 +215,7 @@ test("REQ-011 AC-39 issues a one-hour pairing link from the request origin", asy
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 	});

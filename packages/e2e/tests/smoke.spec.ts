@@ -34,6 +34,7 @@ test("REQ-001 AC-01 REQ-010 AC-36 serves GET /health over HTTP", async ({
 			"task-detail",
 			"projects",
 			"upcoming",
+			"filters",
 		],
 	});
 });
@@ -128,6 +129,7 @@ test.describe("on a claimed server", () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 	});

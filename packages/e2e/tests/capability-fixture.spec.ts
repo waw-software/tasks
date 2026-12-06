@@ -55,6 +55,7 @@ test("REQ-010 AC-34 production ignores the fixture environment", async ({
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		});
 	});
