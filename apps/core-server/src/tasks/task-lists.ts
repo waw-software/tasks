@@ -33,7 +33,7 @@ const T7 = [
 
 type Counts = Map<string, { done: number; total: number }>;
 
-async function extrasOf(db: AppDb, ids: string[]) {
+export async function extrasOf(db: AppDb, ids: string[]) {
 	const [labelMap, subtaskMap]: [Awaited<ReturnType<typeof labelsOf>>, Counts] =
 		await Promise.all([labelsOf(db, ids), subtaskCounts(db, ids)]);
 	return (row: TaskRow, project: ProjectRef | null): TodayTask => {
