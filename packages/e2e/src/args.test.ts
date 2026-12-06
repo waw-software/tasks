@@ -299,6 +299,7 @@ describe("manifest", () => {
 			"main.electron",
 			"project-edit.electron",
 			"quick-add-project.electron",
+			"upcoming.electron",
 		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
@@ -607,8 +608,15 @@ describe("manifest", () => {
 			"quick-add-project.web-1440",
 			"quick-add-project.electron",
 			"quick-add-project.ios",
+			"upcoming.web-1440",
+			"upcoming.electron",
+			"upcoming.web-390",
+			"upcoming-later.web-1440",
+			"quick-add-day.web-1440",
+			"upcoming.ios",
+			"quick-add-day.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(119);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(126);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -675,6 +683,10 @@ describe("manifest", () => {
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
 			{ width: 1440, height: 900 },
 		]);
 		const pages = realScreens.flatMap((s) => {
@@ -804,6 +816,11 @@ describe("manifest", () => {
 				"New task",
 			],
 			["quick-add-project.electron", "#/gallery/quick-add-project", "New task"],
+			["upcoming.web-1440", "/#/gallery/upcoming", "WAW Tasks"],
+			["upcoming.electron", "#/gallery/upcoming", "WAW Tasks"],
+			["upcoming.web-390", "/#/gallery/upcoming", "WAW Tasks"],
+			["upcoming-later.web-1440", "/#/gallery/upcoming-later", "WAW Tasks"],
+			["quick-add-day.web-1440", "/#/gallery/quick-add-day", "New task"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -879,6 +896,10 @@ describe("manifest", () => {
 				"docs/design/screens/desktop/QuickAdd.png",
 			],
 			["quick-add-project.ios", "docs/design/screens/mobile/QuickAdd.png"],
+			["upcoming.web-1440", "docs/design/screens/desktop/Upcoming.png"],
+			["upcoming.electron", "docs/design/screens/desktop/Upcoming.png"],
+			["upcoming.web-390", "docs/design/screens/mobile/Upcoming.png"],
+			["upcoming.ios", "docs/design/screens/mobile/Upcoming.png"],
 		]);
 	});
 });

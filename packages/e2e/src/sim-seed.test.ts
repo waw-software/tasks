@@ -556,6 +556,8 @@ describe("sim-seed", () => {
 		["  up-no-projects ", { kind: "up-no-projects" }],
 		["up-no-projects now", { kind: "error", line: "error unknown command" }],
 		["seed projects", { kind: "seed", fixture: "projects" }],
+		["up-no-upcoming", { kind: "up-no-upcoming" }],
+		["up-no-upcoming now", { kind: "error", line: "error unknown command" }],
 	])(
 		"REQ-010 AC-34 parseCommand reads up-no-projects and seed projects: %j",
 		(text, command) => {

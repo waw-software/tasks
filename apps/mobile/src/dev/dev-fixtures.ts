@@ -44,6 +44,7 @@ export const fixtureProbe: ClientConnection["probe"] = async () => ({
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 	},

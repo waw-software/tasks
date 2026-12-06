@@ -82,6 +82,7 @@ describe("GET /health", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
@@ -99,6 +100,7 @@ describe("GET /health", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 	});

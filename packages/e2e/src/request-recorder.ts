@@ -17,7 +17,8 @@ export type RequestRecorder = {
 };
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const RECORDED_PATH = /^\/(tasks|labels|projects|sections|inbox)(\/|$)/u;
+const RECORDED_PATH =
+	/^\/(tasks|labels|projects|sections|inbox|upcoming)(\/|$)/u;
 const AT_MENTION = /@[\p{L}\p{N}_-]/u;
 
 function parseTarget(target: string): URL {

@@ -323,7 +323,14 @@ const homeChoice: ProjectChoice | null =
 		: { id: homeProject.id, name: homeProject.name, color: homeProject.color };
 
 const projectsShown = shownKinds((name) =>
-	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+	[
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	].includes(name),
 );
 
 const projectQuickAddFixture: QuickAddFixture = {

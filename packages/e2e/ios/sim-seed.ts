@@ -403,6 +403,7 @@ export type Command =
 				| "up-no-quick-add"
 				| "up-no-task-detail"
 				| "up-no-projects"
+				| "up-no-upcoming"
 				| "parse-count"
 				| "last-task"
 				| "requests"
@@ -427,6 +428,7 @@ const PLAIN_COMMANDS = [
 	"up-no-quick-add",
 	"up-no-task-detail",
 	"up-no-projects",
+	"up-no-upcoming",
 	"parse-count",
 	"last-task",
 	"requests",

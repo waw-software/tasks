@@ -18,7 +18,14 @@ const PAIRING = `waw_pair_${SECRET}`;
 const LINK = `https://tasks.example.com/pair#token=${PAIRING}`;
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 const SIGNAL = { name: "caller signal" };
 

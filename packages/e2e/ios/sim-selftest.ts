@@ -481,9 +481,23 @@ async function sharedCases(): Promise<void> {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			]);
 			await send("up-no-today", "state up-no-today");
 			await checkCapabilities(port, ["connect"]);
+			await send("up-no-upcoming", "state up-no-upcoming");
+			await checkCapabilities(port, [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			]);
+			await fetch(`http://127.0.0.1:${port}/upcoming?from=2026-12-07&days=3`, {
+				signal: AbortSignal.timeout(10_000),
+			});
+			await send("requests", "request GET /upcoming keys=none at=-");
+			await waitFor(harness(), "requests n=1");
 			await send("up", "state up");
 			await checkCapabilities(port, [
 				"connect",
@@ -491,6 +505,7 @@ async function sharedCases(): Promise<void> {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			]);
 		},
 		"seed-mixed": async () => {

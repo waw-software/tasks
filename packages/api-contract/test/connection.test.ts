@@ -16,7 +16,14 @@ const DEVICE_TOKEN = "waw_dev_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL01_-9";
 const ORIGIN = "https://tasks.example.com";
 const HEALTH = {
 	apiVersion: 1,
-	capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+	capabilities: [
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	],
 };
 const SAVED: StoredConnection = {
 	serverUrl: ORIGIN,

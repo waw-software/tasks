@@ -19,6 +19,7 @@ describe("v1 client decoders", () => {
 					"quick-add",
 					"task-detail",
 					"projects",
+					"upcoming",
 				],
 				serverName: "x",
 			}),
@@ -30,6 +31,7 @@ describe("v1 client decoders", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 		expect(decodeDeviceIdentity({ id: ID, label: "phone" })).toStrictEqual({

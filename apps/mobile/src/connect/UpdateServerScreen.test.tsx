@@ -17,6 +17,7 @@ function props(
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 		appApiVersion: 2,

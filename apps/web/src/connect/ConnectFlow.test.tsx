@@ -63,6 +63,7 @@ function connection(
 		"quick-add",
 		"task-detail",
 		"projects",
+		"upcoming",
 	],
 	limitedAccepted = false,
 ): ConnectionView {
@@ -591,6 +592,7 @@ test("REQ-010 AC-35 desktop: an old server shows the update screen and continue 
 						"quick-add",
 						"task-detail",
 						"projects",
+						"upcoming",
 					]),
 				),
 			],
@@ -621,6 +623,7 @@ test("REQ-010 AC-35 desktop: Continue while Check again is pending does not supe
 					"quick-add",
 					"task-detail",
 					"projects",
+					"upcoming",
 				]),
 			),
 		),
@@ -634,7 +637,7 @@ test.each<[string, ConnectionView, boolean]>([
 	[
 		"compatible",
 		connection(
-			["connect", "today", "quick-add", "task-detail", "projects"],
+			["connect", "today", "quick-add", "task-detail", "projects", "upcoming"],
 			true,
 		),
 		false,
