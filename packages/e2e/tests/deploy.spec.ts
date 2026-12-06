@@ -274,6 +274,7 @@ test("REQ-011 AC-37 REQ-011 AC-39 starts the server and Postgres from the compos
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 

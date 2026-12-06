@@ -82,7 +82,14 @@ async function expectHealthy(baseUrl: string): Promise<void> {
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
 		apiVersion: 1,
-		capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+		capabilities: [
+			"connect",
+			"today",
+			"quick-add",
+			"task-detail",
+			"projects",
+			"upcoming",
+		],
 	});
 }
 

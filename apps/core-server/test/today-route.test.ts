@@ -376,6 +376,7 @@ describe("GET /today", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 		const today = await get(target, todayUrl("2026-11-29", "UTC"));

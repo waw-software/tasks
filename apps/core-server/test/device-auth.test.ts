@@ -290,6 +290,7 @@ describe("device auth", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 		expect((await getCurrent(target)).statusCode).toBe(401);

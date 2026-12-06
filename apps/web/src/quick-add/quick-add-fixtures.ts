@@ -70,7 +70,14 @@ export const homeChoice: ProjectChoice = {
 };
 
 const projectShown = shownKinds((name) =>
-	["connect", "today", "quick-add", "task-detail", "projects"].includes(name),
+	[
+		"connect",
+		"today",
+		"quick-add",
+		"task-detail",
+		"projects",
+		"upcoming",
+	].includes(name),
 );
 
 export const projectFixture: QuickAddFixture = {

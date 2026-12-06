@@ -516,7 +516,14 @@ function stubDesktopBridge() {
 		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
 		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
 		probe: vi.fn(async () =>
-			desktopView(["connect", "today", "quick-add", "task-detail", "projects"]),
+			desktopView([
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			]),
 		),
 	} satisfies DesktopBridge["connect"];
 	vi.stubGlobal("wawDesktop", { connect });
@@ -551,14 +558,28 @@ test("REQ-010 AC-34 App: a desktop preload whose tasks lack the quick-add calls 
 	vi.stubGlobal("fetch", fetch);
 	const connect = {
 		load: vi.fn(async () =>
-			desktopView(["connect", "today", "quick-add", "task-detail", "projects"]),
+			desktopView([
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			]),
 		),
 		submit: vi.fn(async () => desktopView([])),
 		recheck: vi.fn(async () => desktopView([])),
 		acknowledgeLimited: vi.fn(async () => desktopView([], true)),
 		signOut: vi.fn(async () => ({ ok: true, value: null }) as const),
 		probe: vi.fn(async () =>
-			desktopView(["connect", "today", "quick-add", "task-detail", "projects"]),
+			desktopView([
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			]),
 		),
 	} satisfies DesktopBridge["connect"];
 	const tasks = {

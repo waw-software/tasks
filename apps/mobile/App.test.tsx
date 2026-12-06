@@ -135,6 +135,7 @@ const restored = {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		},
 		persisted: true,

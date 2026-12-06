@@ -299,6 +299,7 @@ describe("manifest", () => {
 			"main.electron",
 			"project-edit.electron",
 			"quick-add-project.electron",
+			"upcoming.electron",
 		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
@@ -403,6 +404,72 @@ describe("manifest", () => {
 			"#/gallery/delete-project",
 			"#/gallery/edit-label",
 			"#/gallery/quick-add-project",
+		]) {
+			expect(
+				needsGalleryBuild([
+					{
+						id: "x.web-390",
+						surface: "web",
+						route: `/${hash}`,
+						viewport: { width: 390, height: 844 },
+						readyHeading: "H",
+						mockup: null,
+					},
+				]),
+				hash,
+			).toBe(true);
+		}
+	});
+
+	it("REQ-004 every M9 id is in the manifest with its mockup path or null, and every M9 gallery hash needs a gallery build", () => {
+		const shots = "docs/design/screens/";
+		const w390 = { width: 390, height: 844 };
+		const w1440 = { width: 1440, height: 900 };
+		const web = (
+			id: string,
+			viewport: { width: number; height: number },
+			readyHeading: string,
+			mockup: string | null,
+		): Screen => ({
+			id,
+			surface: "web",
+			route: `/#/gallery/${id.split(".")[0]}`,
+			viewport,
+			readyHeading,
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const expected: readonly Screen[] = [
+			web("upcoming.web-1440", w1440, "WAW Tasks", "desktop/Upcoming.png"),
+			{
+				id: "upcoming.electron",
+				surface: "electron",
+				hash: "#/gallery/upcoming",
+				readyHeading: "WAW Tasks",
+				mockup: `${shots}desktop/Upcoming.png`,
+			},
+			web("upcoming.web-390", w390, "WAW Tasks", "mobile/Upcoming.png"),
+			web("upcoming-later.web-1440", w1440, "WAW Tasks", null),
+			web("quick-add-day.web-1440", w1440, "New task", null),
+			{
+				id: "upcoming.ios",
+				surface: "ios",
+				mockup: `${shots}mobile/Upcoming.png`,
+			},
+			{ id: "quick-add-day.ios", surface: "ios", mockup: null },
+		];
+		for (const entry of expected) {
+			expect(
+				realScreens.find((s) => s.id === entry.id),
+				entry.id,
+			).toStrictEqual(entry);
+			expect(needsGalleryBuild([entry]), entry.id).toBe(
+				entry.surface !== "ios",
+			);
+		}
+		for (const hash of [
+			"#/gallery/upcoming",
+			"#/gallery/upcoming-later",
+			"#/gallery/quick-add-day",
 		]) {
 			expect(
 				needsGalleryBuild([
@@ -541,8 +608,15 @@ describe("manifest", () => {
 			"quick-add-project.web-1440",
 			"quick-add-project.electron",
 			"quick-add-project.ios",
+			"upcoming.web-1440",
+			"upcoming.electron",
+			"upcoming.web-390",
+			"upcoming-later.web-1440",
+			"quick-add-day.web-1440",
+			"upcoming.ios",
+			"quick-add-day.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(119);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(126);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -609,6 +683,10 @@ describe("manifest", () => {
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
 			{ width: 1440, height: 900 },
 		]);
 		const pages = realScreens.flatMap((s) => {
@@ -738,6 +816,11 @@ describe("manifest", () => {
 				"New task",
 			],
 			["quick-add-project.electron", "#/gallery/quick-add-project", "New task"],
+			["upcoming.web-1440", "/#/gallery/upcoming", "WAW Tasks"],
+			["upcoming.electron", "#/gallery/upcoming", "WAW Tasks"],
+			["upcoming.web-390", "/#/gallery/upcoming", "WAW Tasks"],
+			["upcoming-later.web-1440", "/#/gallery/upcoming-later", "WAW Tasks"],
+			["quick-add-day.web-1440", "/#/gallery/quick-add-day", "New task"],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -813,6 +896,10 @@ describe("manifest", () => {
 				"docs/design/screens/desktop/QuickAdd.png",
 			],
 			["quick-add-project.ios", "docs/design/screens/mobile/QuickAdd.png"],
+			["upcoming.web-1440", "docs/design/screens/desktop/Upcoming.png"],
+			["upcoming.electron", "docs/design/screens/desktop/Upcoming.png"],
+			["upcoming.web-390", "docs/design/screens/mobile/Upcoming.png"],
+			["upcoming.ios", "docs/design/screens/mobile/Upcoming.png"],
 		]);
 	});
 });

@@ -27,7 +27,14 @@ test("REQ-001 AC-01 REQ-010 AC-36 serves GET /health over HTTP", async ({
 	expect(response.headers()["content-type"]).toContain("application/json");
 	expect(await response.json()).toEqual({
 		apiVersion: 1,
-		capabilities: ["connect", "today", "quick-add", "task-detail", "projects"],
+		capabilities: [
+			"connect",
+			"today",
+			"quick-add",
+			"task-detail",
+			"projects",
+			"upcoming",
+		],
 	});
 });
 
@@ -120,6 +127,7 @@ test.describe("on a claimed server", () => {
 				"quick-add",
 				"task-detail",
 				"projects",
+				"upcoming",
 			],
 		});
 	});

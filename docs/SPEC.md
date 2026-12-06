@@ -237,6 +237,17 @@ The data model and the delete cascade are in [ADR 0009](decisions/0009-projects-
 - `GET /sections` pages by `after` and `limit`; its reply's `next` is the last id of the page when a further section exists, and null otherwise.
 - A project change by a second concurrent write (a task PATCH, complete or uncomplete that touches the project) is a 409 `{ "error": "conflict" }`.
 
+### 5.8 Upcoming (Decided, M9)
+
+The server lists the capability `upcoming` in `GET /health`; a server without it is too old for a current client, which names "Upcoming" on its update screen.
+
+- Q1: weeks run Monday to Sunday on every client; the first page is the week containing tomorrow. Days before tomorrow are dimmed with no tasks and no "Nothing planned"; today's and overdue tasks stay in Today. "This week" returns to the first page and "Previous week" is disabled there (no past weeks). Paging forward is unlimited; in the last partial week before 9999-12-31 the days past the range are disabled.
+- Q2: only real rows are listed; a recurring task shows once, on its due date, with its recurrence text.
+- Q3: on web and desktop, from 700 px with a pointer, a card is dragged to another day (PATCH `dueDate`, the time kept, the recurring snap rule; the optimistic move is reverted on an error). There is no drag on iOS or under 700 px; the date picker in the detail is the alternative, also for the keyboard.
+- Q4: every row and card has a checkbox; a checked task stays struck through until a reload or a week change (unchecking undoes it). Completed tasks are not listed on a fresh load; a recurring task's new row appears on its date after the reply.
+- Q5: a column's "Add task" opens quick add with that day as the due date (the date chip shows in "Understood as"); a date the user types or picks (the manual date button) wins over the day's default. On mobile the add button pre-sets the pressed day (by default the first shown day). The task is saved to Inbox unless it has a `#project`.
+- Q6: on mobile the list shows the strip's seven days; tapping a day scrolls to it and presses it, and scrolling moves the pressed day. A swipe pages the weeks, and so do the accessible "Previous week" and "Next week" buttons. There are no markers. The month label is that of the week's first day, or "Nov – Dec" across two months.
+
 ## 6. API sketch (Proposed)
 
 REST, JSON, token in the `Authorization` header. The task, project, section, Inbox and label routes also accept the browser session cookie ([ADR 0006](decisions/0006-web-session-on-task-routes.md), [ADR 0009](decisions/0009-projects-sections-soft-delete.md)).
@@ -263,6 +274,7 @@ REST, JSON, token in the `Authorization` header. The task, project, section, Inb
   - `POST /sections` takes `{ projectId, name }`, 409 `too_many_sections` for the 201st in a project and `name_taken`.
   - `PATCH /sections/:id` takes `{ name }`. `DELETE /sections/:id` deletes the section and its tasks softly and answers 204.
 - Task keys (M8): `POST /tasks` also takes `projectId` and `sectionId` (a section needs its project; a subtask takes neither and copies its parent's). `PATCH /tasks/:id` takes `projectId` (null moves the task to Inbox) and `sectionId`, and moves the task's subtasks with it. A project change that meets a concurrent one is a 409 `conflict`.
+- `GET /upcoming?from=<YYYY-MM-DD>&days=<1..7>` (M9, additive within apiVersion 1; capability `upcoming`) returns, for each of the `days` days from `from`, the open top-level visible tasks due that day, at most 200 listed per day with the full count of the day. It accepts the device token or the browser session cookie, like `/today`. The reply is `{ from, days: [{ date, tasks, count }] }` with every requested day in order, empty days included. A `days` outside 1 to 7 or a malformed `from` is Fastify's validation 400; an impossible calendar date, or a range that ends past 9999-12-31, is a 400 `{ "error": "invalid_query" }`.
 - Labels:
   - `GET|POST /labels` come in M7: `GET` lists labels with their number of open tasks, sorted ignoring case; `POST` takes `{ name }` and answers 201 for a new label, 200 with the existing label (first spelling) for a name that exists ignoring case, 409 `too_many_labels` for the 501st.
   - From M8 `GET /labels` also carries `tasks`, the number of live tasks with the label, completed ones and those of archived projects included. `PATCH /labels/:id` takes `name` and `color`, at least one; 409 `name_taken`. `DELETE /labels/:id` deletes the label for good and answers 204. A missing label is a 404.
