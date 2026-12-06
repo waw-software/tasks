@@ -23,7 +23,7 @@ import {
 	type TodayClock,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
 	TextInput as NativeTextInput,
 	Pressable,
@@ -38,7 +38,7 @@ import { Button } from "../ui/Button";
 import { GroupHeader } from "../ui/GroupHeader";
 import { TabBarIcon } from "../ui/TabBarIcons";
 import { TaskRow } from "../ui/TaskRow";
-import { ChipSheet } from "./ChipSheet";
+import { ChipSheet, type ChipSheetControls } from "./ChipSheet";
 
 export type SearchScreenProps = {
 	store: SearchStore;
@@ -48,6 +48,17 @@ export type SearchScreenProps = {
 	onOpenTask?: (id: string) => void;
 	/** The editor of a saved filter is P9: the button shows only when this is given. */
 	onSaveAsFilter?: () => void;
+	controls?: { current: SearchControls | null };
+};
+
+export type SearchControls = {
+	type(text: string): void;
+	tapChip(kind: ChipKind): boolean;
+	pick(label: string): boolean;
+	sheetLine(): string;
+	stateLine(): string;
+	saveAsFilter(): boolean;
+	openFirst(): boolean;
 };
 
 const CHIP_KINDS: readonly ChipKind[] = ["project", "priority", "label", "due"];
@@ -71,6 +82,8 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 	const [openChip, setOpenChip] = useState<ChipKind | null>(null);
 	const today = localToday(p.clock.now(), p.clock.timeZone());
 	const retry = { label: RETRY, onPress: () => void p.store.refresh() };
+	const sheetControls = useRef<ChipSheetControls | null>(null);
+	const showsSave = isActiveDraft(snapshot.draft) && p.onSaveAsFilter;
 
 	const names = {
 		project(id: string): string | null {
@@ -109,6 +122,73 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 		}
 	}
 
+	function onChangeText(text: string): void {
+		p.store.setText(text);
+	}
+
+	function onChip(kind: ChipKind): void {
+		setOpenChip(kind);
+	}
+
+	function openTask(id: string): void {
+		p.onOpenTask?.(id);
+	}
+
+	const latest = useRef({ snapshot, openChip, names, showsSave });
+	latest.current = { snapshot, openChip, names, showsSave };
+	const handlers = useRef({ onChangeText, onChip, p });
+	handlers.current = { onChangeText, onChip, p };
+	if (p.controls) {
+		p.controls.current = {
+			type: (text) => handlers.current.onChangeText(text),
+			tapChip: (kind) => {
+				handlers.current.onChip(kind);
+				return true;
+			},
+			pick: (label) => sheetControls.current?.pick(label) ?? false,
+			sheetLine: () => {
+				const s = sheetControls.current?.state() ?? null;
+				return `sheet=${s?.sheet ?? "none"} ticked=${s?.ticked ?? "none"} first=${s?.first ?? "none"}`;
+			},
+			stateLine: () => {
+				const { snapshot: snap, names: n } = latest.current;
+				const chips = CHIP_KINDS.map((k) => chipText(k, snap.draft, n)).join(
+					"|",
+				);
+				const counts =
+					snap.status === "ready"
+						? `open=${snap.openCount} completed=${snap.completedCount}`
+						: "open=- completed=-";
+				return `chips=${chips} ${counts}`;
+			},
+			saveAsFilter: () => {
+				if (!latest.current.showsSave) return false;
+				handlers.current.p.onSaveAsFilter?.();
+				return true;
+			},
+			openFirst: () => {
+				const { snapshot: snap } = latest.current;
+				const open =
+					snap.status === "ready"
+						? snap.open
+						: snap.status === "loading"
+							? (snap.previous?.open ?? [])
+							: [];
+				const first = open[0];
+				if (first === undefined || handlers.current.p.onOpenTask === undefined)
+					return false;
+				handlers.current.p.onOpenTask(first.task.id);
+				return true;
+			},
+		};
+	}
+	useEffect(() => {
+		const holder = handlers.current.p.controls;
+		return () => {
+			if (holder) holder.current = null;
+		};
+	}, []);
+
 	function renderRow(row: SearchRow, completed: boolean) {
 		const { task } = row;
 		const done =
@@ -135,7 +215,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 					? { project: { name: task.project.name, color: task.project.color } }
 					: {})}
 				{...(p.onOpenTask !== undefined
-					? { onOpen: () => p.onOpenTask?.(task.id) }
+					? { onOpen: () => openTask(task.id) }
 					: {})}
 			/>
 		);
@@ -206,7 +286,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 				<TabBarIcon icon="search" color={theme.color.muted} />
 				<NativeTextInput
 					value={snapshot.draft.text}
-					onChangeText={p.store.setText}
+					onChangeText={onChangeText}
 					placeholder="Search"
 					placeholderTextColor={theme.color.muted}
 					accessibilityLabel="Search tasks"
@@ -228,7 +308,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 							key={kind}
 							accessibilityRole="button"
 							accessibilityLabel={chipText(kind, snapshot.draft, names)}
-							onPress={() => setOpenChip(kind)}
+							onPress={() => onChip(kind)}
 							style={[styles.chip, set && styles.chipSet]}
 						>
 							<Text style={[styles.chipText, set && styles.chipTextSet]}>
@@ -258,6 +338,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 				labels={p.labels}
 				onChoose={choose}
 				onClose={() => setOpenChip(null)}
+				controls={sheetControls}
 			/>
 		</View>
 	);
