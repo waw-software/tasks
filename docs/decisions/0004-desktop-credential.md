@@ -99,7 +99,8 @@ exactly the six connect calls, the five task calls, `upcoming.week`, `pairing.is
 `onQuickAddRequest`, the seven `taskDetail` calls, the fourteen `projects` calls and the five
 `filters` calls.
 `apps/desktop/src/main/tasks-ipc.test.ts` checks which senders and inputs the task channels accept,
-and `apps/desktop/src/main/upcoming-ipc.test.ts` those of the Upcoming channel.
+`apps/desktop/src/main/upcoming-ipc.test.ts` those of the Upcoming channel, and
+`apps/desktop/src/main/filters-ipc.test.ts` those of the filters channels.
 
 A second one-time host check, on Electron 44 on macOS, whose script is not committed either, passed
 for the bridge's shape and a first load on a fresh profile, a refused malformed call, no bridge in

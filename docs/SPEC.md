@@ -126,7 +126,7 @@ Tables (the set is Decided; column names are Proposed, except those marked Decid
 | `labels` | id, name (unique ignoring case), color (green, blue, amber or violet) |
 | `task_labels` | task_id, label_id |
 | `reminders` | id, task_id, kind (at time, minutes before, days before, absolute), value |
-| `filters` | id, name, conditions (JSON) |
+| `filters` | id, name (unique ignoring case), conditions (JSON object, [ADR 0010](decisions/0010-saved-filter-conditions.md)), created_at, updated_at. Decided |
 | `changes` | sequence, entity, entity_id, operation, payload, created_at. The log clients sync from |
 
 Every synced row also needs `updated_at` and a soft-delete marker. (Proposed) Tasks have had `deleted_at` since M7.
@@ -158,7 +158,6 @@ The confirmed behaviour is in [requirements](requirements.md). What remains here
 Proposed:
 
 - Store recurrence as an RRULE subset: daily, weekly on given weekdays, monthly on a day, yearly, every N.
-- Completed tasks stay searchable and appear in a "Completed" group.
 
 Decided (M7):
 
@@ -248,6 +247,23 @@ The server lists the capability `upcoming` in `GET /health`; a server without it
 - Q5: a column's "Add task" opens quick add with that day as the due date (the date chip shows in "Understood as"); a date the user types or picks (the manual date button) wins over the day's default. On mobile the add button pre-sets the pressed day (by default the first shown day). The task is saved to Inbox unless it has a `#project`.
 - Q6: on mobile the list shows the strip's seven days; tapping a day scrolls to it and presses it, and scrolling moves the pressed day. A swipe pages the weeks, and so do the accessible "Previous week" and "Next week" buttons. There are no markers. The month label is that of the week's first day, or "Nov – Dec" across two months.
 
+### 5.9 Search and filters (Decided, M10)
+
+The server lists the capability `filters` in `GET /health`; a server without it is too old for a current client, which names "Search and filters" on its update screen. Without it a client shows no Search, no filters and sends no search or filter request. The stored conditions are in [ADR 0010](decisions/0010-saved-filter-conditions.md).
+
+- Q1: text matches the title or the description of a top-level task, or the title of one of its live subtasks (the parent is listed, not the subtask). It is a substring match, trimmed, ignoring case and accents ("cafe" finds "Café"); one character is enough. Several words must all appear, each anywhere in that set, in any order. `%`, `_` and `\` match themselves.
+- Accents are folded by Unicode decomposition with the combining marks removed: letters without a decomposition (ø, ł, ß, æ, đ) are not folded. The database must use the UTF8 encoding; on another encoding a search answers 500.
+- Q2: five kinds, one value each, all of them must match: text; project (Inbox, or one live project, only its own tasks, not its sub-projects'); label (one label); priority (P1, "P1 or P2", "P1 to P3", P4 only); due (Today, Overdue, This week, No date). This week runs from today to the Sunday that ends the week holding tomorrow, without overdue tasks. There is no "Next 7 days", no OR within a kind and no date range.
+- Q3: a chip opens its picker (a sheet on iOS and under 700 px, a popover from 700 px); its first option "Any" clears the chip, the chosen value is ticked, a set chip reads "<Kind>: <value>", and the results update on every change.
+- Q4: results appear once the text has a non-space character or a chip is set, 250 ms after the last keystroke. With nothing set the screen shows "Type to search your tasks, or pick a condition."; without a match "No tasks match.", and the "Save as filter" card is offered whenever a search is active. On mobile the Search tab keeps its text and chips until the app restarts.
+- Q5: a filter opens its own view: its name as the title, "N tasks" (open), the open matches, a collapsed "N completed · Show" and a checkbox on each row (a checked row stays struck through until a reload); a title opens the task. The pencil opens "Edit filter" (a screen on iOS and under 700 px, the right panel from 700 px) with the name, the conditions, the live count and Save. "Add task" there opens plain quick add. The web URL is `#/filter/<id>`.
+- Q6: a filter name is 1 to 120 characters without control characters, unique ignoring case ("A filter with this name exists"); a server holds at most 200 filters. Saving needs at least one condition; "Save as filter" fills the name with the search text. Filters are listed in creation order, with no colour, favourite or reorder.
+- Q7: a filter stores ids, so a rename follows. A condition on a deleted project or label matches no task and reads "Deleted project" or "Deleted label"; an archived project reads "Archived project" and matches no task until it is unarchived. The delete and archive confirms do not mention filters.
+- Q8: from 700 px a "Search" row sits in the sidebar under Upcoming (no count) and a Search field in the Today header (Enter opens Search with that text); "/" focuses Search on web and desktop when no field has focus. Edit label gains "Show tasks", which opens Search with that label set. The web URL is `#/search`; the text and chips are not in the URL.
+- Q9: open matches are listed in the Today order (due date, time, priority, creation), at most 500 with the full count; completed tasks stay searchable and are listed newest first under "Completed", at most 200 with the full count, expanded in Search and collapsed in a filter view. The editor preview shows the first 3 open matches, then "and N more", under "Matches now · N tasks". Counts are of open tasks only.
+- Q10: the bot note in the filter editor shows only when the server lists `mcp`.
+- Q11: a filter whose conditions hold a key or value this client does not know is shown read-only ("This filter was made by a newer version of the app. Edit it on a newer app."); the server keeps such conditions, matches no task with them when it does not know them itself, and refuses a change of them.
+
 ## 6. API sketch (Proposed)
 
 REST, JSON, token in the `Authorization` header. The task, project, section, Inbox and label routes also accept the browser session cookie ([ADR 0006](decisions/0006-web-session-on-task-routes.md), [ADR 0009](decisions/0009-projects-sections-soft-delete.md)).
@@ -278,7 +294,8 @@ REST, JSON, token in the `Authorization` header. The task, project, section, Inb
 - Labels:
   - `GET|POST /labels` come in M7: `GET` lists labels with their number of open tasks, sorted ignoring case; `POST` takes `{ name }` and answers 201 for a new label, 200 with the existing label (first spelling) for a name that exists ignoring case, 409 `too_many_labels` for the 501st.
   - From M8 `GET /labels` also carries `tasks`, the number of live tasks with the label, completed ones and those of archived projects included. `PATCH /labels/:id` takes `name` and `color`, at least one; 409 `name_taken`. `DELETE /labels/:id` deletes the label for good and answers 204. A missing label is a 404.
-- `GET|POST /filters`, `PATCH|DELETE /filters/:id`, `GET /filters/:id/tasks`
+- `POST /search` (M10, additive within apiVersion 1; capability `filters`) takes exactly `{ conditions, date, preview? }` and answers `{ open, completed }`, each `{ tasks, count }`: at most 500 open tasks and 200 completed ones with their full counts, or with `preview: true` at most 3 open tasks and `completed: null`. `conditions` is an object with at most the keys `text` (1 to 200 code points after trimming, no control characters), `project` (`"inbox"` or a project id), `label` (a label id), `priority` (`p1`, `p1-p2`, `p1-p3`, `p4`) and `due` (`today`, `overdue`, `this-week`, `no-date`); an empty object lists every visible top-level task. `date` is the client's local today, a real date from 0001-01-01 to 9999-12-31. An unknown key in the body or the conditions, or a value outside these, is a 400 `{ "error": "invalid_conditions" }`; a bad `date` a 400 `invalid_query`; a body over 8192 bytes a 413; a `text/plain` body a 415. It accepts the device token or the browser session cookie, like the task routes.
+- Filters (M10, capability `filters`): `GET /filters?date=<YYYY-MM-DD>` lists the filters in creation order with `count`, the open matches on that date. `POST /filters` takes exactly `{ name, conditions }` and answers 201; `PATCH /filters/:id` takes `name` and `conditions`, at least one, and `conditions` replaces the whole object. The conditions follow `POST /search`, and at least one is set (400 `empty_conditions`). 409 `name_taken` for a name that exists ignoring case, 409 `too_many_filters` for the 201st, 409 `conflict` for a change of conditions that this server cannot read. `GET /filters/:id/tasks?date=<YYYY-MM-DD>` answers `{ filter, open, completed }` with the limits of `POST /search`. A filter in a reply carries `id`, `name`, `conditions` as stored, `createdAt`, and `project` (`{ state: "live" | "archived", id, name, color }`, `{ state: "deleted", id }` or null) and `label` (`{ state: "live", id, name, color }`, `{ state: "deleted", id }` or null). A missing filter is a 404.
 - `POST /parse` with `{ text, date }` (no other keys; `date` is the client's local today) returns the structured result of a quick-add string, so every client parses the same way: `text`, `title`, `dueDate`, `dueTime`, `recurrence` (`rule`, `text`), `priority`, `project`, `labels`, and `tokens` (`kind`, `start`, `end` as UTF-16 offsets into `text`). `text` is 1 to 1000 code points without control characters or lone surrogates and `date` a real calendar date; a body over 8192 bytes is a 413, a non-JSON body a 415, and every other refusal a 400 in Fastify's validation shape. It writes nothing.
 - `POST /tokens` creates a device or bot token
 
