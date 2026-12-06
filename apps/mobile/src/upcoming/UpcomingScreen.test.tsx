@@ -692,3 +692,90 @@ test("REQ-010 AC-34 the dev actions complete and open the first task and page th
 	});
 	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-23", days: 7 });
 });
+
+type ScrollingList = {
+	props: {
+		sections: { date: string }[];
+		onLayout?: (event: unknown) => void;
+		onScrollBeginDrag?: () => void;
+		onMomentumScrollEnd?: () => void;
+	};
+	_wrapperListRef: {
+		_onViewableItemsChanged(info: {
+			viewableItems: unknown[];
+			changed: unknown[];
+		}): void;
+	};
+};
+
+test("REQ-004 AC-18 a tapped late day stays pressed while the list scrolls to it", async () => {
+	jest
+		.spyOn(SectionList.prototype, "scrollToLocation")
+		.mockImplementation(() => {});
+	const captured = captureList();
+	const list = () => captured() as unknown as ScrollingList;
+	await mount(fakes());
+	// The flat index of a day's header: Monday's is 0, Tuesday's 4 (Monday has 2 rows and a footer).
+	const HEADER = [0, 4];
+	const firstVisible = async (index: number) => {
+		const section = list().props.sections[index];
+		await act(async () => {
+			list()._wrapperListRef._onViewableItemsChanged({
+				viewableItems: [
+					{ item: section, index: HEADER[index], key: "x", isViewable: true },
+				],
+				changed: [],
+			});
+		});
+	};
+	const thursday = () =>
+		screen.getByRole("button", { name: "Thursday 26 November" });
+
+	await fireEvent.press(thursday());
+	// The scroll has not reached Thursday: the list still reports Monday first.
+	await firstVisible(0);
+
+	expect(thursday()).toBeSelected();
+
+	await act(async () => {
+		list().props.onScrollBeginDrag?.();
+	});
+	await firstVisible(0);
+
+	expect(
+		screen.getByRole("button", { name: "Monday 23 November" }),
+	).toBeSelected();
+
+	// A tap holds the report only until its scroll ends.
+	await fireEvent.press(thursday());
+	await firstVisible(1);
+
+	expect(thursday()).toBeSelected();
+
+	await act(async () => {
+		list().props.onMomentumScrollEnd?.();
+	});
+	await firstVisible(1);
+
+	expect(
+		screen.getByRole("button", { name: "Tuesday 24 November" }),
+	).toBeSelected();
+});
+
+test("REQ-004 AC-18 the list has a footer spacer as tall as the list", async () => {
+	const captured = captureList();
+	const list = () => captured() as unknown as ScrollingList;
+	await mount(fakes());
+
+	expect(screen.queryByTestId("upcoming-footer")).toBeNull();
+
+	await act(async () => {
+		list().props.onLayout?.({
+			nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 520 } },
+		});
+	});
+
+	expect(
+		StyleSheet.flatten(screen.getByTestId("upcoming-footer").props.style),
+	).toMatchObject({ height: 520 });
+});
