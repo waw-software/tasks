@@ -165,7 +165,7 @@ function labelsOf(
 	const month =
 		firstMonth === lastMonth && !spansYears
 			? `${MONTH_NAMES[firstMonth]}${endYear}`
-			: `${MONTHS[firstMonth]}${showYear ? ` ${firstYear}` : ""} – ${MONTHS[lastMonth]}${endYear}`;
+			: `${MONTHS[firstMonth]}${startYear} – ${MONTHS[lastMonth]}${endYear}`;
 	return { range, month };
 }
 
