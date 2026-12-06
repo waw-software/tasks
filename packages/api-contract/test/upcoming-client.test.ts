@@ -367,7 +367,7 @@ describe("upcoming decoder", () => {
 	it("REQ-004 the worst-case reply (7 × 200 tasks of 10,240 B built from 4-byte names) is under TODAY_MAX_REPLY_BYTES and decodes", async () => {
 		const glyph = "\u{1D49C}";
 		const stamp = "2026-11-20T09:00:00.000Z";
-		const worstTask = (index: number, date: string) => ({
+		const bareTask = (index: number, date: string) => ({
 			id: id(index),
 			title: glyph.repeat(500),
 			priority: 4,
@@ -386,6 +386,14 @@ describe("upcoming decoder", () => {
 			project: { id: id(1), name: glyph.repeat(120), color: "violet" },
 			sectionId: id(9),
 		});
+		// Pad every task to exactly 10,240 B with an added key the decoder ignores:
+		// `,"pad":""` is 9 bytes, ids and dates are fixed-width, so one length fits all.
+		const padLength =
+			10_240 - utf8Bytes(JSON.stringify(bareTask(0, "2026-11-23"))) - 9;
+		const worstTask = (index: number, date: string) => ({
+			...bareTask(index, date),
+			pad: "x".repeat(padLength),
+		});
 		const worst = {
 			from: "2026-11-23",
 			days: DATES.map((date, day) => ({
@@ -401,10 +409,11 @@ describe("upcoming decoder", () => {
 		const size = utf8Bytes(json);
 		const decoded = decodeUpcoming(worst, QUERY);
 
-		expect(
-			utf8Bytes(JSON.stringify(worstTask(0, "2026-11-23"))),
-		).toBeLessThanOrEqual(10_240);
-		expect(size).toBeGreaterThan(13_000_000);
+		expect(utf8Bytes(JSON.stringify(worstTask(0, "2026-11-23")))).toBe(10_240);
+		expect(utf8Bytes(JSON.stringify(worstTask(6_199, "2026-11-29")))).toBe(
+			10_240,
+		);
+		expect(size).toBeGreaterThan(14_300_000);
 		expect(size).toBeLessThan(TODAY_MAX_REPLY_BYTES);
 		const fetched = await fetchUpcoming(
 			answering(streamedReply(200, split(utf8Encode(json), 65_536))),
