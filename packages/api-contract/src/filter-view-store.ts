@@ -38,12 +38,21 @@ export type FilterViewStore = {
 	dispose(): void;
 };
 
-type Data = {
+/** The last successful read, as the server sent it. */
+type Base = {
 	filter: FilterView;
-	open: SearchRow[];
+	open: TaskView[];
 	openCount: number;
-	completed: SearchRow[];
+	completed: TaskView[];
 	completedCount: number;
+};
+
+/** One toggle, applied to the rows until a read replaces it or it fails. */
+type Entry = {
+	completed: boolean;
+	state: "sending" | "confirmed";
+	/** What a failed toggle goes back to; a later read makes it stale. */
+	previous?: Entry | undefined;
 };
 
 /** A rejection or a throw of the port is "unreachable"; the error is dropped. */
@@ -64,7 +73,7 @@ export function createFilterViewStore(
 	options: { onUnauthorized?: () => void } = {},
 ): FilterViewStore {
 	const listeners = new Set<() => void>();
-	let data: Data | null = null;
+	let base: Base | null = null;
 	let gone = false;
 	let error: ConnectError | null = null;
 	let failure: null | "toggle" = null;
@@ -74,19 +83,40 @@ export function createFilterViewStore(
 	let disposed = false;
 	let lastDate: string | null = null;
 	let cancelTimer: (() => void) | null = null;
-	// The toggles still sending: the value each one asked for.
-	const writes = new Map<string, boolean>();
+	const entries = new Map<string, Entry>();
 	let snapshot: FilterViewSnapshot = { status: "loading" };
 
+	/** The rows and counts shown: the last read with every toggle that has not failed. */
 	function build(): FilterViewSnapshot {
-		if (data !== null) {
+		if (base !== null) {
+			const current = base;
+			let openCount = current.openCount;
+			let completedCount = current.completedCount;
+			const rowOf = (task: TaskView, baseChecked: boolean): SearchRow => {
+				const entry = entries.get(task.id);
+				if (entry === undefined) {
+					return { task, checked: baseChecked, pending: false };
+				}
+				if (entry.completed !== baseChecked) {
+					const step = entry.completed ? 1 : -1;
+					openCount = Math.max(0, openCount - step);
+					completedCount = Math.max(0, completedCount + step);
+				}
+				return {
+					task,
+					checked: entry.completed,
+					pending: entry.state === "sending",
+				};
+			};
+			const open = current.open.map((task) => rowOf(task, false));
+			const completed = current.completed.map((task) => rowOf(task, true));
 			return {
 				status: "ready",
-				filter: data.filter,
-				open: data.open,
-				openCount: data.openCount,
-				completed: data.completed,
-				completedCount: data.completedCount,
+				filter: current.filter,
+				open,
+				openCount,
+				completed,
+				completedCount,
 				failure,
 			};
 		}
@@ -125,8 +155,8 @@ export function createFilterViewStore(
 		terminal = true;
 		epoch += 1;
 		stopTimer();
-		writes.clear();
-		data = null;
+		entries.clear();
+		base = null;
 		gone = false;
 		error = "unauthorized";
 		publish();
@@ -135,15 +165,6 @@ export function createFilterViewStore(
 		} catch {
 			// A callback that throws must not break the store.
 		}
-	}
-
-	function rowsOf(tasks: TaskView[], checked: boolean): SearchRow[] {
-		return tasks.map((task) => {
-			const write = writes.get(task.id);
-			return write === undefined
-				? { task, checked, pending: false }
-				: { task, checked: write, pending: true };
-		});
 	}
 
 	async function read(): Promise<void> {
@@ -163,13 +184,18 @@ export function createFilterViewStore(
 		if (seq !== readSeq) return;
 		if (result.ok) {
 			const view = result.value;
-			data = {
+			base = {
 				filter: view.filter,
-				open: rowsOf(view.open.tasks, false),
+				open: view.open.tasks,
 				openCount: view.open.count,
-				completed: rowsOf(view.completed.tasks, true),
+				completed: view.completed.tasks,
 				completedCount: view.completed.count,
 			};
+			// The read is the truth for a confirmed toggle; a sending one stays.
+			for (const [taskId, entry] of [...entries]) {
+				if (entry.state === "confirmed") entries.delete(taskId);
+				else entries.set(taskId, { ...entry, previous: undefined });
+			}
 			gone = false;
 			error = null;
 			failure = null;
@@ -178,15 +204,15 @@ export function createFilterViewStore(
 			return;
 		}
 		if (result.error === "not-found") {
-			data = null;
+			base = null;
 			gone = true;
 			error = null;
 			stopTimer();
-			writes.clear();
+			entries.clear();
 			publish();
 			return;
 		}
-		if (data === null) {
+		if (base === null) {
 			error = result.error;
 		} else {
 			failure = "toggle";
@@ -198,48 +224,28 @@ export function createFilterViewStore(
 		return read();
 	}
 
-	function setRow(
-		list: SearchRow[],
-		taskId: string,
-		change: Partial<SearchRow>,
-	): SearchRow[] {
-		return list.map((row) =>
-			row.task.id === taskId ? { ...row, ...change } : row,
+	/** Whether the task is checked as shown now, or null when it is not listed. */
+	function checkedNow(current: Base, taskId: string): boolean | null {
+		const entry = entries.get(taskId);
+		if (entry?.state === "sending") return null;
+		const listedOpen = current.open.some((task) => task.id === taskId);
+		const listedCompleted = current.completed.some(
+			(task) => task.id === taskId,
 		);
-	}
-
-	function findRow(current: Data, taskId: string): SearchRow | undefined {
-		return (
-			current.open.find((row) => row.task.id === taskId) ??
-			current.completed.find((row) => row.task.id === taskId)
-		);
-	}
-
-	function shift(current: Data, completed: boolean): Data {
-		const step = completed ? 1 : -1;
-		return {
-			...current,
-			openCount: Math.max(0, current.openCount - step),
-			completedCount: Math.max(0, current.completedCount + step),
-		};
+		if (!listedOpen && !listedCompleted) return null;
+		return entry?.completed ?? listedCompleted;
 	}
 
 	async function toggle(taskId: string, completed: boolean): Promise<void> {
-		if (disposed || terminal || data === null) return;
-		const row = findRow(data, taskId);
-		if (row === undefined || row.pending || row.checked === completed) return;
+		if (disposed || terminal || base === null) return;
+		if (checkedNow(base, taskId) === null) return;
+		if (checkedNow(base, taskId) === completed) return;
 		const startedIn = epoch;
-		const before = row.checked;
-		const moved = shift(data, completed);
-		data = {
-			...moved,
-			open: setRow(moved.open, taskId, { checked: completed, pending: true }),
-			completed: setRow(moved.completed, taskId, {
-				checked: completed,
-				pending: true,
-			}),
-		};
-		writes.set(taskId, completed);
+		entries.set(taskId, {
+			completed,
+			state: "sending",
+			previous: entries.get(taskId),
+		});
 		publish();
 		const date = localToday(clock.now(), clock.timeZone());
 		const result = await settle(() =>
@@ -250,28 +256,14 @@ export function createFilterViewStore(
 			signOut();
 			return;
 		}
-		writes.delete(taskId);
-		if (data === null) return;
+		if (base === null) return;
 		if (result.ok) {
-			data = {
-				...data,
-				open: setRow(data.open, taskId, { pending: false }),
-				completed: setRow(data.completed, taskId, { pending: false }),
-			};
+			entries.set(taskId, { completed, state: "confirmed" });
 			failure = null;
 		} else {
-			const restored = shift(data, before);
-			data = {
-				...restored,
-				open: setRow(restored.open, taskId, {
-					checked: before,
-					pending: false,
-				}),
-				completed: setRow(restored.completed, taskId, {
-					checked: before,
-					pending: false,
-				}),
-			};
+			const previous = entries.get(taskId)?.previous;
+			if (previous === undefined) entries.delete(taskId);
+			else entries.set(taskId, previous);
 			failure = "toggle";
 		}
 		publish();
@@ -301,7 +293,7 @@ export function createFilterViewStore(
 			disposed = true;
 			epoch += 1;
 			stopTimer();
-			writes.clear();
+			entries.clear();
 			listeners.clear();
 		},
 	};

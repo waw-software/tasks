@@ -383,6 +383,80 @@ describe("the filter view store", () => {
 		await flush();
 		expect(ctx.reads).toHaveLength(1);
 	});
+
+	async function refreshedDuringToggle() {
+		const ctx = setup();
+		read(ctx, 0).resolve(ok(reply([A], [])));
+		await flush();
+		const toggled = ctx.store.toggle("a", true);
+		await flush();
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+		const again = ctx.store.refresh();
+		await flush();
+		read(ctx, 1).resolve(ok(reply([A], [])));
+		await again;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: true },
+		]);
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+		return { ctx, toggled };
+	}
+
+	it("REQ-004 a refresh during a pending toggle keeps the counts right when the toggle fails", async () => {
+		const { ctx, toggled } = await refreshedDuringToggle();
+		complete(ctx, 0).resolve({ ok: false, error: "unreachable" });
+		await toggled;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: false, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(1);
+		expect(ready(ctx).completedCount).toBe(0);
+		expect(ready(ctx).failure).toBe("toggle");
+	});
+
+	it("REQ-004 a refresh during a pending toggle keeps the counts right when the toggle succeeds", async () => {
+		const { ctx, toggled } = await refreshedDuringToggle();
+		complete(ctx, 0).resolve({
+			ok: true,
+			value: task("a", { completedAt: "2026-12-06T10:00:00.000Z" }),
+		});
+		await toggled;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+	});
+
+	it("REQ-004 a failed undo keeps the confirmed completion", async () => {
+		const ctx = setup();
+		read(ctx, 0).resolve(ok(reply([A], [])));
+		await flush();
+		const first = ctx.store.toggle("a", true);
+		await flush();
+		complete(ctx, 0).resolve({
+			ok: true,
+			value: task("a", { completedAt: "2026-12-06T10:00:00.000Z" }),
+		});
+		await first;
+		await flush();
+		const undo = ctx.store.toggle("a", false);
+		await flush();
+		complete(ctx, 1).resolve({ ok: false, error: "unreachable" });
+		await undo;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+		expect(ready(ctx).failure).toBe("toggle");
+	});
 });
 
 describe("filter view store bundle", () => {
