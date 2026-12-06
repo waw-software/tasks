@@ -265,11 +265,11 @@ describe("request recorder", () => {
 		}
 	});
 
-	it("records GET /upcoming with its query keys, no headers", async () => {
+	it("records GET /upcoming without its query values or headers", async () => {
 		const up = await upstream();
 		const recorder = await recording(up.url);
 
-		await send(recorder.url, "GET", "/upcoming?from=2026-11-23&to=2026-11-29", {
+		await send(recorder.url, "GET", "/upcoming?from=2026-11-23&days=7", {
 			headers: { authorization: "Bearer TOKEN" },
 		});
 		await json(recorder.url, "GET", "/upcomingx");
@@ -278,7 +278,7 @@ describe("request recorder", () => {
 			{ method: "GET", path: "/upcoming", bodyKeys: null, titleHasAt: null },
 		]);
 		const dump = JSON.stringify(recorder.requests());
-		for (const secret of ["TOKEN", "2026-11-23", "2026-11-29"]) {
+		for (const secret of ["TOKEN", "2026-11-23"]) {
 			expect(dump).not.toContain(secret);
 		}
 	});
