@@ -1194,6 +1194,107 @@ describe("upcoming store", () => {
 		expect(ready(ctx).failure).toBeNull();
 	});
 
+	it("REQ-004 checking a task again before the re-read of its uncheck keeps it checked on screen", async () => {
+		const ctx = await loaded(BASE);
+		const completedA = task("a", "2026-11-23", {
+			completedAt: "2026-11-22T10:00:00.000Z",
+		});
+		const kept = [
+			{ id: "a", checked: true, pending: false },
+			open("b"),
+			open("c"),
+		];
+		const first = ctx.store.toggle("a", true);
+		await acceptComplete(ctx, 0, completedA);
+		await first;
+		await answer(ctx, 1, BASE_NO_A);
+		expect(rows(ctx, "2026-11-23")).toEqual(kept);
+
+		const second = ctx.store.toggle("a", false);
+		await acceptComplete(ctx, 1, task("a", "2026-11-23"));
+		await second;
+		expect(rows(ctx, "2026-11-23")[0]).toEqual({
+			id: "a",
+			checked: false,
+			pending: false,
+		});
+
+		const third = ctx.store.toggle("a", true);
+		expect(ctx.port.completes).toHaveLength(3);
+		await acceptComplete(ctx, 2, completedA);
+		await third;
+		await answer(ctx, 2, BASE);
+		await answer(ctx, 3, BASE_NO_A);
+		expect(rows(ctx, "2026-11-23")).toEqual(kept);
+		expect(ready(ctx).openCount).toBe(5);
+		ctx.store.toggle("a", false);
+		expect(ctx.port.completes).toHaveLength(4);
+	});
+
+	it("REQ-003 a drop on yesterday's Tomorrow while the midnight re-read is pending is refused", async () => {
+		const ctx = await loaded(MOVES, "2026-11-22T22:59:00.000Z");
+		ctx.clock.set("2026-11-22T23:00:00.000Z");
+		ctx.clock.timers[0]?.run();
+		expect(ctx.port.weeks).toHaveLength(2);
+		expect(ready(ctx).days[0]?.day.state).toBe("open");
+		const before = ctx.store.getSnapshot();
+		ctx.store.move("b", "2026-11-23");
+		expect(ctx.port.moves).toHaveLength(0);
+		expect(ctx.store.getSnapshot()).toBe(before);
+		ctx.store.move("b", "2026-11-25");
+		expect(ctx.port.moves).toHaveLength(1);
+		expect(moveCall(ctx, 0).args).toEqual(["b", "2026-11-25", "2026-11-23"]);
+
+		const failed = await loaded(MOVES, "2026-11-22T22:59:00.000Z");
+		failed.clock.set("2026-11-22T23:00:00.000Z");
+		failed.clock.timers[0]?.run();
+		week(failed, 1).resolve(UNREACHABLE);
+		await flush();
+		expect(ready(failed).failure).toBe("toggle");
+		failed.store.move("b", "2026-11-23");
+		expect(failed.port.moves).toHaveLength(0);
+	});
+
+	it("REQ-004 a refresh waiting for writes waits for the read after a newer write", async () => {
+		const ctx = await loaded(BASE);
+		const a = ctx.store.toggle("a", true);
+		const waited = ctx.store.refresh();
+		expect(ctx.port.weeks).toHaveLength(1);
+		let settled = false;
+		void waited.then(() => {
+			settled = true;
+		});
+		await acceptComplete(
+			ctx,
+			0,
+			task("a", "2026-11-23", { completedAt: "2026-11-22T10:00:00.000Z" }),
+		);
+		expect(ctx.port.weeks).toHaveLength(2);
+		const d = ctx.store.toggle("d", true);
+		await answer(ctx, 1, BASE_NO_A);
+		expect(settled).toBe(false);
+
+		await acceptComplete(
+			ctx,
+			1,
+			task("d", "2026-11-24", { completedAt: "2026-11-22T10:00:00.000Z" }),
+		);
+		expect(ctx.port.weeks).toHaveLength(3);
+		expect(settled).toBe(false);
+		await answer(
+			ctx,
+			2,
+			reply(WEEK, {
+				"2026-11-23": { tasks: [B, C] },
+				"2026-11-24": { tasks: [E] },
+				"2026-11-26": { tasks: [F] },
+			}),
+		);
+		expect(settled).toBe(true);
+		expect(ready(ctx).openCount).toBe(4);
+		await Promise.all([a, d, waited]);
+	});
+
 	it("REQ-004 local midnight re-reads, moves Tomorrow, and on Sunday night jumps to the new first page", async () => {
 		const ctx = await loaded(BASE, "2026-11-22T22:59:00.000Z");
 		expect(ctx.clock.timers[0]?.ms).toBe(60_000);
