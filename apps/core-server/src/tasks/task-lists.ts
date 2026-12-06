@@ -23,7 +23,7 @@ function hideQuery(error: unknown): never {
 }
 
 /** T7: due date, then time, then priority, then creation. */
-const T7 = [
+export const T7 = [
 	sql`${tasks.dueDate} asc nulls last`,
 	sql`${tasks.dueTime} asc nulls first`,
 	asc(tasks.priority),
