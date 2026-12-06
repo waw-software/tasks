@@ -68,6 +68,14 @@ const PROJECT_CALLS = [
 	"removeLabel",
 ] as const satisfies readonly (keyof ProjectsBridge)[];
 
+const FILTER_CALLS = [
+	"search",
+	"list",
+	"tasks",
+	"create",
+	"update",
+] as const satisfies readonly (keyof FiltersBridge)[];
+
 export function findDesktopBridge(host: {
 	wawDesktop?: unknown;
 }): DesktopBridge["connect"] | null {
@@ -222,16 +230,30 @@ export function createDesktopUpcomingAdapter(
 	});
 }
 
-export function findDesktopFilters(_host: {
+/** The preload's filters namespace when it has every filter call, else null. */
+export function findDesktopFilters(host: {
 	wawDesktop?: unknown;
 }): FiltersBridge | null {
-	throw new Error("not implemented");
+	const root = host.wawDesktop;
+	if (typeof root !== "object" || root === null) return null;
+	const { filters } = root as { filters?: unknown };
+	if (typeof filters !== "object" || filters === null) return null;
+	const calls = filters as Record<string, unknown>;
+	return FILTER_CALLS.every((name) => typeof calls[name] === "function")
+		? (filters as FiltersBridge)
+		: null;
 }
 
 export function createDesktopFiltersAdapter(
-	_bridge: FiltersBridge,
+	bridge: FiltersBridge,
 ): FiltersBridge {
-	throw new Error("not implemented");
+	return Object.freeze<FiltersBridge>({
+		search: (query) => guard(() => bridge.search(query)),
+		list: (date) => guard(() => bridge.list(date)),
+		tasks: (id, date) => guard(() => bridge.tasks(id, date)),
+		create: (input) => guard(() => bridge.create(input)),
+		update: (id, patch) => guard(() => bridge.update(id, patch)),
+	});
 }
 
 export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {
