@@ -1,4 +1,5 @@
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -236,4 +237,79 @@ test("REQ-004 AC-18 narrow: the strip and the list of open days with · Tomorrow
 		screen.getByRole("checkbox", { name: "Call the dentist" }),
 	).toBeTruthy();
 	expect(document.querySelector('[data-part="column"]')).toBeNull();
+});
+
+type FakeObserver = {
+	callback: IntersectionObserverCallback;
+	observed: Set<Element>;
+};
+
+test("REQ-004 AC-18 narrow: tapping a day scrolls the list to it and scrolling presses the day shown", () => {
+	// T13: tapping scrolls the day's header into view (Element.scrollIntoView); the web view learns
+	// which header is at the top from an IntersectionObserver, which jsdom lacks and this test fakes.
+	const scrollIntoView = vi.fn();
+	const original = Element.prototype.scrollIntoView;
+	Element.prototype.scrollIntoView = scrollIntoView;
+	const observers: FakeObserver[] = [];
+	vi.stubGlobal(
+		"IntersectionObserver",
+		class {
+			readonly state: FakeObserver;
+			constructor(callback: IntersectionObserverCallback) {
+				this.state = { callback, observed: new Set() };
+				observers.push(this.state);
+			}
+			observe(element: Element) {
+				this.state.observed.add(element);
+			}
+			unobserve(element: Element) {
+				this.state.observed.delete(element);
+			}
+			disconnect() {
+				this.state.observed.clear();
+			}
+		},
+	);
+	try {
+		renderView(ready(), { narrow: true });
+		const pressed = () =>
+			screen
+				.getAllByRole("button", { pressed: true })
+				.map((button) => button.getAttribute("aria-label"));
+		const header = (name: string) => screen.getByRole("heading", { name });
+
+		expect(pressed()).toEqual(["Monday 23 November"]);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Thursday 26 November" }),
+		);
+
+		expect(scrollIntoView).toHaveBeenCalledTimes(1);
+		expect(scrollIntoView.mock.contexts[0]).toBe(header("Thu 26 Nov"));
+		expect(pressed()).toEqual(["Thursday 26 November"]);
+
+		// The list scrolls: the Friday header is now the first at the top.
+		const watched = observers.flatMap((observer) => [...observer.observed]);
+		expect(watched).toContain(header("Fri 27 Nov"));
+		const friday = header("Fri 27 Nov");
+		act(() => {
+			for (const observer of observers) {
+				observer.callback(
+					[
+						{
+							target: friday,
+							isIntersecting: true,
+							intersectionRatio: 1,
+							boundingClientRect: new DOMRect(0, 0, 300, 20),
+						} as unknown as IntersectionObserverEntry,
+					],
+					observer as unknown as IntersectionObserver,
+				);
+			}
+		});
+
+		expect(pressed()).toEqual(["Friday 27 November"]);
+	} finally {
+		Element.prototype.scrollIntoView = original;
+	}
 });

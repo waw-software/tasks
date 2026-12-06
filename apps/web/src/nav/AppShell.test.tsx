@@ -275,12 +275,14 @@ test("REQ-004 AC-20 ≥700 px the sidebar lists Inbox, Today, Upcoming without a
 	await show(props(scriptedList(ok(galleryProjectList)), { upcoming }));
 
 	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
-	expect(names(sidebar.getAllByRole("link")).slice(0, 3)).toEqual([
-		"Inbox, 3 tasks",
-		"Today, 5 tasks",
-		"Upcoming",
-	]);
+	// By accessible name: Sidebar sets no aria-label on a link without a count.
 	const link = sidebar.getByRole("link", { name: "Upcoming" });
+	expect(sidebar.getAllByRole("link").slice(0, 3)).toEqual([
+		sidebar.getByRole("link", { name: "Inbox, 3 tasks" }),
+		sidebar.getByRole("link", { name: "Today, 5 tasks" }),
+		link,
+	]);
+	expect(link.textContent).toBe("Upcoming");
 	expect(link.getAttribute("href")).toBe("#/upcoming");
 	expect(link.getAttribute("aria-current")).toBeNull();
 	expect(upcoming.week).not.toHaveBeenCalled();
