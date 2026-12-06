@@ -1,5 +1,6 @@
 // The dev links of the app, and the one door to the dev module: a release build
 // loads nothing under src/dev.
+import type { ChipKind } from "@waw/api-contract/today";
 import type { FlowControl, ScreenName } from "../connect/ConnectFlow";
 import type { QuickAddActions } from "../quick-add/useQuickAdd";
 import {
@@ -25,7 +26,13 @@ export type DevScreenName =
 	| "scan-qr"
 	| "scan-qr-denied"
 	| "update-server";
-export type DevAction =
+type ExactDevAction =
+	| "today-open"
+	| "search-open"
+	| "search-sheet-state"
+	| "search-state"
+	| "filter-edit-open"
+	| "filter-edit-save"
 	| "connect-local"
 	| "open-scan"
 	| "sign-out"
@@ -75,6 +82,17 @@ export type DevAction =
 	| "upcoming-add"
 	| "today-plan-week";
 
+/** The argument of a parameterised action is part of its name, decoded. */
+export type DevAction =
+	| ExactDevAction
+	| `search-chip-tap-${ChipKind}`
+	| `search-type-${string}`
+	| `search-sheet-pick-${string}`
+	| `search-save-as-${string}`
+	| `filter-open-${string}`
+	| `filter-edit-save-${string}`
+	| `label-show-tasks-${string}`;
+
 type UpcomingPressDay = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 type UpcomingPressAction = `upcoming-press-${UpcomingPressDay}`;
 
@@ -121,6 +139,87 @@ type ActionEntry = {
 	act(control: FlowControl): boolean;
 };
 
+/** Logs the line of a state action for the host harness; false when there is none. */
+function printState(name: string, line: string | null | undefined): boolean {
+	if (line === null || line === undefined) return false;
+	console.info(`waw-dev ${name} ${line}`);
+	return true;
+}
+
+const CHIP_KINDS: readonly ChipKind[] = ["project", "priority", "label", "due"];
+
+type ParamEntry = {
+	prefix: string;
+	/** Whether the decoded argument fits; default: any. */
+	accepts?(arg: string): boolean;
+	on: readonly ScreenName[];
+	act(control: FlowControl, arg: string): boolean;
+};
+
+/** Actions whose name ends in an argument: `search-type-rent`. */
+const PARAM_ACTIONS: readonly ParamEntry[] = [
+	{
+		prefix: "search-type-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.searchText(a) ?? false,
+	},
+	{
+		prefix: "search-chip-tap-",
+		accepts: (a) => (CHIP_KINDS as readonly string[]).includes(a),
+		on: ["shell"],
+		act: (c, a) => c.filters?.tapChip(a as ChipKind) ?? false,
+	},
+	{
+		prefix: "search-sheet-pick-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.pickOption(a) ?? false,
+	},
+	{
+		prefix: "search-save-as-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.saveAsFilter(a) ?? false,
+	},
+	{
+		prefix: "filter-open-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.openFilter(a) ?? false,
+	},
+	{
+		prefix: "filter-edit-save-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.editFilterSave(a) ?? false,
+	},
+	{
+		prefix: "label-show-tasks-",
+		on: ["shell"],
+		act: (c, a) => c.filters?.showLabelTasks(a) ?? false,
+	},
+];
+
+// A control character (C0, DEL, C1) in a name would reach a log line as text.
+function hasControlCharacter(text: string): boolean {
+	for (const char of text) {
+		const code = char.codePointAt(0) ?? 0;
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	}
+	return false;
+}
+
+const MAX_ARGUMENT = 120;
+
+function paramEntry(action: string): { entry: ParamEntry; arg: string } | null {
+	for (const entry of PARAM_ACTIONS) {
+		if (!action.startsWith(entry.prefix)) continue;
+		const arg = action.slice(entry.prefix.length);
+		const length = [...arg].length;
+		if (length < 1 || length > MAX_ARGUMENT || hasControlCharacter(arg))
+			continue;
+		if (entry.accepts && !entry.accepts(arg)) continue;
+		return { entry, arg };
+	}
+	return null;
+}
+
 const PRESS_DAYS: readonly UpcomingPressDay[] = [1, 2, 3, 4, 5, 6, 7];
 
 /** `upcoming-press-1` .. `upcoming-press-7`: press the nth day of the strip. */
@@ -132,8 +231,34 @@ const PRESS_ACTIONS = Object.fromEntries(
 ) as Record<UpcomingPressAction, ActionEntry>;
 
 /** The screens each action fits, and what it does there: false is no target. */
-const ACTIONS: Record<DevAction, ActionEntry> = {
+const ACTIONS: Record<ExactDevAction, ActionEntry> = {
 	...PRESS_ACTIONS,
+	"today-open": {
+		on: ["shell"],
+		act: (control) => control.nav?.openToday() ?? false,
+	},
+	"search-open": {
+		on: ["shell"],
+		act: (control) => control.filters?.openSearch() ?? false,
+	},
+	"search-sheet-state": {
+		on: ["shell"],
+		act: (control) =>
+			printState("search-sheet-state", control.filters?.sheetState()),
+	},
+	"search-state": {
+		on: ["shell"],
+		act: (control) =>
+			printState("search-state", control.filters?.searchState()),
+	},
+	"filter-edit-open": {
+		on: ["shell"],
+		act: (control) => control.filters?.editFilterOpen() ?? false,
+	},
+	"filter-edit-save": {
+		on: ["shell"],
+		act: (control) => control.filters?.editFilterSave(null) ?? false,
+	},
 	"upcoming-open": {
 		on: ["shell"],
 		act: (control) => control.upcoming?.open() ?? false,
@@ -359,6 +484,7 @@ const ACTIONS: Record<DevAction, ActionEntry> = {
 const ACTION_SCHEME = "exp:";
 // The only origin an action is taken from: Metro on this machine's loopback.
 const ACTION_HOST = "127.0.0.1:8081";
+const ACTION_PATH = "/--/dev/do/";
 
 function parse(url: string): URL | null {
 	try {
@@ -390,10 +516,20 @@ export function devRoute(
 		!actionsEnabled()
 	)
 		return null;
-	const action = (Object.keys(ACTIONS) as DevAction[]).find((name) =>
-		link.pathname.endsWith(`/--/dev/do/${name}`),
-	);
-	return action ? { kind: "action", action } : null;
+	const at = link.pathname.indexOf(ACTION_PATH);
+	if (at === -1) return null;
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(link.pathname.slice(at + ACTION_PATH.length));
+	} catch {
+		return null;
+	}
+	if (Object.hasOwn(ACTIONS, decoded)) {
+		return { kind: "action", action: decoded as ExactDevAction };
+	}
+	return paramEntry(decoded)
+		? { kind: "action", action: decoded as DevAction }
+		: null;
 }
 
 export function actionsEnabled(): boolean {
@@ -409,8 +545,14 @@ export function runDevAction(
 	control: FlowControl | null,
 ): DevActionResult {
 	let result: DevActionResult = "not-here";
-	if (control && ACTIONS[action].on.includes(control.screen)) {
-		result = ACTIONS[action].act(control) ? "done" : "no-target";
+	const exact = Object.hasOwn(ACTIONS, action)
+		? ACTIONS[action as ExactDevAction]
+		: null;
+	const param = exact === null ? paramEntry(action) : null;
+	if (control && exact?.on.includes(control.screen)) {
+		result = exact.act(control) ? "done" : "no-target";
+	} else if (control && param?.entry.on.includes(control.screen)) {
+		result = param.entry.act(control, param.arg) ? "done" : "no-target";
 	}
 	console.info(`waw-dev ${action} ${result}`);
 	return result;

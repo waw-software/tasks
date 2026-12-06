@@ -35,11 +35,16 @@ import {
 } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 import { fontFamilies } from "../fonts";
-import { MobileNav, type NavActions } from "../nav/MobileNav";
+import {
+	type FilterNavActions,
+	MobileNav,
+	type MobileNavFilters,
+	type NavActions,
+} from "../nav/MobileNav";
 import { useNav, withDetailReports, withNavReports } from "../nav/useNav";
 import { QuickAddSheet } from "../quick-add/QuickAddSheet";
 import { type QuickAddActions, useQuickAdd } from "../quick-add/useQuickAdd";
-import { SearchScreen } from "../search/SearchScreen";
+import { type SearchControls, SearchScreen } from "../search/SearchScreen";
 import {
 	type TaskDetailActions,
 	TaskDetailHost,
@@ -103,7 +108,9 @@ export type FlowControl = {
 	/** Present only while a task detail is open; for the dev actions. */
 	detail?: TaskDetailActions;
 	/** Present only while the shell has the capability projects; for the dev actions. */
-	nav?: NavActions;
+	nav?: Omit<NavActions, keyof FilterNavActions>;
+	/** Present only while the shell has the capabilities projects and filters; for the dev actions. */
+	filters?: FilterNavActions;
 	/** Present only while the shell has the capability upcoming; for the dev actions. */
 	upcoming?: UpcomingControl;
 };
@@ -251,6 +258,7 @@ function ShellWithNav({
 	quickAddActions,
 	detailActions,
 	navActions,
+	searchControls,
 	upcomingRefs,
 	openTaskId,
 	onOpenTask,
@@ -272,10 +280,13 @@ function ShellWithNav({
 	quickAddActions: MutableRefObject<QuickAddActions | null>;
 	detailActions: MutableRefObject<TaskDetailActions | null>;
 	navActions: MutableRefObject<NavActions | null>;
+	searchControls: MutableRefObject<SearchControls | null>;
 	openTaskId: string | null;
 	onOpenTask(id: string | null): void;
 	shell: Omit<ConnectedShellProps, "children" | "nav" | "onAddTask" | "notice">;
 }): React.JSX.Element {
+	// Filled by the nav while mounted: Save as filter opens New filter through it.
+	const openNewFilter = useRef<(() => void) | null>(null);
 	// One write bumps once: the wrapped bridges bump, the Inbox bumps through onChanged.
 	// `external` counts writes made outside Search, `own` those of its toggles: Search reads
 	// again only after an external one, so its struck-through row stays until a reload.
@@ -367,6 +378,14 @@ function ShellWithNav({
 				? withDetailReports(detail, { onWrite: bump, onFailure: reportFailure })
 				: null,
 		[detail, bump, reportFailure],
+	);
+	const hasMcp = hasCapability("mcp");
+	const filtersKit = useMemo<MobileNavFilters | null>(
+		() =>
+			filters && search
+				? { bridge: filters, store: search, hasMcp, clock: searchClock }
+				: null,
+		[filters, search, hasMcp],
 	);
 	const openUpcoming = upcomingRefs.open;
 	const placeRef = useRef<string | null>(null);
@@ -462,10 +481,15 @@ function ShellWithNav({
 										list={nav.snapshot.projects}
 										labels={nav.snapshot.labels}
 										clock={searchClock}
+										controls={searchControls}
+										onSaveAsFilter={() => openNewFilter.current?.()}
 										{...(detail ? { onOpenTask } : {})}
 									/>
 								),
 								filters: nav.snapshot.filters ?? null,
+								...(filtersKit ? { filtersKit } : {}),
+								openNewFilter,
+								searchControls,
 							}
 						: {})}
 					{...(upcoming
@@ -545,6 +569,7 @@ export function ConnectFlow({
 	const quickAddActions = useRef<QuickAddActions | null>(null);
 	const detailActions = useRef<TaskDetailActions | null>(null);
 	const navActions = useRef<NavActions | null>(null);
+	const searchControls = useRef<SearchControls | null>(null);
 	const upcomingRefs = useRef<UpcomingRefs>({
 		actions: { current: null },
 		pressedDay: { current: null },
@@ -788,9 +813,10 @@ export function ConnectFlow({
 							reopenFirstCompleted: () =>
 								todayActions.current?.reopenFirstCompleted(),
 							refresh: () => todayActions.current?.refresh(),
-							// On the Upcoming tab the first task is the first of its week.
+							// On the Upcoming tab the first task is the first of its week, on Search the first result.
 							openFirst: () =>
 								upcomingRefs.actions.current?.openFirst() ??
+								searchControls.current?.openFirst() ??
 								todayActions.current?.openFirst() ??
 								false,
 						},
@@ -842,6 +868,30 @@ export function ConnectFlow({
 							renameLabel: (f, t) =>
 								navActions.current?.renameLabel(f, t) ?? false,
 							deleteLabel: (n) => navActions.current?.deleteLabel(n) ?? false,
+							openToday: () => navActions.current?.openToday() ?? false,
+						},
+					}
+				: {}),
+			...(showsToday(screen) &&
+			screen.name === "shell" &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("projects") &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("filters")
+				? {
+						filters: {
+							openSearch: () => navActions.current?.openSearch() ?? false,
+							searchText: (t) => navActions.current?.searchText(t) ?? false,
+							tapChip: (k) => navActions.current?.tapChip(k) ?? false,
+							pickOption: (l) => navActions.current?.pickOption(l) ?? false,
+							sheetState: () => navActions.current?.sheetState() ?? null,
+							searchState: () => navActions.current?.searchState() ?? null,
+							saveAsFilter: (n) => navActions.current?.saveAsFilter(n) ?? false,
+							openFilter: (n) => navActions.current?.openFilter(n) ?? false,
+							editFilterOpen: () =>
+								navActions.current?.editFilterOpen() ?? false,
+							editFilterSave: (n) =>
+								navActions.current?.editFilterSave(n) ?? false,
+							showLabelTasks: (n) =>
+								navActions.current?.showLabelTasks(n) ?? false,
 						},
 					}
 				: {}),
@@ -1001,6 +1051,7 @@ export function ConnectFlow({
 							quickAddActions={quickAddActions}
 							detailActions={detailActions}
 							navActions={navActions}
+							searchControls={searchControls}
 							upcomingRefs={upcomingRefs}
 							openTaskId={openTaskId}
 							onOpenTask={setOpenTaskId}

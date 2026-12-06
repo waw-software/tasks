@@ -784,7 +784,7 @@ describe("devRoute", () => {
 			"filter-edit-save-%",
 		];
 		for (const name of refused) {
-			expect(devRoute(`${BASE}/dev/do/${name}`), name).toBeNull();
+			expect(devRoute(`${BASE}/dev/do/${name}`)).toBeNull();
 		}
 		expect(devRoute(`${BASE}/dev/do/search-type-${"a".repeat(120)}`)).toEqual({
 			kind: "action",
