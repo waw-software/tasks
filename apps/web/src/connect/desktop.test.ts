@@ -1,5 +1,6 @@
 import type {
 	DesktopBridge,
+	FiltersBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
@@ -8,12 +9,14 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDesktopConnectAdapter,
+	createDesktopFiltersAdapter,
 	createDesktopPairingAdapter,
 	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
 	createDesktopTasksAdapter,
 	createDesktopUpcomingAdapter,
 	findDesktopBridge,
+	findDesktopFilters,
 	findDesktopPairing,
 	findDesktopProjects,
 	findDesktopQuickAddRequests,
@@ -490,6 +493,83 @@ describe("desktop upcoming adapter", () => {
 
 		expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
 		expect(JSON.stringify(result)).not.toContain("secret");
+	});
+});
+
+const FILTER_CALLS = ["search", "list", "tasks", "create", "update"] as const;
+
+function fakeFilters(answer: () => Promise<never>) {
+	return {
+		search: vi.fn(answer),
+		list: vi.fn(answer),
+		tasks: vi.fn(answer),
+		create: vi.fn(answer),
+		update: vi.fn(answer),
+	} satisfies FiltersBridge;
+}
+
+describe("desktop filters adapter", () => {
+	it("REQ-004 findDesktopFilters is null without the namespace or a call", () => {
+		const filters = fakeFilters(() => new Promise<never>(() => {}));
+		const connect = fakeBridge(() => new Promise<never>(() => {}));
+		const hosts: { wawDesktop?: unknown }[] = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: {} },
+			{ wawDesktop: { connect } },
+			{ wawDesktop: { filters: null } },
+			{ wawDesktop: { filters: "x" } },
+			{ wawDesktop: { filters: {} } },
+		];
+		for (const name of FILTER_CALLS) {
+			const { [name]: _missing, ...rest } = filters;
+			hosts.push({ wawDesktop: { filters: rest } });
+			hosts.push({ wawDesktop: { filters: { ...filters, [name]: "x" } } });
+		}
+
+		for (const host of hosts) expect(findDesktopFilters(host)).toBeNull();
+		expect(findDesktopFilters({ wawDesktop: { connect, filters } })).toBe(
+			filters,
+		);
+	});
+
+	it("REQ-004 the filters adapter passes each reply through and a refused call resolves to invalid-response", async () => {
+		const sentinel = { ok: true, value: null } as never;
+		const query = { conditions: { text: "rent" }, date: "2026-12-06" };
+		const input = { name: "Rent", conditions: { text: "rent" } };
+		const patch = { name: "Bills" };
+		const id = "abcdef01-2345-4678-9abc-def012345678";
+		const bridge = fakeFilters(async () => sentinel);
+		const adapter = createDesktopFiltersAdapter(bridge);
+
+		expect(await adapter.search(query)).toBe(sentinel);
+		expect(await adapter.list("2026-12-06")).toBe(sentinel);
+		expect(await adapter.tasks(id, "2026-12-06")).toBe(sentinel);
+		expect(await adapter.create(input)).toBe(sentinel);
+		expect(await adapter.update(id, patch)).toBe(sentinel);
+		expect(bridge.search.mock.calls).toStrictEqual([[query]]);
+		expect(bridge.list.mock.calls).toStrictEqual([["2026-12-06"]]);
+		expect(bridge.tasks.mock.calls).toStrictEqual([[id, "2026-12-06"]]);
+		expect(bridge.create.mock.calls).toStrictEqual([[input]]);
+		expect(bridge.update.mock.calls).toStrictEqual([[id, patch]]);
+
+		const refusing = createDesktopFiltersAdapter(
+			fakeFilters(async () => {
+				throw new Error("secret detail");
+			}),
+		);
+		const results = [
+			await refusing.search(query),
+			await refusing.list("2026-12-06"),
+			await refusing.tasks(id, "2026-12-06"),
+			await refusing.create(input),
+			await refusing.update(id, patch),
+		];
+		for (const result of results) {
+			expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
+			expect(JSON.stringify(result)).not.toContain("secret");
+		}
+		expect(Object.isFrozen(adapter)).toBe(true);
 	});
 });
 

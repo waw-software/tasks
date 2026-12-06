@@ -5,6 +5,7 @@ import type {
 import { TODAY_MAX_REPLY_BYTES } from "@waw/api-contract/today";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	createBrowserFiltersPort,
 	createBrowserProjectsPort,
 	createBrowserTaskDetailPort,
 	createBrowserTodayPort,
@@ -581,6 +582,68 @@ describe("createBrowserProjectsPort", () => {
 			expect(result).toStrictEqual(row.result);
 		},
 	);
+});
+
+describe("createBrowserFiltersPort", () => {
+	it("REQ-004 the browser port sends POST /search and GET /filters?date= with credentials same-origin", async () => {
+		const { calls, fetcher } = fakeFetcher(
+			{
+				status: 200,
+				body: {
+					open: { tasks: [], count: 0 },
+					completed: { tasks: [], count: 0 },
+				},
+			},
+			{ status: 200, body: { filters: [] } },
+		);
+		const port = createBrowserFiltersPort(fetcher, origin);
+
+		const searched = await port.search({
+			conditions: { text: "rent" },
+			date: "2026-12-06",
+		});
+
+		expect(calls[0]?.url).toBe("https://tasks.example.com/search");
+		expectCookieRequest(calls[0]?.init, "POST");
+		expect(JSON.parse(String(calls[0]?.init.body))).toStrictEqual({
+			conditions: { text: "rent" },
+			date: "2026-12-06",
+		});
+		expect(searched).toStrictEqual({
+			ok: true,
+			value: {
+				open: { tasks: [], count: 0 },
+				completed: { tasks: [], count: 0 },
+			},
+		});
+
+		const listed = await port.list("2026-12-06");
+
+		expect(calls[1]?.url).toBe(
+			"https://tasks.example.com/filters?date=2026-12-06",
+		);
+		expectCookieRequest(calls[1]?.init, "GET");
+		expect(listed).toStrictEqual({ ok: true, value: [] });
+	});
+
+	it("REQ-004 the browser filters port refuses a non-uuid id without a request and encodes the date", async () => {
+		const { calls, fetcher } = fakeFetcher({
+			status: 200,
+			body: { filters: [] },
+		});
+		const port = createBrowserFiltersPort(fetcher, origin);
+
+		const refused = await port.tasks("../x", "2026-12-06");
+
+		expect(refused).toStrictEqual({ ok: false, error: "invalid-input" });
+		expect(calls).toHaveLength(0);
+
+		await port.list("2026-12-06&x=1");
+
+		expect(calls[0]?.url.endsWith("filters?date=2026-12-06%26x%3D1")).toBe(
+			true,
+		);
+	});
 });
 
 describe("createBrowserUpcomingPort", () => {

@@ -224,7 +224,7 @@ const PROJECTS_CALLS: {
 ];
 
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 REQ-010 the bridge has exactly the six connect calls, the five task calls, the upcoming week call, the seven task-detail calls, the fourteen projects calls, pairing.issue, and also onQuickAddRequest", () => {
+	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 REQ-010 the bridge has exactly the six connect calls, the five task calls, the upcoming week call, the seven task-detail calls, the fourteen projects calls, the five filters calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
 		const methods: (keyof TasksBridge)[] = Object.keys(
 			bridge.tasks,
@@ -236,9 +236,20 @@ describe("createBridge", () => {
 			"upcoming",
 			"taskDetail",
 			"projects",
+			"filters",
 			"pairing",
 			"onQuickAddRequest",
 		]);
+		const filters = bridge.filters;
+		if (filters === undefined) throw new Error("no filters");
+		expect(Object.keys(filters).sort()).toEqual([
+			"create",
+			"list",
+			"search",
+			"tasks",
+			"update",
+		]);
+		expect(Object.isFrozen(filters)).toBe(true);
 		expect(Object.keys(bridge.upcoming)).toEqual(["week"]);
 		expect(Object.isFrozen(bridge.upcoming)).toBe(true);
 		expect(Object.keys(bridge.projects).sort()).toEqual([
@@ -336,6 +347,35 @@ describe("createBridge", () => {
 
 		await expect(bridge.upcoming.week(query)).resolves.toBe(sentinel);
 		expect(seen).toStrictEqual([["waw:upcoming:week", query]]);
+	});
+
+	it("REQ-004 exposes filters.search, list, tasks, create and update on their channels", async () => {
+		const id = "abcdef01-2345-4678-9abc-def012345678";
+		const query = { conditions: { text: "rent" }, date: "2026-12-06" };
+		const input = { name: "Rent", conditions: { text: "rent" } };
+		const patch = { name: "Bills" };
+		const sentinel = { answerOf: "filters" };
+		const seen: unknown[][] = [];
+		const bridge = createBridge(async (name, ...rest) => {
+			seen.push([name, ...rest]);
+			return sentinel;
+		}, noListen);
+		const filters = bridge.filters;
+		if (filters === undefined) throw new Error("no filters");
+
+		await expect(filters.search(query)).resolves.toBe(sentinel);
+		await expect(filters.list("2026-12-06")).resolves.toBe(sentinel);
+		await expect(filters.tasks(id, "2026-12-06")).resolves.toBe(sentinel);
+		await expect(filters.create(input)).resolves.toBe(sentinel);
+		await expect(filters.update(id, patch)).resolves.toBe(sentinel);
+
+		expect(seen).toStrictEqual([
+			["waw:filters:search", query],
+			["waw:filters:list", "2026-12-06"],
+			["waw:filters:tasks", id, "2026-12-06"],
+			["waw:filters:create", input],
+			["waw:filters:update", id, patch],
+		]);
 	});
 
 	it.each(DETAIL_CALLS)(

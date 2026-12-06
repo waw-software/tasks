@@ -1,5 +1,6 @@
 // The navigation state for every app: no framework, no TypeBox and no platform types.
 import type { ConnectError, ConnectResult } from "./connect.js";
+import type { FilterSummaryView } from "./filters-client.js";
 import type {
 	ProjectListView,
 	SectionPageView,
@@ -11,6 +12,7 @@ import type { LabelCountView } from "./task-detail-client.js";
 export type NavPort = {
 	list(date: string): Promise<ConnectResult<ProjectListView>>;
 	labels(): Promise<ConnectResult<LabelCountView[]>>;
+	filters?(date: string): Promise<ConnectResult<FilterSummaryView[]>>;
 };
 
 export type ServerStatus = {
@@ -22,6 +24,7 @@ export type NavSnapshot = {
 	status: ServerStatus;
 	projects: ProjectListView | null;
 	labels: LabelCountView[];
+	filters?: FilterSummaryView[] | null;
 };
 
 export type NavStore = {

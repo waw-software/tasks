@@ -3,6 +3,7 @@
 import type {
 	ConnectResult,
 	DesktopBridge,
+	FiltersBridge,
 	PairingBridge,
 	PairingResult,
 	ProjectsBridge,
@@ -219,6 +220,18 @@ export function createDesktopUpcomingAdapter(
 	return Object.freeze<UpcomingBridge>({
 		week: (query) => guard(() => bridge.week(query)),
 	});
+}
+
+export function findDesktopFilters(_host: {
+	wawDesktop?: unknown;
+}): FiltersBridge | null {
+	throw new Error("not implemented");
+}
+
+export function createDesktopFiltersAdapter(
+	_bridge: FiltersBridge,
+): FiltersBridge {
+	throw new Error("not implemented");
 }
 
 export function createDesktopTasksAdapter(bridge: TasksBridge): TasksBridge {

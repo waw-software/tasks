@@ -2,6 +2,7 @@
 // is the credential, and no header names it.
 import type {
 	ConnectReply,
+	FiltersBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
@@ -182,6 +183,14 @@ export function createBrowserUpcomingPort(
 				fetchUpcoming(request, signal, origin, auth, query),
 			),
 	});
+}
+
+export function createBrowserFiltersPort(
+	_fetcher: BrowserFetch,
+	_origin: string,
+	_options: { timeoutMs?: number } = {},
+): FiltersBridge {
+	throw new Error("not implemented");
 }
 
 export function createBrowserTodayPort(
