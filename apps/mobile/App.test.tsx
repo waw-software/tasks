@@ -324,6 +324,7 @@ describe("App", () => {
 			"delete-project",
 			"edit-label",
 			"quick-add-project",
+			"quick-add-day",
 		]) {
 			expect(galleryRoute(`${base}/${name}`)).toBe(name);
 			expect(galleryRoute(`${base}/${name}?from=test#top`)).toBe(name);

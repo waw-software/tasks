@@ -42,6 +42,8 @@ afterAll(() => {
 // Synthetic: shaped like a device token, accepted by no server.
 const TOKEN = `waw_dev_${"t".repeat(43)}`;
 const LOCAL = "http://127.0.0.1:3100";
+/** The jest timeout of the first DevScreen render, which loads its modules cold. */
+const COLD_FIRST_RENDER_MS = 30_000;
 const BASE = "exp://127.0.0.1:8081/--";
 
 const ACTIONS: DevAction[] = [
@@ -94,6 +96,16 @@ const PROJECT_ACTIONS = [
 	"label-edit-money-rename",
 	"label-delete-money",
 	"quick-add-project",
+] as unknown as DevAction[];
+
+const UPCOMING_ACTIONS = [
+	"upcoming-open",
+	"upcoming-next-week",
+	"upcoming-this-week",
+	...[1, 2, 3, 4, 5, 6, 7].map((n) => `upcoming-press-${n}`),
+	"upcoming-complete-first",
+	"upcoming-add",
+	"today-plan-week",
 ] as unknown as DevAction[];
 
 const NAV_METHODS = [
@@ -411,6 +423,94 @@ describe("devRoute", () => {
 				runDevAction(action, other.control);
 				expect(other.calls).toEqual([]);
 			}
+		}
+	});
+
+	it("REQ-003 each upcoming action is known only from 127.0.0.1:8081 with the flag", () => {
+		expect(UPCOMING_ACTIONS).toHaveLength(13);
+		for (const action of UPCOMING_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`${url}?x=1`)).toBeNull();
+		}
+		for (const unknown of ["upcoming-press-0", "upcoming-press-8"]) {
+			expect(devRoute(`${BASE}/dev/do/${unknown}`)).toBeNull();
+		}
+	});
+
+	it("REQ-010 AC-34 each upcoming action is no-target without the Upcoming tab", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			for (const action of UPCOMING_ACTIONS) {
+				// An M8 server lists projects but not upcoming: Browse navigation works.
+				const { control, nav, calls } = navControl();
+				Reflect.deleteProperty(control, "upcoming");
+
+				expect(runDevAction(action, control)).toBe("no-target");
+				expect(calls).toEqual([]);
+				for (const method of NAV_METHODS) {
+					expect(nav[method]).not.toHaveBeenCalled();
+				}
+			}
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("REQ-010 AC-34 each upcoming action calls the Upcoming control and is done", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const expected: [string, string, unknown[]][] = [
+				["upcoming-open", "open", []],
+				["upcoming-next-week", "nextWeek", []],
+				["upcoming-this-week", "thisWeek", []],
+				...[1, 2, 3, 4, 5, 6, 7].map((n): [string, string, unknown[]] => [
+					`upcoming-press-${n}`,
+					"press",
+					[n],
+				]),
+				["upcoming-complete-first", "completeFirst", []],
+				["upcoming-add", "add", ["Call Anna"]],
+				["today-plan-week", "planWeek", []],
+			];
+			for (const [action, method, args] of expected) {
+				const upcoming = {
+					open: jest.fn(() => true),
+					nextWeek: jest.fn(() => true),
+					thisWeek: jest.fn(() => true),
+					press: jest.fn(() => true),
+					completeFirst: jest.fn(() => true),
+					add: jest.fn(() => true),
+					planWeek: jest.fn(() => true),
+				} as Record<string, jest.Mock>;
+				const { control } = fakeControl("shell");
+				Object.assign(control, { upcoming });
+
+				expect(runDevAction(action as unknown as DevAction, control)).toBe(
+					"done",
+				);
+				expect(upcoming[method]).toHaveBeenCalledWith(...args);
+
+				for (const miss of Object.values(upcoming)) miss.mockReturnValue(false);
+				expect(runDevAction(action as unknown as DevAction, control)).toBe(
+					"no-target",
+				);
+			}
+			expect(
+				runDevAction(
+					"upcoming-open" as unknown as DevAction,
+					fakeControl("connect").control,
+				),
+			).toBe("not-here");
+		} finally {
+			info.mockRestore();
 		}
 	});
 
@@ -785,6 +885,9 @@ describe("dev fixtures", () => {
 				expect(await screen.findByText(text)).toBeOnTheScreen();
 			}
 		},
+		// The first render of the file loads the connect screens, the QR scanner and the fonts cold:
+		// about 2 s here, on the base as well, and several times that on a loaded CI runner.
+		COLD_FIRST_RENDER_MS,
 	);
 
 	it.each([

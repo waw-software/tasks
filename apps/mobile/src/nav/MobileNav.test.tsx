@@ -125,6 +125,38 @@ test("REQ-004 AC-20 the tab bar has Today, Upcoming, Browse with upcoming", asyn
 	expect(screen.getByTestId("today")).toBeOnTheScreen();
 });
 
+type Drawn = { type?: string; children?: Drawn[] | string[] | null };
+
+/** How many scroll views are drawn. */
+function scrollViews(node: unknown = screen.toJSON()): number {
+	if (node === null || typeof node === "string") return 0;
+	if (Array.isArray(node)) {
+		return node.reduce((sum: number, child) => sum + scrollViews(child), 0);
+	}
+	const { type, children } = node as Drawn;
+	return (type === "RCTScrollView" ? 1 : 0) + scrollViews(children ?? []);
+}
+
+test("REQ-004 AC-18 the Upcoming tab is not inside a ScrollView; Today still is", async () => {
+	await renderWithUpcoming();
+
+	expect(scrollViews()).toBe(1);
+
+	await press("Upcoming");
+
+	expect(screen.getByTestId("upcoming")).toBeOnTheScreen();
+	expect(scrollViews()).toBe(0);
+
+	await press("Browse");
+
+	expect(scrollViews()).toBeGreaterThanOrEqual(1);
+
+	await press("Upcoming");
+	await press("Today");
+
+	expect(scrollViews()).toBe(1);
+});
+
 test("REQ-010 AC-34 without upcoming the tab bar has Today and Browse", async () => {
 	await renderNav();
 

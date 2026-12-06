@@ -64,6 +64,11 @@ export type UseQuickAddOptions = {
 		/** A re-read: true live, false gone, null could not check. */
 		isLive?(projectId: string): Promise<boolean | null>;
 	};
+	/** Given with the Upcoming tab: the day pressed there is the due date of a task with no date. */
+	dueDates?: {
+		/** The pressed day when Upcoming is open; null elsewhere. Read when the sheet opens. */
+		defaultDueDate(): string | null;
+	};
 };
 
 export const PROJECT_GONE_TEXT =
@@ -103,6 +108,7 @@ export function understoodChips(
 	quickAdd: boolean,
 	today: string,
 	project?: ProjectChoice | null,
+	defaultDue?: string | null,
 ): QuickAddChip[] {
 	if (!quickAdd) return [];
 	const parsed = view !== null && view.text === text ? view : null;
@@ -121,8 +127,13 @@ export function understoodChips(
 		parsed !== null && (kinds.has("date") || kinds.has("recurrence"))
 			? parsed.dueDate
 			: null;
+	// The default day gives the date only when neither the user nor the text does.
+	const usesDefault =
+		manual.dueDate === undefined && parsedDate === null && !!defaultDue;
 	const dueDate =
-		manual.dueDate === "none" ? null : (manual.dueDate ?? parsedDate);
+		manual.dueDate === "none"
+			? null
+			: (manual.dueDate ?? parsedDate ?? (usesDefault ? defaultDue : null));
 	const parsedRecurrence =
 		parsed === null || manual.dueDate === "none" || !kinds.has("recurrence")
 			? null
@@ -143,7 +154,10 @@ export function understoodChips(
 		(parsed !== null && kinds.has("priority") ? parsed.priority : null);
 
 	const chips: QuickAddChip[] = [];
-	if (dueDate !== null && (manual.dueDate !== undefined || kinds.has("date"))) {
+	if (
+		dueDate !== null &&
+		(manual.dueDate !== undefined || kinds.has("date") || usesDefault)
+	) {
 		chips.push({ kind: "date", text: dueDayLabel(dueDate, today) });
 	}
 	if (recurrence !== null) {
@@ -178,6 +192,8 @@ type State = {
 	pending: boolean;
 	notice: string | null;
 	day: string;
+	/** The pressed day of Upcoming when the sheet opened; null otherwise. */
+	defaultDue: string | null;
 	sheetKey: number;
 	picker: QuickAddPicker | null;
 	labels: LabelCountView[];
@@ -218,6 +234,7 @@ function createMachine(
 			pending: false,
 			notice: null,
 			day: options.today(),
+			defaultDue: null,
 			sheetKey: 0,
 			picker: null,
 			labels: [],
@@ -301,6 +318,7 @@ function createMachine(
 			shown(),
 			quickAdd(),
 			matched.project?.id ?? m.options.projects?.defaultProjectId() ?? null,
+			m.state.defaultDue,
 		);
 		if ("error" in input) {
 			set({ error: TITLE_ERROR_TEXT[input.error], pending: false });
@@ -394,6 +412,7 @@ function createMachine(
 				error: null,
 				pending: m.creating,
 				day: m.options.today(),
+				defaultDue: m.options.dueDates?.defaultDueDate() ?? null,
 				sheetKey: m.state.sheetKey + 1,
 				picker: null,
 			});
@@ -523,6 +542,7 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 			quickAdd,
 			state.day,
 			project,
+			state.defaultDue,
 		),
 		manual: state.manual,
 		onManualChange: machine.onManualChange,
@@ -540,10 +560,13 @@ export function useQuickAdd(options: UseQuickAddOptions): QuickAdd {
 		onPickerChange: machine.onPickerChange,
 		...(options.detail === undefined
 			? {}
+			: { detail: { labels: state.labels } }),
+		// The date controls read the day the sheet will save: the parsed one, else the default day.
+		...(options.detail === undefined && state.defaultDue === null
+			? {}
 			: {
-					detail: { labels: state.labels },
 					parsed: {
-						dueDate: fresh?.dueDate ?? null,
+						dueDate: fresh?.dueDate ?? state.defaultDue,
 						dueTime: fresh?.dueTime ?? null,
 						recurrence: fresh?.recurrence?.rule ?? null,
 					},

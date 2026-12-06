@@ -6,7 +6,14 @@ import {
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, SectionList, StyleSheet, Text, View } from "react-native";
+import {
+	type LayoutChangeEvent,
+	Pressable,
+	SectionList,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
 import { fontFamilies } from "../fonts";
 import { Banner } from "../ui/Banner";
 import { TaskRow } from "../ui/TaskRow";
@@ -22,6 +29,15 @@ export type UpcomingViewProps = {
 	onOpen?(id: string): void;
 	/** Given with the capability projects: a row shows its project. */
 	projectMarkers?: boolean;
+	/** Told the pressed day whenever it changes; for quick add's default day. */
+	onPressedChange?(date: string | null): void;
+	/** Filled while mounted with the call that presses the nth day of the strip; for the dev actions. */
+	actions?: { current: UpcomingViewActions | null };
+};
+
+/** What the dev actions do on the view; false = no such open day. */
+export type UpcomingViewActions = {
+	press(n: number): boolean;
 };
 
 const LOADING = "Loading…";
@@ -44,6 +60,8 @@ type Viewable = { viewableItems: readonly { section?: unknown }[] };
 type ScrollFailure = { index: number; averageItemLength: number };
 // The wait for the layout of the rows the first scroll brought in.
 const RETRY_JUMP_MS = 50;
+// A scroll started by a tap that no scroll-end event closes is closed by this wait.
+const TAP_SCROLL_MS = 1000;
 
 const dayTitle = ({ day, rows }: UpcomingDayRows): string => {
 	const notes = [
@@ -63,11 +81,22 @@ function Content({
 	list,
 	onViewable,
 	onScrollFailed,
+	onListLayout,
+	onUserScroll,
+	onScrollEnd,
+	listHeight,
 }: UpcomingViewProps & {
 	pressed: string | null;
 	list: React.RefObject<DayList | null>;
 	onViewable(info: Viewable): void;
 	onScrollFailed(info: ScrollFailure): void;
+	onListLayout(event: LayoutChangeEvent): void;
+	/** A drag begins: the user scrolls again. */
+	onUserScroll(): void;
+	/** A scroll came to rest. */
+	onScrollEnd(): void;
+	/** The measured height of the list; null before it is known. */
+	listHeight: number | null;
 }): React.JSX.Element {
 	const retry = { label: RETRY, onPress: onRetry };
 	if (
@@ -95,6 +124,7 @@ function Content({
 			) : null}
 			<SectionList
 				ref={list}
+				style={styles.list}
 				sections={sections}
 				// The list also asks for the key of a section, for a visible header or footer.
 				keyExtractor={(item) =>
@@ -104,6 +134,18 @@ function Content({
 				initialNumToRender={DRAWN_AT_ONCE}
 				onViewableItemsChanged={onViewable}
 				onScrollToIndexFailed={onScrollFailed}
+				onLayout={onListLayout}
+				onScrollBeginDrag={onUserScroll}
+				onScrollEndDrag={onScrollEnd}
+				onMomentumScrollEnd={onScrollEnd}
+				// Room below the last day, so that its header can scroll to the top.
+				{...(listHeight === null
+					? {}
+					: {
+							ListFooterComponent: (
+								<View testID="upcoming-footer" style={{ height: listHeight }} />
+							),
+						})}
 				stickySectionHeadersEnabled={false}
 				renderSectionHeader={({ section }) => (
 					<Text accessibilityRole="header" style={styles.dayHeader}>
@@ -153,7 +195,8 @@ function Content({
 }
 
 export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
-	const { snapshot, onPreviousWeek, onNextWeek } = props;
+	const { snapshot, onPreviousWeek, onNextWeek, onPressedChange, actions } =
+		props;
 	const { page } = snapshot;
 	// The pressed day is the one tapped or scrolled to; another week starts at its first open day.
 	const [chosen, setChosen] = useState<string | null>(null);
@@ -182,26 +225,71 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 			}),
 		[],
 	);
+	// A scroll started by a tap runs: the days it passes do not become the pressed one.
+	const tapScroll = useRef(false);
+	const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const endTapScroll = useCallback(() => {
+		tapScroll.current = false;
+		if (tapTimer.current !== null) clearTimeout(tapTimer.current);
+		tapTimer.current = null;
+	}, []);
+	const holdTapScroll = useCallback(() => {
+		tapScroll.current = true;
+		if (tapTimer.current !== null) clearTimeout(tapTimer.current);
+		tapTimer.current = setTimeout(endTapScroll, TAP_SCROLL_MS);
+	}, [endTapScroll]);
+	useEffect(
+		() => () => {
+			if (tapTimer.current !== null) clearTimeout(tapTimer.current);
+		},
+		[],
+	);
+	const [listHeight, setListHeight] = useState<number | null>(null);
 	const pressDay = (date: string) => {
 		setChosen(date);
 		target.current = open.findIndex((day) => day.date === date);
+		holdTapScroll();
 		jump();
 	};
+	const latestPressed = useRef(onPressedChange);
+	latestPressed.current = onPressedChange;
+	useEffect(() => {
+		latestPressed.current?.(pressed);
+	}, [pressed]);
+	useEffect(() => {
+		if (actions === undefined) return;
+		actions.current = {
+			press(n) {
+				const day = page.days[n - 1];
+				if (day === undefined || day.state !== "open") return false;
+				pressDay(day.date);
+				return true;
+			},
+		};
+		return () => {
+			actions.current = null;
+		};
+	});
 	// A row that is not measured yet: scroll toward it, then jump once the rows around it have a layout.
 	const onScrollFailed = useCallback(
 		({ index, averageItemLength }: ScrollFailure) => {
 			list.current
 				?.getScrollResponder()
 				?.scrollTo({ y: averageItemLength * index, animated: false });
+			holdTapScroll();
 			if (retry.current !== null) clearTimeout(retry.current);
 			retry.current = setTimeout(jump, RETRY_JUMP_MS);
 		},
-		[jump],
+		[jump, holdTapScroll],
 	);
 	// The list wants one callback for its whole life.
 	const onViewable = useCallback(({ viewableItems }: Viewable) => {
+		if (tapScroll.current) return;
 		const section = viewableItems[0]?.section as DaySection | undefined;
 		if (section !== undefined) setChosen(section.date);
+	}, []);
+	const onListLayout = useCallback((event: LayoutChangeEvent) => {
+		setListHeight(event.nativeEvent.layout.height);
 	}, []);
 
 	return (
@@ -249,6 +337,10 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 				list={list}
 				onViewable={onViewable}
 				onScrollFailed={onScrollFailed}
+				onListLayout={onListLayout}
+				onUserScroll={endTapScroll}
+				onScrollEnd={endTapScroll}
+				listHeight={listHeight}
 			/>
 		</View>
 	);
@@ -258,6 +350,10 @@ const styles = StyleSheet.create({
 	root: {
 		flex: 1,
 		gap: theme.space.sidebarGroupGap,
+	},
+	// Takes the height the header and the strip leave: the list scrolls itself.
+	list: {
+		flex: 1,
 	},
 	titleRow: {
 		flexDirection: "row",

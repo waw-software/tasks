@@ -42,6 +42,7 @@ Write a command to the control file, then wait for its line:
 | `reset` (`TRUNCATE task_labels, labels, tasks, sections, projects`)                                                                                                                                                                                                                                                                                                                                                             | `reset tasks=0`                                                                                                                                                                                                                         |
 | `seed mixed\|all-done\|done-before-due\|empty\|detail` (refuses a non-empty table; `detail` adds time, rule, description, label and subtasks through the API)                                                                                                                                                                                                                                                                   | `seeded <name> overdue=<n> today=<n> tomorrow=<n> done=<n>` (`done-before-due` first prints `stored completed_at=<ISO>`)                                                                                                                |
 | `seed projects` (refuses when `tasks` or `projects` is not empty; creates Home (red) with Bills and Repairs, Work, an archived Old under Home with Boxes, ten tasks and two Inbox tasks through the API)                                                                                                                                                                                                                        | `seeded projects projects=3 sections=3 inbox=2 open=9 done=1`                                                                                                                                                                           |
+| `seed upcoming` (refuses a non-empty `tasks` table; creates 2 tasks tomorrow, 1 on day 2, 1 on day 4 and a weekly Monday task on the Monday after day 4, through the API; nothing is due today)                                                                                                                                                                                                                                 | `seeded upcoming tomorrow=2 day2=1 day4=1 weekly=1`                                                                                                                                                                                     |
 | `tasks`                                                                                                                                                                                                                                                                                                                                                                                                                         | `tasks open=<n> completed=<n>`                                                                                                                                                                                                          |
 | `devices`                                                                                                                                                                                                                                                                                                                                                                                                                       | `devices active=<n> revoked=<n>`                                                                                                                                                                                                        |
 | `parse-count` (the `POST /parse` requests the server logged since the harness started; an aborted request may not be logged: a lower bound)                                                                                                                                                                                                                                                                                     | `parse-count n=<n>`                                                                                                                                                                                                                     |
@@ -204,6 +205,45 @@ names in parentheses.
   `pnpm --filter @waw/e2e visual --out out/visual/m8-p16 --screen <id> --ios-device $U` for
   `edit-project.ios`, `delete-project.ios`, `edit-label.ios` and `quick-add-project.ios`
   (routes `edit-project`, `delete-project`, `edit-label`, `quick-add-project`).
+- Cleanup: as in "End of the journey" below.
+
+## Upcoming journey (P9)
+
+Set `U`, `C`, `A` as in the task-detail journey; `OUT` is
+`.ship/m9-p9-mobile-journey/evidence/ios`. The script is `.ship/m9-p9-mobile-journey/e2e/journey.sh`
+(run with `HARNESS_LOG=<the harness output file>` and `METRO_LOG=<the Metro output file>`; it stops
+at the first failed check with `FAIL <step>: <reason>` and prints `journey done` only when every
+check passed). After each command, wait for its line in the harness output. The actions of this
+journey are `upcoming-open`, `upcoming-next-week`, `upcoming-this-week`, `upcoming-press-1` …
+`upcoming-press-7` (the nth day of the strip), `upcoming-complete-first`, `upcoming-add` (opens
+quick add and types "Call Anna") and `today-plan-week` (the Plan the week of Today), with
+`detail-open-first` (on the Upcoming tab it opens the first task of the week). The first page is the
+Monday-to-Sunday week that holds tomorrow; "day N" is N days after today, so day 4 is on that page
+or on the next one, and the script presses the strip slot of its weekday (Monday = 1 … Sunday = 7),
+after `upcoming-next-week` when day 4 is past that Sunday. Steps in order; screenshot names in
+parentheses.
+
+- U1: `echo reset > $C` → `reset tasks=0`; `echo "seed upcoming" > $C` → `seeded upcoming
+  tomorrow=2 day2=1 day4=1 weekly=1`; terminate and relaunch the app.
+- U2: `connect-local`; `upcoming-open` (`u2-week`: strip Mo…Su, list from tomorrow, "Nothing
+  planned" on day 3, tab bar Today / Upcoming / Browse).
+- U3: `upcoming-next-week` (`u3-next`: month label, Previous enabled); `upcoming-this-week`;
+  `upcoming-press-<slot of day 4>` (`u3-pressed`: day 4 at the top of the list).
+- U4: `upcoming-complete-first` (`u4-checked`: struck through); `echo "task Send the invoice" > $C` →
+  `"completed":true`.
+- U5: `upcoming-press-<slot of day 4>`; `upcoming-add` (`u5-chip`: "Call Anna" with the date chip of day 4);
+  `quick-add-submit`; `echo "task Call Anna" > $C` → `dueDate` of day 4, `"project":null`.
+- U6: `echo reset > $C`; `echo "seed mixed" > $C` → `seeded mixed …`; relaunch the app;
+  `connect-local`; `today-complete-first` once per open task (5 times) (`u6-all-done`: "Plan the
+  week"); `today-plan-week` (`u6-upcoming`).
+- U7: `upcoming-open`; `detail-open-first` (`u7-detail`: the first task of the week); `detail-back`.
+- U8: `echo up-no-upcoming > $C` → `state up-no-upcoming`; terminate and relaunch the app
+  (`u8-update`: the update screen names "Upcoming"); `continue-limited` (`u8-m8`: tab bar Today /
+  Browse); `echo requests-clear > $C`; `upcoming-open` → the app log shows `waw-dev upcoming-open
+  no-target`; `echo requests > $C` → no line with `/upcoming`.
+- Visual, after `xcrun simctl openurl $U exp://127.0.0.1:8081/--/gallery/quick-add-day`:
+  `pnpm --filter @waw/e2e visual --out out/visual/m9-p9 --screen quick-add-day.ios --ios-device $U`
+  (route `quick-add-day`).
 - Cleanup: as in "End of the journey" below.
 
 ### End of the journey
