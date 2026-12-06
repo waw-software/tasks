@@ -17,6 +17,8 @@ export type ConnectedShellProps = {
 	notice?: string;
 	/** Navigation on (projects): the header keeps "WAW Tasks" and drops Add task and Sign out. */
 	nav?: boolean;
+	/** Default true. False: no ScrollView, so a list in the children fills the screen and scrolls itself. */
+	scrolls?: boolean;
 	children?: ReactNode;
 };
 
@@ -31,10 +33,11 @@ export function ConnectedShell({
 	onAddTask,
 	notice,
 	nav,
+	scrolls = true,
 	children,
 }: ConnectedShellProps): React.JSX.Element {
-	return (
-		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+	const body = (
+		<>
 			<View style={styles.header}>
 				<Text accessibilityRole="header" style={styles.heading}>
 					WAW Tasks
@@ -96,6 +99,14 @@ export function ConnectedShell({
 					onPress={onOpenGallery}
 				/>
 			)}
+		</>
+	);
+	if (!scrolls) {
+		return <View style={[styles.screen, styles.content]}>{body}</View>;
+	}
+	return (
+		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+			{body}
 		</ScrollView>
 	);
 }

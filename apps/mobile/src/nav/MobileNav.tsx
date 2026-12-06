@@ -382,7 +382,7 @@ export function MobileNav(p: MobileNavProps): React.JSX.Element {
 			hasUpcoming={p.upcoming !== undefined}
 			{...(showsAdd ? { onAdd: p.onAdd } : {})}
 		>
-			<ConnectedShell {...p.shell} nav>
+			<ConnectedShell {...p.shell} nav scrolls={state.tab !== "upcoming"}>
 				<View style={state.tab === "today" ? styles.fill : styles.hidden}>
 					{p.today}
 				</View>

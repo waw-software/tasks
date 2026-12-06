@@ -104,6 +104,7 @@ function Content({
 			) : null}
 			<SectionList
 				ref={list}
+				style={styles.list}
 				sections={sections}
 				// The list also asks for the key of a section, for a visible header or footer.
 				keyExtractor={(item) =>
@@ -287,6 +288,10 @@ const styles = StyleSheet.create({
 	root: {
 		flex: 1,
 		gap: theme.space.sidebarGroupGap,
+	},
+	// Takes the height the header and the strip leave: the list scrolls itself.
+	list: {
+		flex: 1,
 	},
 	titleRow: {
 		flexDirection: "row",
