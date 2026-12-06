@@ -174,9 +174,8 @@ export function FilterScreen(p: FilterScreenProps): React.JSX.Element {
 					{snapshot.filter.name}
 				</Text>
 			)}
-			<View style={styles.spacer} />
 			{snapshot.status === "ready" && (
-				<Text style={styles.muted}>{filterCountLine(snapshot.openCount)}</Text>
+				<Text style={styles.count}>{filterCountLine(snapshot.openCount)}</Text>
 			)}
 			{snapshot.status === "ready" && (
 				<Pressable
@@ -274,14 +273,22 @@ const styles = StyleSheet.create({
 		fontFamily: fontFamilies.headingSemibold,
 		fontSize: theme.type.screen,
 		color: theme.color.ink,
+		flex: 1,
+		flexShrink: 1,
 	},
-	spacer: { flex: 1 },
+	count: {
+		flexShrink: 0,
+		fontFamily: fontFamilies.bodyRegular,
+		fontSize: theme.type.bodyMin,
+		color: theme.color.muted,
+	},
 	muted: {
 		fontFamily: fontFamilies.bodyRegular,
 		fontSize: theme.type.bodyMin,
 		color: theme.color.muted,
 	},
 	pencil: {
+		flexShrink: 0,
 		width: 44,
 		height: 44,
 		alignItems: "center",
