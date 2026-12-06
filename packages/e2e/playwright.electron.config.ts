@@ -15,6 +15,7 @@ export default defineConfig({
 	// journeys that handle live tokens or pairing links
 	testMatch: [
 		"connect-electron.spec.ts",
+		"filters-electron.spec.ts",
 		"pair-phone-electron.spec.ts",
 		"pair-phone-web.spec.ts",
 		"pairing-electron.spec.ts",
