@@ -1,6 +1,8 @@
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import {
+	FilterConditionsSchema,
+	FilterConflictSchema,
 	FilterSummarySchema,
 	SearchGroupSchema,
 	SearchResponseSchema,
@@ -70,6 +72,27 @@ describe("REQ-010 AC-36 FilterSummarySchema accepts an added key on the filter a
 				name: "\u{1D49C}".repeat(120),
 			}),
 		).toBe(true);
+	});
+});
+
+describe("FilterConditionsSchema", () => {
+	it("REQ-010 AC-36 FilterConditionsSchema allows added keys", () => {
+		expect(FilterConditionsSchema).toHaveProperty("additionalProperties", true);
+		expect(
+			Value.Check(FilterConditionsSchema, { due: "today", colour: "red" }),
+		).toBe(true);
+	});
+});
+
+describe("FilterConflictSchema", () => {
+	it("FilterConflictSchema lists name_taken, too_many_filters and conflict", () => {
+		for (const error of ["name_taken", "too_many_filters", "conflict"]) {
+			expect(Value.Check(FilterConflictSchema, { error })).toBe(true);
+		}
+		expect(
+			Value.Check(FilterConflictSchema, { error: "too_many_projects" }),
+		).toBe(false);
+		expect(Value.Check(FilterConflictSchema, {})).toBe(false);
 	});
 });
 

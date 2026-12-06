@@ -674,3 +674,257 @@ test("REQ-004 AC-19 an uppercase accented title is found on a C-collation column
 		]);
 	});
 });
+
+interface FilterRef {
+	state: string;
+	id: string;
+	name?: string;
+	color?: string;
+}
+
+interface Filter {
+	id: string;
+	name: string;
+	conditions: Record<string, unknown>;
+	createdAt: string;
+	project: FilterRef | null;
+	label: FilterRef | null;
+	count: number;
+}
+
+interface FilterTasks {
+	filter: Filter;
+	open: { tasks: Task[]; count: number };
+	completed: { tasks: Task[]; count: number };
+}
+
+async function createFilter(
+	origin: string,
+	auth: Headers,
+	name: string,
+	conditions: Record<string, unknown>,
+): Promise<Filter> {
+	return expectJson<Filter>(
+		await send("POST", origin, "/filters", auth, { name, conditions }),
+		201,
+	);
+}
+
+async function listFilters(
+	origin: string,
+	auth: Headers,
+	date = D,
+): Promise<Filter[]> {
+	const response = await fetch(`${origin}/filters?date=${date}`, {
+		headers: auth,
+	});
+	const body = await expectJson<{ filters: Filter[] }>(response, 200);
+	return body.filters;
+}
+
+function patchFilter(
+	origin: string,
+	auth: Headers,
+	id: string,
+	body: Record<string, unknown>,
+): Promise<Response> {
+	return send("PATCH", origin, `/filters/${id}`, auth, body);
+}
+
+async function filterTasks(
+	origin: string,
+	auth: Headers,
+	id: string,
+	date = D,
+): Promise<FilterTasks> {
+	const response = await fetch(`${origin}/filters/${id}/tasks?date=${date}`, {
+		headers: auth,
+	});
+	return expectJson<FilterTasks>(response, 200);
+}
+
+test("REQ-006 AC-26 the 201st filter is 409", async () => {
+	await withSetupServer(async ({ origin, setupCode, databaseUrl }) => {
+		const auth = await claim(origin, setupCode);
+		await runSql(
+			databaseUrl,
+			"insert into filters (id, name, conditions) select gen_random_uuid(), 'Seed ' || g, jsonb_build_object('priority', 'p1') from generate_series(1, 199) g",
+			[],
+		);
+
+		const last = await send("POST", origin, "/filters", auth, {
+			name: "Filter 200",
+			conditions: { priority: "p1" },
+		});
+		expect(last.status).toBe(201);
+		const over = await send("POST", origin, "/filters", auth, {
+			name: "Filter 201",
+			conditions: { priority: "p1" },
+		});
+
+		expect(over.status).toBe(409);
+		expect(await over.json()).toEqual({ error: "too_many_filters" });
+		expect((await listFilters(origin, auth)).length).toBe(200);
+	});
+});
+
+test("two racing renames to the same name give one 200 and one 409", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = await claim(origin, setupCode);
+		const a = await createFilter(origin, auth, "Alpha", { priority: "p1" });
+		const b = await createFilter(origin, auth, "Beta", { priority: "p1" });
+
+		const replies = await Promise.all([
+			patchFilter(origin, auth, a.id, { name: "Work" }),
+			patchFilter(origin, auth, b.id, { name: "work" }),
+		]);
+
+		expect(replies.map((reply) => reply.status).sort()).toEqual([200, 409]);
+		const loser = replies.find((reply) => reply.status === 409);
+		expect(await loser?.json()).toEqual({ error: "name_taken" });
+		const named = (await listFilters(origin, auth)).filter(
+			(filter) => filter.name.toLowerCase() === "work",
+		);
+		expect(named.length).toBe(1);
+	});
+});
+
+test("REQ-004 a filter of an archived project counts 0 and counts again after unarchive", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = await claim(origin, setupCode);
+		const project = await createProject(origin, auth, { name: "Home" });
+		await createTask(origin, auth, {
+			title: "Home task",
+			projectId: project.id,
+		});
+		const filter = await createFilter(origin, auth, "Home filter", {
+			project: project.id,
+		});
+
+		const live = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(live?.count).toBe(1);
+		expect(live?.project?.state).toBe("live");
+
+		expect(
+			(
+				await send("PATCH", origin, `/projects/${project.id}`, auth, {
+					archived: true,
+				})
+			).status,
+		).toBe(200);
+		const archived = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(archived?.count).toBe(0);
+		expect(archived?.project).toMatchObject({
+			state: "archived",
+			id: project.id,
+			name: "Home",
+		});
+		expect(typeof archived?.project?.color).toBe("string");
+
+		expect(
+			(
+				await send("PATCH", origin, `/projects/${project.id}`, auth, {
+					archived: false,
+				})
+			).status,
+		).toBe(200);
+		const back = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(back?.count).toBe(1);
+		expect(back?.project?.state).toBe("live");
+	});
+});
+
+test("REQ-004 deleting the project a filter names (DELETE /projects/:id) leaves the filter with 0 open and 0 completed tasks in GET /filters/:id/tasks, count 0 in GET /filters, and project { state: deleted, id } in both replies", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = await claim(origin, setupCode);
+		const project = await createProject(origin, auth, { name: "Doomed" });
+		await createTask(origin, auth, {
+			title: "Open one",
+			projectId: project.id,
+		});
+		const done = await createTask(origin, auth, {
+			title: "Done one",
+			projectId: project.id,
+		});
+		await complete(origin, auth, done.id, D);
+		const filter = await createFilter(origin, auth, "Doomed filter", {
+			project: project.id,
+		});
+		const before = await filterTasks(origin, auth, filter.id);
+		expect(before.open.count).toBe(1);
+		expect(before.completed.count).toBe(1);
+
+		await remove(origin, auth, `/projects/${project.id}`);
+
+		const listed = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(listed?.count).toBe(0);
+		expect(listed?.project).toEqual({ state: "deleted", id: project.id });
+		const reply = await filterTasks(origin, auth, filter.id);
+		expect(reply.open).toEqual({ tasks: [], count: 0 });
+		expect(reply.completed).toEqual({ tasks: [], count: 0 });
+		expect(reply.filter.project).toEqual({ state: "deleted", id: project.id });
+	});
+});
+
+test("a deleted label's filter counts 0 and reads Deleted", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = await claim(origin, setupCode);
+		const task = await createTask(origin, auth, {
+			title: "Pay",
+			labels: ["money"],
+		});
+		const label = task.labels[0];
+		expect(label).toBeDefined();
+		const labelId = (label as { id: string }).id;
+		const filter = await createFilter(origin, auth, "Money", {
+			label: labelId,
+		});
+		const before = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(before?.count).toBe(1);
+
+		await remove(origin, auth, `/labels/${labelId}`);
+
+		const after = (await listFilters(origin, auth)).find(
+			(item) => item.id === filter.id,
+		);
+		expect(after?.count).toBe(0);
+		expect(after?.label).toEqual({ state: "deleted", id: labelId });
+	});
+});
+
+test("REQ-006 AC-27 GET /filters/:id/tasks lists open and completed", async () => {
+	await withSetupServer(async ({ origin, setupCode }) => {
+		const auth = await claim(origin, setupCode);
+		await createTask(origin, auth, { title: "Garden one" });
+		await createTask(origin, auth, { title: "Garden two" });
+		const done = await createTask(origin, auth, { title: "Garden done" });
+		await complete(origin, auth, done.id, D);
+		await createTask(origin, auth, { title: "Kitchen" });
+		const filter = await createFilter(origin, auth, "Garden", {
+			text: "garden",
+		});
+
+		const reply = await filterTasks(origin, auth, filter.id);
+
+		expect(reply.open.tasks.map((task) => task.title)).toEqual([
+			"Garden one",
+			"Garden two",
+		]);
+		expect(reply.open.count).toBe(2);
+		expect(reply.completed.tasks.map((task) => task.title)).toEqual([
+			"Garden done",
+		]);
+		expect(reply.completed.count).toBe(1);
+		expect(reply.filter).toEqual(filter);
+	});
+});

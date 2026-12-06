@@ -87,6 +87,30 @@ export function conditionSql(c: FilterConditions, today: string): SQL {
 	return and(...parts) ?? sql`true`;
 }
 
+// The open top-level tasks of every filter, counted by one statement; counts keep the list order.
+export async function filterCounts(
+	db: AppDb,
+	list: readonly FilterConditions[],
+	today: string,
+): Promise<number[]> {
+	if (list.length === 0) return [];
+	const [row] = await db
+		.select(
+			Object.fromEntries(
+				list.map((c, i) => [
+					`c${i}`,
+					sql<number>`count(*) filter (where ${conditionSql(c, today)})`.mapWith(
+						Number,
+					),
+				]),
+			),
+		)
+		.from(tasks)
+		.where(and(isNull(tasks.parentId), visibleTask, isNull(tasks.completedAt)))
+		.catch(hideQuery);
+	return list.map((_, i) => Number(row?.[`c${i}`] ?? 0));
+}
+
 export async function searchTasks(
 	db: AppDb,
 	c: FilterConditions,

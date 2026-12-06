@@ -11,27 +11,39 @@ import {
 
 const Uuid = TaskIdParamsSchema.properties.id;
 
-// Reply schema: known keys typed, added keys allowed (a newer server may add one).
-export const FilterConditionsSchema = Type.Object({
-	text: Type.Optional(Type.String()),
-	project: Type.Optional(Type.Union([Type.Literal("inbox"), Uuid])),
-	label: Type.Optional(Uuid),
-	priority: Type.Optional(
-		Type.Union([
-			Type.Literal("p1"),
-			Type.Literal("p1-p2"),
-			Type.Literal("p1-p3"),
-			Type.Literal("p4"),
-		]),
-	),
-	due: Type.Optional(
-		Type.Union([
-			Type.Literal("today"),
-			Type.Literal("overdue"),
-			Type.Literal("this-week"),
-			Type.Literal("no-date"),
-		]),
-	),
+// Known keys typed; added keys are allowed and kept by the reply serializer (a newer server may add one).
+// The raw write checks (checkConditions) still refuse unknown keys.
+export const FilterConditionsSchema = Type.Object(
+	{
+		text: Type.Optional(Type.String()),
+		project: Type.Optional(Type.Union([Type.Literal("inbox"), Uuid])),
+		label: Type.Optional(Uuid),
+		priority: Type.Optional(
+			Type.Union([
+				Type.Literal("p1"),
+				Type.Literal("p1-p2"),
+				Type.Literal("p1-p3"),
+				Type.Literal("p4"),
+			]),
+		),
+		due: Type.Optional(
+			Type.Union([
+				Type.Literal("today"),
+				Type.Literal("overdue"),
+				Type.Literal("this-week"),
+				Type.Literal("no-date"),
+			]),
+		),
+	},
+	{ additionalProperties: true },
+);
+
+export const FilterConflictSchema = Type.Object({
+	error: Type.Union([
+		Type.Literal("name_taken"),
+		Type.Literal("too_many_filters"),
+		Type.Literal("conflict"),
+	]),
 });
 
 export const FilterRefSchema = Type.Union([
@@ -107,6 +119,7 @@ export const FilterDateQuerySchema = Type.Object({ date: CalendarDateSchema });
 
 export type Filter = Static<typeof FilterSchema>;
 export type FilterSummary = Static<typeof FilterSummarySchema>;
+export type FilterConflict = Static<typeof FilterConflictSchema>;
 export type FilterList = Static<typeof FilterListSchema>;
 export type SearchGroup = Static<typeof SearchGroupSchema>;
 export type SearchBody = Static<typeof SearchBodySchema>;
