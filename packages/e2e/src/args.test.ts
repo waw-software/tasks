@@ -420,6 +420,72 @@ describe("manifest", () => {
 		}
 	});
 
+	it("REQ-004 every M9 id is in the manifest with its mockup path or null, and every M9 gallery hash needs a gallery build", () => {
+		const shots = "docs/design/screens/";
+		const w390 = { width: 390, height: 844 };
+		const w1440 = { width: 1440, height: 900 };
+		const web = (
+			id: string,
+			viewport: { width: number; height: number },
+			readyHeading: string,
+			mockup: string | null,
+		): Screen => ({
+			id,
+			surface: "web",
+			route: `/#/gallery/${id.split(".")[0]}`,
+			viewport,
+			readyHeading,
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const expected: readonly Screen[] = [
+			web("upcoming.web-1440", w1440, "WAW Tasks", "desktop/Upcoming.png"),
+			{
+				id: "upcoming.electron",
+				surface: "electron",
+				hash: "#/gallery/upcoming",
+				readyHeading: "WAW Tasks",
+				mockup: `${shots}desktop/Upcoming.png`,
+			},
+			web("upcoming.web-390", w390, "WAW Tasks", "mobile/Upcoming.png"),
+			web("upcoming-later.web-1440", w1440, "WAW Tasks", null),
+			web("quick-add-day.web-1440", w1440, "New task", null),
+			{
+				id: "upcoming.ios",
+				surface: "ios",
+				mockup: `${shots}mobile/Upcoming.png`,
+			},
+			{ id: "quick-add-day.ios", surface: "ios", mockup: null },
+		];
+		for (const entry of expected) {
+			expect(
+				realScreens.find((s) => s.id === entry.id),
+				entry.id,
+			).toStrictEqual(entry);
+			expect(needsGalleryBuild([entry]), entry.id).toBe(
+				entry.surface !== "ios",
+			);
+		}
+		for (const hash of [
+			"#/gallery/upcoming",
+			"#/gallery/upcoming-later",
+			"#/gallery/quick-add-day",
+		]) {
+			expect(
+				needsGalleryBuild([
+					{
+						id: "x.web-390",
+						surface: "web",
+						route: `/${hash}`,
+						viewport: { width: 390, height: 844 },
+						readyHeading: "H",
+						mockup: null,
+					},
+				]),
+				hash,
+			).toBe(true);
+		}
+	});
+
 	it("C3 REQ-007 AC-28 REQ-010 AC-35 REQ-002 AC-08 REQ-003 AC-13 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
 		expect(realScreens.map((s) => s.id)).toEqual([
 			"shell.web-390",

@@ -130,6 +130,30 @@ test("REQ-010 AC-35 the update screen lists Projects for an M7 server", () => {
 	).toEqual(["Projects"]);
 });
 
+test("REQ-010 AC-35 the update screen lists Upcoming for an M8 server", () => {
+	render(
+		view({
+			health: {
+				apiVersion: 1,
+				capabilities: [
+					"connect",
+					"today",
+					"quick-add",
+					"task-detail",
+					"projects",
+				],
+			},
+		}),
+	);
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toEqual(["Upcoming"]);
+});
+
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {
 	const onRetry = vi.fn();
 	const onContinue = vi.fn();

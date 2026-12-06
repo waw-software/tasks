@@ -265,6 +265,24 @@ describe("request recorder", () => {
 		}
 	});
 
+	it("records GET /upcoming with its query keys, no headers", async () => {
+		const up = await upstream();
+		const recorder = await recording(up.url);
+
+		await send(recorder.url, "GET", "/upcoming?from=2026-11-23&to=2026-11-29", {
+			headers: { authorization: "Bearer TOKEN" },
+		});
+		await json(recorder.url, "GET", "/upcomingx");
+
+		expect(recorder.requests()).toStrictEqual([
+			{ method: "GET", path: "/upcoming", bodyKeys: null, titleHasAt: null },
+		]);
+		const dump = JSON.stringify(recorder.requests());
+		for (const secret of ["TOKEN", "2026-11-23", "2026-11-29"]) {
+			expect(dump).not.toContain(secret);
+		}
+	});
+
 	it("REQ-010 AC-34 records no header, cookie or body value", async () => {
 		const up = await upstream();
 		const recorder = await recording(up.url);

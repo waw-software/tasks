@@ -233,4 +233,24 @@ describe("client compatibility policy", () => {
 		expect(missingCapabilities(m7)).toEqual(["projects"]);
 		expect(needsServerUpdate(m7)).toBe(true);
 	});
+
+	it("REQ-010 AC-35 a server without upcoming is too old and names Upcoming", () => {
+		const m8 = {
+			apiVersion: 1,
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+			],
+		};
+
+		expect(KNOWN_CAPABILITIES).toContain("upcoming");
+		expect(
+			(CAPABILITY_LABELS as Readonly<Record<string, string>>).upcoming,
+		).toBe("Upcoming");
+		expect(missingCapabilities(m8)).toEqual(["upcoming"]);
+		expect(needsServerUpdate(m8)).toBe(true);
+	});
 });
