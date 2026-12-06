@@ -840,7 +840,7 @@ test("the search gallery routes open only in a gallery build", async () => {
 	];
 	for (const [hash, width, text] of routes) {
 		const fetchOff = openGalleryRoute(hash, width, false);
-		expect(screen.queryByText(text)).toBeNull();
+		expect(screen.queryAllByText(text)).toHaveLength(0);
 		expect(screen.queryByRole("heading", { name: text })).toBeNull();
 		expect(
 			screen.queryByRole("searchbox", { name: "Search tasks" }),
@@ -851,7 +851,7 @@ test("the search gallery routes open only in a gallery build", async () => {
 		openGalleryRoute(hash, width);
 		await waitFor(() =>
 			expect(
-				screen.queryByText(text) ??
+				screen.queryAllByText(text)[0] ??
 					screen.queryByRole("heading", { name: text }),
 			).not.toBeNull(),
 		);
