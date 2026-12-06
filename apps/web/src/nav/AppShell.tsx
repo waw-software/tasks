@@ -733,7 +733,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 									href: routeHash({ name: "filter", id: filter.id }),
 									count: filter.count,
 								})),
-								...(snapshot.filters ? { filtersEmptyText: "No filters yet" } : {}),
+								...(snapshot.filters
+									? { filtersEmptyText: "No filters yet" }
+									: {}),
 							}
 						: {})}
 					projects={list ? linkRows(projectRows(list)) : []}
