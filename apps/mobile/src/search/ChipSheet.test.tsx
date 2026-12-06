@@ -45,7 +45,7 @@ test("REQ-004 AC-19 Any clears and a value sets the chip", async () => {
 	expect(onChoose).toHaveBeenLastCalledWith("priority", "p1-p2");
 });
 
-test("the chosen value is ticked (accessibilityState selected) on reopening", async () => {
+test("REQ-004 the chosen value is ticked (accessibilityState selected) on reopening", async () => {
 	const props = {
 		kind: "project",
 		list: navList,

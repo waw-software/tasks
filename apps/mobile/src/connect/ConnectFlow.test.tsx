@@ -2813,7 +2813,27 @@ describe("ConnectFlow Upcoming", () => {
 			const { server } = await open({ item: SAVED_ITEM });
 
 			await press("Search");
-			await typeSearch("rent");
+			const field = () => screen.getByLabelText("Search tasks");
+			await fireEvent.changeText(field(), "r");
+			await act(async () => {
+				jest.advanceTimersByTime(100);
+			});
+			await fireEvent.changeText(field(), "re");
+			await act(async () => {
+				jest.advanceTimersByTime(100);
+			});
+			await fireEvent.changeText(field(), "rent");
+			await act(async () => {
+				jest.advanceTimersByTime(249);
+				await settle();
+			});
+
+			expect(server.sent("POST /search")).toBe(0);
+
+			await act(async () => {
+				jest.advanceTimersByTime(1);
+				await settle();
+			});
 
 			expect(server.sent("POST /search")).toBe(1);
 			expect(JSON.parse(server.lastBody("POST /search") ?? "{}")).toMatchObject(
@@ -2842,7 +2862,7 @@ describe("ConnectFlow Upcoming", () => {
 			expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
 			await press("Browse");
 
-			expect(screen.queryByText("Filters")).toBeNull();
+			expect(screen.queryByText("FILTERS")).toBeNull();
 			expect(server.sent("GET /filters")).toBe(0);
 			expect(server.sent("POST /search")).toBe(0);
 		});
@@ -2874,6 +2894,7 @@ describe("ConnectFlow Upcoming", () => {
 			expect(server.sent("POST /search")).toBe(1);
 
 			await press("Today");
+			expect(server.sent("POST /search")).toBe(1);
 			await toggle(/^Pay rent/);
 
 			expect(server.sent(complete)).toBe(2);

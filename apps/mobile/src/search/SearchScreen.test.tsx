@@ -73,11 +73,11 @@ test("REQ-004 AC-19 open and completed groups with Done on 1 Oct · Home", async
 		conditions: { text: "rent" },
 		date: "2026-11-22",
 	});
-	expect(screen.getByText("2 open tasks")).toBeOnTheScreen();
+	expect(screen.getByText("2 OPEN TASKS")).toBeOnTheScreen();
 	expect(
 		screen.getByRole("button", { name: "Renew the rental insurance" }),
 	).toBeOnTheScreen();
-	expect(screen.getByText("Completed")).toBeOnTheScreen();
+	expect(screen.getByText("COMPLETED")).toBeOnTheScreen();
 	expect(screen.getByText(/Done on 1 Oct · Home/)).toBeOnTheScreen();
 	expect(screen.getByText(/Today 09:00/)).toBeOnTheScreen();
 	expect(screen.getByText(/Thu 10 Dec/)).toBeOnTheScreen();
@@ -96,7 +96,7 @@ test("REQ-004 AC-19 open and completed groups with Done on 1 Oct · Home", async
 	expect(s.onSaveAsFilter).toHaveBeenCalledTimes(1);
 });
 
-test("No tasks match. with the card", async () => {
+test("REQ-004 No tasks match. with the card", async () => {
 	const s = await setup(fakeSearchPort({ ok: true, value: noMatchResult }));
 
 	await search(s, "zzz");
@@ -106,10 +106,10 @@ test("No tasks match. with the card", async () => {
 	expect(
 		screen.getByRole("button", { name: "Save as filter" }),
 	).toBeOnTheScreen();
-	expect(screen.queryByText(/open task/)).toBeNull();
+	expect(screen.queryByText(/OPEN TASK/)).toBeNull();
 });
 
-test("a checked row stays struck through", async () => {
+test("REQ-004 a checked row stays struck through", async () => {
 	const s = await setup();
 	await search(s, "rent");
 
@@ -121,11 +121,14 @@ test("a checked row stays struck through", async () => {
 	expect(s.fake.completions).toEqual([{ id: PAY_RENT_ID, completed: true }]);
 	const open = screen.getAllByRole("checkbox", { name: "Pay rent" })[0];
 	expect(open?.props.accessibilityState).toMatchObject({ checked: true });
-	expect(screen.getByText("1 open task")).toBeOnTheScreen();
+	expect(screen.getByText("1 OPEN TASK")).toBeOnTheScreen();
+	expect(screen.getAllByText("Pay rent")[0]).toHaveStyle({
+		textDecorationLine: "line-through",
+	});
 	expect(s.fake.queries).toHaveLength(1);
 });
 
-test("the toggle failure banner", async () => {
+test("REQ-004 the toggle failure banner", async () => {
 	const s = await setup();
 	await search(s, "rent");
 	s.fake.setCompletedReply({ ok: false, error: "unreachable" });
@@ -142,6 +145,9 @@ test("the toggle failure banner", async () => {
 		screen.getAllByRole("checkbox", { name: "Pay rent" })[0]?.props
 			.accessibilityState,
 	).toMatchObject({ checked: false });
+	expect(screen.getAllByText("Pay rent")[0]).not.toHaveStyle({
+		textDecorationLine: "line-through",
+	});
 
 	await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
 	await act(async () => {});
@@ -149,7 +155,7 @@ test("the toggle failure banner", async () => {
 	expect(s.fake.queries).toHaveLength(2);
 });
 
-test("tapping a title opens the task", async () => {
+test("REQ-004 tapping a title opens the task", async () => {
 	const s = await setup();
 	await search(s, "rent");
 
@@ -179,4 +185,27 @@ test("REQ-004 AC-19 pressing the Project chip opens its sheet with Any first; pr
 		screen.getByRole("button", { name: "Project: Home" }),
 	).toBeOnTheScreen();
 	expect(s.fake.queries.at(-1)?.conditions).toEqual({ project: HOME_ID });
+});
+
+test("REQ-004 AC-19 Any in the Project sheet clears the chip", async () => {
+	const s = await setup();
+	await fireEvent.press(screen.getByRole("button", { name: "Project" }));
+	await fireEvent.press(screen.getByRole("radio", { name: "Home" }));
+	await act(async () => {
+		s.fire();
+	});
+	await act(async () => {});
+	const sent = s.fake.queries.length;
+
+	await fireEvent.press(screen.getByRole("button", { name: "Project: Home" }));
+	await fireEvent.press(screen.getByRole("radio", { name: "Any" }));
+	await act(async () => {
+		s.fire();
+	});
+	await act(async () => {});
+
+	expect(screen.getByRole("button", { name: "Project" })).toBeOnTheScreen();
+	expect(screen.queryByRole("button", { name: "Project: Home" })).toBeNull();
+	expect(s.fake.queries).toHaveLength(sent);
+	expect(screen.getByText(SEARCH_IDLE_TEXT)).toBeOnTheScreen();
 });

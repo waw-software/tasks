@@ -482,8 +482,8 @@ describe("Gallery", () => {
 		expect(
 			screen.getByRole("button", { name: "Project: Home" }),
 		).toBeOnTheScreen();
-		expect(screen.getByText("2 open tasks")).toBeOnTheScreen();
-		expect(screen.getByText("Completed")).toBeOnTheScreen();
+		expect(screen.getByText("2 OPEN TASKS")).toBeOnTheScreen();
+		expect(screen.getByText("COMPLETED")).toBeOnTheScreen();
 		expect(screen.getByText("Done on 1 Oct · Home")).toBeOnTheScreen();
 		expect(
 			screen.getByRole("button", { name: "Save as filter" }),

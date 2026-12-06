@@ -1,6 +1,12 @@
 // First, so the probe wraps react-native before anything below loads it.
 import "../test-support/react-native-reads";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react-native";
 import type {
 	ConnectResult,
 	ProjectsBridge,
@@ -418,8 +424,11 @@ test("REQ-004 AC-20 the tab bar has Today, Upcoming, Search, Browse with filters
 
 	await press("Browse");
 
-	expect(screen.getByText("Priority 1")).toBeOnTheScreen();
-	expect(screen.getByText("This week at work")).toBeOnTheScreen();
+	expect(screen.getByText("FILTERS")).toBeOnTheScreen();
+	const first = screen.getByText("Priority 1");
+	const second = screen.getByText("This week at work");
+	expect(first.parent && within(first.parent).getByText("3")).toBeTruthy();
+	expect(second.parent && within(second.parent).getByText("5")).toBeTruthy();
 });
 
 test("REQ-010 AC-34 without filters the tab bar is Today, Upcoming, Browse", async () => {
@@ -433,8 +442,8 @@ test("REQ-010 AC-34 without filters the tab bar is Today, Upcoming, Browse", asy
 
 	await press("Browse");
 
-	expect(screen.queryByText("Filters")).toBeNull();
-	expect(screen.queryByRole("header", { name: "Filters" })).toBeNull();
+	expect(screen.queryByText("FILTERS")).toBeNull();
+	expect(screen.queryByRole("header", { name: "FILTERS" })).toBeNull();
 });
 
 test("REQ-004 the search text and chips survive a tab change", async () => {

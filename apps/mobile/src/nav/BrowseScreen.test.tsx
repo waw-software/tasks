@@ -155,12 +155,11 @@ test("REQ-004 AC-20 FILTERS lists each filter with its count, and a tap opens it
 		<BrowseScreen {...screenProps({ filters: browseFilters, onOpenFilter })} />,
 	);
 
-	expect(screen.getByRole("header", { name: "Filters" })).toBeOnTheScreen();
-	expect(screen.getByRole("button", { name: "Priority 1" })).toHaveTextContent(
-		/3/,
-	);
+	expect(screen.getByRole("header", { name: "FILTERS" })).toBeOnTheScreen();
+	const first = screen.getByRole("button", { name: "Priority 1" });
+	expect(within(first).getByText("3")).toBeOnTheScreen();
 	const second = screen.getByRole("button", { name: "This week at work" });
-	expect(second).toHaveTextContent(/5/);
+	expect(within(second).getByText("5")).toBeOnTheScreen();
 
 	await fireEvent.press(second);
 	expect(onOpenFilter).toHaveBeenCalledTimes(1);
@@ -173,9 +172,9 @@ test("REQ-004 AC-20 FILTERS lists each filter with its count, and a tap opens it
 	expect(screen.getByText("Priority 1")).toBeOnTheScreen();
 
 	await view.rerender(<BrowseScreen {...screenProps()} />);
-	expect(screen.queryByRole("header", { name: "Filters" })).toBeNull();
+	expect(screen.queryByRole("header", { name: "FILTERS" })).toBeNull();
 
 	await view.rerender(<BrowseScreen {...screenProps({ filters: [] })} />);
-	expect(screen.getByRole("header", { name: "Filters" })).toBeOnTheScreen();
+	expect(screen.getByRole("header", { name: "FILTERS" })).toBeOnTheScreen();
 	expect(screen.getByText("No filters yet")).toBeOnTheScreen();
 });
