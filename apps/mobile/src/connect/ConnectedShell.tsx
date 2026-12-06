@@ -105,7 +105,11 @@ export function ConnectedShell({
 		return <View style={[styles.screen, styles.content]}>{body}</View>;
 	}
 	return (
-		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+		<ScrollView
+			style={styles.screen}
+			contentContainerStyle={styles.content}
+			keyboardShouldPersistTaps="handled"
+		>
 			{body}
 		</ScrollView>
 	);

@@ -218,6 +218,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 			<ScrollView
 				horizontal
 				showsHorizontalScrollIndicator={false}
+				keyboardShouldPersistTaps="handled"
 				contentContainerStyle={styles.chips}
 			>
 				{CHIP_KINDS.map((kind) => {
@@ -277,8 +278,8 @@ const styles = StyleSheet.create({
 		paddingHorizontal: theme.space.inputInline,
 		borderWidth: theme.size.controlBorder,
 		borderRadius: theme.radius.input,
-		borderColor: theme.color.muted,
-		backgroundColor: theme.color.surface,
+		borderColor: theme.color.ink,
+		backgroundColor: theme.color.bg,
 	},
 	input: {
 		flex: 1,
@@ -290,9 +291,9 @@ const styles = StyleSheet.create({
 	chip: {
 		minHeight: theme.size.touchTarget,
 		justifyContent: "center",
-		paddingHorizontal: theme.space.buttonInline,
+		paddingHorizontal: theme.space.tabInline,
 		borderWidth: theme.size.controlBorder,
-		borderRadius: theme.radius.button,
+		borderRadius: theme.radius.pill,
 		borderColor: theme.color["border-strong"],
 		backgroundColor: theme.color.bg,
 	},
