@@ -166,7 +166,7 @@ test("REQ-011 AC-38 0003_tasks applies on a database at 0002 and keeps its rows"
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(7);
+			expect(await journalCount(client)).toBe(8);
 			expect(await tableExists(client, "public.tasks")).toBe(true);
 			const deviceTokens = await client.query(
 				"SELECT token_hash FROM public.device_tokens",
@@ -240,7 +240,7 @@ test("REQ-011 AC-38 0004 applies at 0003 and keeps rows", async () => {
 				await server.stop();
 			}
 
-			expect(await journalCount(client)).toBe(7);
+			expect(await journalCount(client)).toBe(8);
 			const kept = await client.query(
 				"SELECT title, priority, due_date::text AS due_date, due_time, recurrence FROM public.tasks",
 			);
@@ -328,7 +328,7 @@ test("REQ-011 AC-38 0005_task_detail applies on a database at 0004 and keeps its
 					today: { tasks: Record<string, unknown>[] };
 				};
 
-				expect(await journalCount(client)).toBe(7);
+				expect(await journalCount(client)).toBe(8);
 				const rows = await client.query(
 					"SELECT title, description, parent_id, position, deleted_at, next_occurrence_id, recurrence, recurrence_anchor FROM public.tasks ORDER BY title",
 				);
@@ -450,7 +450,7 @@ test("REQ-011 AC-38 0006_projects keeps the tasks of 0005 and gives them null pr
 					today: { tasks: Record<string, unknown>[] };
 				};
 
-				expect(await journalCount(client)).toBe(7);
+				expect(await journalCount(client)).toBe(8);
 				expect(await tableExists(client, "public.projects")).toBe(true);
 				expect(await tableExists(client, "public.sections")).toBe(true);
 				const rows = await client.query(
