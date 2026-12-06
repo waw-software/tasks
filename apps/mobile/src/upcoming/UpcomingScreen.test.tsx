@@ -15,7 +15,9 @@ import { AccessibilityInfo, SectionList, StyleSheet } from "react-native";
 import { UpcomingScreen } from "./UpcomingScreen";
 import {
 	BILL_ID,
+	nextUpcomingWeek,
 	REPORT_ID,
+	touchEvent,
 	UPCOMING_NOW,
 	upcomingTask,
 	upcomingWeek,
@@ -30,7 +32,10 @@ type WeekAnswer = (query: {
 }) => ConnectResult<UpcomingView>;
 type SetCompletedAnswer = TasksBridge["setCompleted"];
 
-const answerWeek: WeekAnswer = () => ({ ok: true, value: upcomingWeek });
+const answerWeek: WeekAnswer = ({ from }) => ({
+	ok: true,
+	value: from === nextUpcomingWeek.from ? nextUpcomingWeek : upcomingWeek,
+});
 
 const answerTask: SetCompletedAnswer = async (id, completed) => ({
 	ok: true,
@@ -110,12 +115,52 @@ async function check(name: string) {
 const titles = () =>
 	screen.getAllByRole("checkbox").map((box) => box.props.accessibilityLabel);
 
-/** The position of each named day header among all headers: the names must come in this order. */
-function headerPositions(names: string[]): number[] {
-	const headers = screen.getAllByRole("header");
-	return names.map((name) =>
-		headers.indexOf(screen.getByRole("header", { name })),
-	);
+type Drawn = { props?: Record<string, unknown>; children?: unknown[] | null };
+
+/** Every string below a node, in the order it is drawn. */
+function textOf(node: unknown): string {
+	if (typeof node === "string") return node;
+	return ((node as Drawn).children ?? []).map(textOf).join("");
+}
+
+/** The label of the first checkbox below a node. */
+function checkboxLabel(node: unknown): string | null {
+	if (typeof node === "string") return null;
+	const { props, children } = node as Drawn;
+	if (props?.accessibilityRole === "checkbox") {
+		return String(props.accessibilityLabel);
+	}
+	for (const child of children ?? []) {
+		const found = checkboxLabel(child);
+		if (found !== null) return found;
+	}
+	return null;
+}
+
+/**
+ * The task titles under each header, as drawn: a header and the rows up to the next header.
+ * Keys are the headers in drawing order.
+ */
+function sections(): Record<string, string[]> {
+	const found: Record<string, string[]> = {};
+	let current: string[] = [];
+	const walk = (node: unknown) => {
+		if (typeof node === "string") return;
+		const { props, children } = node as Drawn;
+		if (props?.accessibilityRole === "header") {
+			current = [];
+			found[textOf(node)] = current;
+			return;
+		}
+		if (props?.testID === "task-row") {
+			const title = checkboxLabel(node);
+			if (title !== null) current.push(title);
+			return;
+		}
+		for (const child of children ?? []) walk(child);
+	};
+	walk(screen.toJSON());
+	return found;
 }
 
 function rowOf(title: string) {
@@ -134,16 +179,21 @@ test("REQ-004 AC-17 the list shows Mon 23 Nov · Tomorrow, Tue 24 Nov, Wed 25 No
 	expect(given.week.mock.calls).toEqual([[{ from: "2026-11-23", days: 7 }]]);
 	expect(screen.getByRole("header", { name: "Upcoming" })).toBeOnTheScreen();
 	expect(screen.getByText("November")).toBeOnTheScreen();
-	const positions = headerPositions([
+	// Each task sits under its own day, and an empty day has no row.
+	const drawn = sections();
+	expect(Object.keys(drawn).slice(0, 5)).toEqual([
+		"Upcoming",
 		"Mon 23 Nov · Tomorrow",
 		"Tue 24 Nov",
 		"Wed 25 Nov · Nothing planned",
 		"Thu 26 Nov",
 	]);
-	expect(positions.every((position) => position >= 0)).toBe(true);
-	expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-	// A day with tasks has no "Nothing planned".
-	expect(screen.queryByText(/Tue 24 Nov · /)).toBeNull();
+	expect(drawn).toMatchObject({
+		"Mon 23 Nov · Tomorrow": ["Send the weekly report", "Electricity bill"],
+		"Tue 24 Nov": ["Book the car service"],
+		"Wed 25 Nov · Nothing planned": [],
+		"Thu 26 Nov": ["Prepare the release notes"],
+	});
 	expect(titles()).toEqual([
 		"Send the weekly report",
 		"Electricity bill",
@@ -215,6 +265,180 @@ test("REQ-004 AC-18 tapping Thu 26 on the strip scrolls the list to its header a
 	expect(
 		screen.getByRole("button", { name: "Monday 23 November" }),
 	).not.toBeSelected();
+});
+
+const stripOf = () => within(screen.getByTestId("week-strip"));
+
+/** What shows for 30 November to 6 December. */
+function expectSecondWeek() {
+	expect(screen.getByText("Nov – Dec")).toBeOnTheScreen();
+	expect(screen.queryByText("November")).toBeNull();
+	const drawn = sections();
+	expect(drawn).toMatchObject({
+		"Mon 30 Nov": ["Renew the passport"],
+		"Tue 1 Dec · Nothing planned": [],
+	});
+	expect(Object.keys(drawn)).not.toContain("Mon 23 Nov · Tomorrow");
+	expect(titles()).toEqual(["Renew the passport", "Pay the insurance"]);
+	expect(
+		stripOf().getByRole("button", { name: "Monday 30 November" }),
+	).toBeSelected();
+	expect(
+		stripOf().queryByRole("button", { name: "Monday 23 November" }),
+	).toBeNull();
+	expect(stripOf().getByText("30")).toBeOnTheScreen();
+	expect(stripOf().queryByText("23")).toBeNull();
+}
+
+/** What shows for 23 to 29 November, Monday pressed. */
+function expectFirstWeek() {
+	expect(screen.getByText("November")).toBeOnTheScreen();
+	expect(Object.keys(sections())).toContain("Mon 23 Nov · Tomorrow");
+	expect(titles()).toEqual([
+		"Send the weekly report",
+		"Electricity bill",
+		"Book the car service",
+		"Prepare the release notes",
+	]);
+	expect(
+		stripOf().getByRole("button", { name: "Monday 23 November" }),
+	).toBeSelected();
+}
+
+test("REQ-004 AC-18 Previous week is disabled on the first page; Next week shows 30 November – 6 December and Previous week returns", async () => {
+	const given = fakes();
+	await mount(given);
+	const previous = () => screen.getByRole("button", { name: "Previous week" });
+	expect(previous()).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Next week" })).toBeEnabled();
+	await fireEvent.press(previous());
+	await act(async () => {});
+	expect(given.week).toHaveBeenCalledTimes(1);
+	expectFirstWeek();
+
+	await fireEvent.press(screen.getByRole("button", { name: "Next week" }));
+	await act(async () => {});
+
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-30", days: 7 });
+	expectSecondWeek();
+	expect(previous()).toBeEnabled();
+
+	await fireEvent.press(previous());
+	await act(async () => {});
+
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-23", days: 7 });
+	expectFirstWeek();
+	expect(previous()).toBeDisabled();
+});
+
+test("REQ-004 AC-18 a swipe of dx -60 on the strip shows the next week and dx 60 returns", async () => {
+	const given = fakes();
+	await mount(given);
+	const swipe = async (dx: number) => {
+		const strip = screen.getByTestId("week-strip");
+		const to = 200 + dx;
+		await fireEvent(
+			strip,
+			"responderGrant",
+			touchEvent(200, 40, 200, 40, true, 10),
+		);
+		await fireEvent(
+			strip,
+			"responderMove",
+			touchEvent(200, 40, to, 42, true, 100),
+		);
+		await fireEvent(
+			strip,
+			"responderRelease",
+			touchEvent(200, 40, to, 42, false, 100),
+		);
+		await act(async () => {});
+	};
+
+	await swipe(-60);
+
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-30", days: 7 });
+	expectSecondWeek();
+
+	await swipe(-20);
+	expectSecondWeek();
+
+	await swipe(60);
+
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-23", days: 7 });
+	expectFirstWeek();
+
+	// The first page has no week before it: a swipe back stays.
+	await swipe(60);
+
+	expect(given.week).toHaveBeenCalledTimes(3);
+	expectFirstWeek();
+});
+
+test("REQ-004 AC-18 a scroll that makes another day the first visible one presses that day", async () => {
+	const scrollTo = jest
+		.spyOn(SectionList.prototype, "scrollToLocation")
+		.mockImplementation(() => {});
+	// The list's props are read as it renders: the viewability callback is not on a host element.
+	type Section = { data: unknown[] };
+	type ListProps = {
+		sections: Section[];
+		onViewableItemsChanged(info: {
+			viewableItems: unknown[];
+			changed: unknown[];
+		}): void;
+	};
+	let rendered: ListProps | null = null;
+	const render = SectionList.prototype.render;
+	jest.spyOn(SectionList.prototype, "render").mockImplementation(function (
+		this: SectionList<unknown>,
+	) {
+		rendered = this.props as unknown as ListProps;
+		return render.call(this);
+	});
+	await mount(fakes());
+	const list = rendered as ListProps | null;
+	if (list === null) throw new Error("the SectionList did not render");
+	const sectionsOfList = list.sections;
+	/** The viewability report of a list whose first visible section is the one at `index`. */
+	const scrollTop = async (index: number) => {
+		const section = sectionsOfList[index] as Section;
+		await act(async () => {
+			// The latest render's callback, as the list would call it.
+			(rendered as ListProps | null)?.onViewableItemsChanged({
+				viewableItems: [
+					{
+						item: section.data[0] ?? section,
+						section,
+						index: section.data.length === 0 ? null : 0,
+						key: `s${index}`,
+						isViewable: true,
+					},
+				],
+				changed: [],
+			});
+		});
+	};
+
+	await scrollTop(3);
+
+	expect(
+		screen.getByRole("button", { name: "Thursday 26 November" }),
+	).toBeSelected();
+	expect(
+		screen.getByRole("button", { name: "Monday 23 November" }),
+	).not.toBeSelected();
+
+	await scrollTop(1);
+
+	expect(
+		screen.getByRole("button", { name: "Tuesday 24 November" }),
+	).toBeSelected();
+	expect(
+		screen.getByRole("button", { name: "Thursday 26 November" }),
+	).not.toBeSelected();
+	// The scroll moves the strip; the strip does not scroll the list back.
+	expect(scrollTo).not.toHaveBeenCalled();
 });
 
 test("REQ-004 a checked row stays struck through", async () => {

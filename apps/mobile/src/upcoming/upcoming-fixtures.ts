@@ -46,6 +46,7 @@ export const BILL_ID = "00000000-0000-4000-8000-000000000109";
 export const SERVICE_ID = "00000000-0000-4000-8000-000000000110";
 export const NOTES_ID = "00000000-0000-4000-8000-000000000111";
 export const NEXT_WEEK_ID = "00000000-0000-4000-8000-000000000112";
+export const INSURANCE_ID = "00000000-0000-4000-8000-000000000113";
 
 export function upcomingTask(
 	fields: Pick<TaskView, "id" | "title" | "dueDate"> & Partial<TaskView>,
@@ -111,6 +112,44 @@ const THURSDAY = [
 	}),
 ];
 
+/**
+ * A responder event the way React Native's touch system builds it. PanResponder adds up the
+ * movement of touches that changed after its last read, so the grant, the move and the release
+ * of one swipe carry rising time stamps `at`.
+ */
+export function touchEvent(
+	startX: number,
+	startY: number,
+	x: number,
+	y: number,
+	active: boolean,
+	at: number,
+) {
+	return {
+		touchHistory: {
+			indexOfSingleActiveTouch: 0,
+			mostRecentTimeStamp: at,
+			numberActiveTouches: active ? 1 : 0,
+			touchBank: [
+				{
+					touchActive: active,
+					startPageX: startX,
+					startPageY: startY,
+					startTimeStamp: 0,
+					currentPageX: x,
+					currentPageY: y,
+					currentTimeStamp: at,
+					previousPageX: startX,
+					previousPageY: startY,
+					previousTimeStamp: 0,
+				},
+			],
+		},
+		nativeEvent: { changedTouches: [], touches: [], pageX: x, pageY: y },
+		persist: () => {},
+	};
+}
+
 /** The first page: two tasks tomorrow, one on Tuesday, none on Wednesday, one on Thursday. */
 export const upcomingWeek: UpcomingView = {
 	from: UPCOMING_FROM,
@@ -125,7 +164,7 @@ export const upcomingWeek: UpcomingView = {
 	],
 };
 
-/** 30 November to 6 December: one task on the Monday. */
+/** 30 November to 6 December: a task on the Monday and one on the Thursday. */
 export const nextUpcomingWeek: UpcomingView = {
 	from: "2026-11-30",
 	days: [
@@ -138,7 +177,13 @@ export const nextUpcomingWeek: UpcomingView = {
 		]),
 		dayOf("2026-12-01"),
 		dayOf("2026-12-02"),
-		dayOf("2026-12-03"),
+		dayOf("2026-12-03", [
+			upcomingTask({
+				id: INSURANCE_ID,
+				title: "Pay the insurance",
+				dueDate: "2026-12-03",
+			}),
+		]),
 		dayOf("2026-12-04"),
 		dayOf("2026-12-05"),
 		dayOf("2026-12-06"),

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { type WeekPage, weekPage } from "@waw/api-contract/today";
+import { touchEvent } from "./upcoming-fixtures";
 import { WeekStrip, type WeekStripProps } from "./WeekStrip";
 
 const TODAY = "2026-11-22"; // a Sunday: the first page is 23 to 29 November
@@ -9,6 +10,8 @@ const laterPage = weekPage("2026-11-30", TODAY);
 // Wednesday: Monday to Wednesday are past.
 const midWeekPage = weekPage("2026-11-23", "2026-11-25");
 
+// The strip holds the seven day buttons and the swipe; the Previous and Next week
+// buttons belong to the header of UpcomingView (UpcomingScreen.test.tsx).
 function stripProps(
 	page: WeekPage,
 	props: Partial<WeekStripProps> = {},
@@ -34,51 +37,21 @@ async function renderStrip(
 
 const dayButton = (name: string) => screen.getByRole("button", { name });
 
-/** A touch history the way React Native's responder system builds it. */
-function touches(
-	startX: number,
-	startY: number,
-	x: number,
-	y: number,
-	active: boolean,
-	at: number,
-) {
-	return {
-		touchHistory: {
-			indexOfSingleActiveTouch: 0,
-			mostRecentTimeStamp: at,
-			numberActiveTouches: active ? 1 : 0,
-			touchBank: [
-				{
-					touchActive: active,
-					startPageX: startX,
-					startPageY: startY,
-					startTimeStamp: 0,
-					currentPageX: x,
-					currentPageY: y,
-					currentTimeStamp: at,
-					previousPageX: startX,
-					previousPageY: startY,
-					previousTimeStamp: 0,
-				},
-			],
-		},
-		nativeEvent: { changedTouches: [], touches: [], pageX: x, pageY: y },
-		persist: () => {},
-	};
-}
-
 /** Puts a finger down at the start, moves it to the end and lets go. */
 async function drag(from: [number, number], to: [number, number]) {
 	const strip = screen.getByTestId("week-strip");
 	const [x, y] = from;
 	const [toX, toY] = to;
-	await fireEvent(strip, "responderGrant", touches(x, y, x, y, true, 10));
-	await fireEvent(strip, "responderMove", touches(x, y, toX, toY, true, 100));
+	await fireEvent(strip, "responderGrant", touchEvent(x, y, x, y, true, 10));
+	await fireEvent(
+		strip,
+		"responderMove",
+		touchEvent(x, y, toX, toY, true, 100),
+	);
 	await fireEvent(
 		strip,
 		"responderRelease",
-		touches(x, y, toX, toY, false, 100),
+		touchEvent(x, y, toX, toY, false, 100),
 	);
 }
 
@@ -124,27 +97,6 @@ test("past days are disabled", async () => {
 	}
 	expect(dayButton("Thursday 26 November")).toBeEnabled();
 	expect(props.onPressDay).not.toHaveBeenCalled();
-});
-
-test("Previous week disabled on the first page; Next week pages", async () => {
-	const props = await renderStrip(firstPage);
-
-	expect(dayButton("Previous week")).toBeDisabled();
-	await fireEvent.press(dayButton("Previous week"));
-	expect(props.onPreviousWeek).not.toHaveBeenCalled();
-
-	await fireEvent.press(dayButton("Next week"));
-	expect(props.onNextWeek).toHaveBeenCalledTimes(1);
-	expect(props.onPreviousWeek).not.toHaveBeenCalled();
-});
-
-test("Previous week pages back from a later week", async () => {
-	const props = await renderStrip(laterPage);
-
-	expect(dayButton("Previous week")).toBeEnabled();
-	await fireEvent.press(dayButton("Previous week"));
-
-	expect(props.onPreviousWeek).toHaveBeenCalledTimes(1);
 });
 
 test("a release with dx -60 pages to the next week", async () => {

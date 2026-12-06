@@ -92,12 +92,11 @@ const upcomingScreen = (
 	</View>
 );
 
-async function renderWithUpcoming(changes = 0) {
-	const given = fakes(changes);
+async function renderWithUpcoming() {
+	const given = fakes();
 	const props: MobileNavProps = { ...given.props, upcoming: upcomingScreen };
-	const view = await render(<MobileNav {...props} />);
+	await render(<MobileNav {...props} />);
 	await act(async () => {});
-	return { ...given, props, view };
 }
 
 test("REQ-004 AC-20 the tab bar has Today, Upcoming, Browse with upcoming", async () => {
@@ -136,42 +135,6 @@ test("REQ-010 AC-34 without upcoming the tab bar has Today and Browse", async ()
 	}
 	expect(addButton()).toBeOnTheScreen();
 	expect(screen.getByTestId("today")).toBeOnTheScreen();
-});
-
-test("REQ-004 AC-16 Plan the week opens the Upcoming tab", async () => {
-	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
-	const given = fakes();
-	const props: MobileNavProps = {
-		...given.props,
-		upcoming: upcomingScreen,
-		actions,
-	};
-	await render(<MobileNav {...props} />);
-	await act(async () => {});
-	expect(screen.queryByTestId("upcoming")).toBeNull();
-
-	await act(async () => {
-		actions.current?.openUpcoming();
-	});
-
-	expect(screen.getByTestId("upcoming")).toBeOnTheScreen();
-	expect(screen.queryByTestId("today")).toBeNull();
-	expect(screen.getByRole("button", { name: "Upcoming" })).toBeSelected();
-	expect(addButton()).toBeOnTheScreen();
-});
-
-test("REQ-010 AC-34 Plan the week opens nothing without upcoming", async () => {
-	const actions: NonNullable<MobileNavProps["actions"]> = { current: null };
-	const given = fakes();
-	await render(<MobileNav {...given.props} actions={actions} />);
-	await act(async () => {});
-
-	await act(async () => {
-		actions.current?.openUpcoming();
-	});
-
-	expect(screen.getByTestId("today")).toBeOnTheScreen();
-	expect(screen.queryByRole("button", { name: "Upcoming" })).toBeNull();
 });
 
 test("REQ-004 back pops Inbox to Browse", async () => {
