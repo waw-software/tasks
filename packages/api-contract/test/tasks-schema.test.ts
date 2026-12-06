@@ -741,6 +741,57 @@ describe("task schemas", () => {
 		expect(Value.Check(UpcomingResponseSchema, reply)).toBe(true);
 	});
 
+	it("UpcomingResponseSchema refuses zero days, eight days, a count of -1 or 1.5 and 201 tasks on a day", () => {
+		const { description: _d, ...todayTask } = task;
+		const day = (date: string, extra: object = {}) => ({
+			date,
+			tasks: [],
+			count: 0,
+			...extra,
+		});
+		const dates = [
+			"2026-11-23",
+			"2026-11-24",
+			"2026-11-25",
+			"2026-11-26",
+			"2026-11-27",
+			"2026-11-28",
+			"2026-11-29",
+			"2026-11-30",
+		];
+		const reply = (days: unknown[]) => ({ from: "2026-11-23", days });
+
+		expect(
+			Value.Check(
+				UpcomingResponseSchema,
+				reply(dates.slice(0, 7).map((d) => day(d))),
+			),
+		).toBe(true);
+		expect(Value.Check(UpcomingResponseSchema, reply([]))).toBe(false);
+		expect(
+			Value.Check(UpcomingResponseSchema, reply(dates.map((d) => day(d)))),
+		).toBe(false);
+		for (const count of [-1, 1.5]) {
+			expect(
+				Value.Check(
+					UpcomingResponseSchema,
+					reply([day("2026-11-23", { count })]),
+				),
+				String(count),
+			).toBe(false);
+		}
+		const tasks = many(todayTask, 201);
+		expect(
+			Value.Check(
+				UpcomingDaySchema,
+				day("2026-11-23", { tasks: tasks.slice(0, 200), count: 200 }),
+			),
+		).toBe(true);
+		expect(
+			Value.Check(UpcomingDaySchema, day("2026-11-23", { tasks, count: 201 })),
+		).toBe(false);
+	});
+
 	it("UpcomingQuerySchema refuses days 0, 8 and 1.5 and a from of 2026-1-1", () => {
 		expect(UPCOMING_DAYS_MAX).toBe(7);
 		expect(

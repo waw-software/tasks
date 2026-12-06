@@ -131,6 +131,37 @@ function reply(status: number, body?: unknown): ConnectReply {
 	};
 }
 
+/** A reply with a stream and no Content-Length. */
+function streamedReply(status: number, chunks: Uint8Array[]): ConnectReply {
+	let next = 0;
+	return {
+		...reply(status),
+		body: {
+			getReader: () => ({
+				read: async () => {
+					const value = chunks[next];
+					next += 1;
+					return value === undefined ? { done: true } : { done: false, value };
+				},
+				cancel: async () => {},
+				releaseLock: () => {},
+			}),
+		},
+	};
+}
+
+function utf8Encode(text: string): Uint8Array {
+	return new TextEncoder().encode(text);
+}
+
+function split(bytes: Uint8Array, size: number): Uint8Array[] {
+	const chunks: Uint8Array[] = [];
+	for (let at = 0; at < bytes.byteLength; at += size) {
+		chunks.push(bytes.subarray(at, at + size));
+	}
+	return chunks;
+}
+
 function answering(response: ConnectReply) {
 	const request = vi.fn<RequestFn<null>>();
 	request.mockResolvedValue(response);
@@ -313,7 +344,7 @@ describe("upcoming decoder", () => {
 		).toBeNull();
 	});
 
-	it("REQ-004 the worst-case reply (7 × 200 tasks of 10,240 B built from 4-byte names) is under TODAY_MAX_REPLY_BYTES and decodes", () => {
+	it("REQ-004 the worst-case reply (7 × 200 tasks of 10,240 B built from 4-byte names) is under TODAY_MAX_REPLY_BYTES and decodes", async () => {
 		const glyph = "\u{1D49C}";
 		const stamp = "2026-11-20T09:00:00.000Z";
 		const worstTask = (index: number, date: string) => ({
@@ -346,11 +377,29 @@ describe("upcoming decoder", () => {
 			})),
 		};
 
-		const size = utf8Bytes(JSON.stringify(worst));
+		const json = JSON.stringify(worst);
+		const size = utf8Bytes(json);
 		const decoded = decodeUpcoming(worst, QUERY);
 
+		expect(
+			utf8Bytes(JSON.stringify(worstTask(0, "2026-11-23"))),
+		).toBeLessThanOrEqual(10_240);
 		expect(size).toBeGreaterThan(13_000_000);
 		expect(size).toBeLessThan(TODAY_MAX_REPLY_BYTES);
+		const fetched = await fetchUpcoming(
+			answering(streamedReply(200, split(utf8Encode(json), 65_536))),
+			null,
+			ORIGIN,
+			BEARER,
+			QUERY,
+		);
+		expect(fetched.ok).toBe(true);
+		if (fetched.ok) {
+			expect(fetched.value.days).toHaveLength(7);
+			for (const day of fetched.value.days) {
+				expect(day.tasks).toHaveLength(200);
+			}
+		}
 		expect(decoded?.days).toHaveLength(7);
 		for (const day of decoded?.days ?? []) {
 			expect(day.tasks).toHaveLength(200);

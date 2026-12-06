@@ -1053,6 +1053,28 @@ describe("projects calls with the active credential", () => {
 			call: (connection) =>
 				connection.tasks.setCompleted(ID, true, "2026-11-29"),
 		},
+		{
+			name: "an Upcoming task title",
+			line: UPCOMING_LINE,
+			body: (text) => ({
+				...UPCOMING,
+				days: [
+					{
+						date: "2026-11-30",
+						tasks: [
+							{
+								...OPEN_TASK,
+								dueDate: "2026-11-30",
+								title: `Water ${text}`,
+							},
+						],
+						count: 1,
+					},
+					...UPCOMING.days.slice(1),
+				],
+			}),
+			call: (connection) => connection.upcoming.week(UPCOMING_QUERY),
+		},
 	];
 
 	it.each(TODAY_TOKEN_CASES.map((row) => [row.name, row] as const))(
