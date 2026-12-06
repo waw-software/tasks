@@ -224,7 +224,7 @@ const PROJECTS_CALLS: {
 ];
 
 describe("createBridge", () => {
-	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 REQ-010 the bridge has exactly the six connect calls, the five task calls, the seven task-detail calls, the fourteen projects calls, pairing.issue, and also onQuickAddRequest", () => {
+	it("REQ-007 AC-28 REQ-004 REQ-005 REQ-002 REQ-010 the bridge has exactly the six connect calls, the five task calls, the upcoming week call, the seven task-detail calls, the fourteen projects calls, pairing.issue, and also onQuickAddRequest", () => {
 		const bridge = createBridge(async () => undefined, noListen);
 		const methods: (keyof TasksBridge)[] = Object.keys(
 			bridge.tasks,
@@ -233,11 +233,14 @@ describe("createBridge", () => {
 		expect(Object.keys(bridge)).toEqual([
 			"connect",
 			"tasks",
+			"upcoming",
 			"taskDetail",
 			"projects",
 			"pairing",
 			"onQuickAddRequest",
 		]);
+		expect(Object.keys(bridge.upcoming)).toEqual(["week"]);
+		expect(Object.isFrozen(bridge.upcoming)).toBe(true);
 		expect(Object.keys(bridge.projects).sort()).toEqual([
 			"cascade",
 			"create",
@@ -321,6 +324,19 @@ describe("createBridge", () => {
 			expect(seen).toEqual([[channel, ...args]]);
 		},
 	);
+
+	it("REQ-004 exposes upcoming.week on its channel", async () => {
+		const query = { from: "2026-11-23", days: 7 };
+		const sentinel = { answerOf: "waw:upcoming:week" };
+		const seen: unknown[][] = [];
+		const bridge = createBridge(async (name, ...rest) => {
+			seen.push([name, ...rest]);
+			return sentinel;
+		}, noListen);
+
+		await expect(bridge.upcoming.week(query)).resolves.toBe(sentinel);
+		expect(seen).toStrictEqual([["waw:upcoming:week", query]]);
+	});
 
 	it.each(DETAIL_CALLS)(
 		"REQ-002 each method forwards on its own channel only ($method)",

@@ -3,6 +3,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -11,12 +12,14 @@ import {
 	createDesktopProjectsAdapter,
 	createDesktopTaskDetailAdapter,
 	createDesktopTasksAdapter,
+	createDesktopUpcomingAdapter,
 	findDesktopBridge,
 	findDesktopPairing,
 	findDesktopProjects,
 	findDesktopQuickAddRequests,
 	findDesktopTaskDetail,
 	findDesktopTasks,
+	findDesktopUpcoming,
 } from "./desktop.ts";
 
 type Bridge = DesktopBridge["connect"];
@@ -441,6 +444,53 @@ describe("desktop projects adapter", () => {
 			expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
 		},
 	);
+});
+
+const upcomingQuery = { from: "2026-11-23", days: 7 };
+
+function fakeUpcoming(answer: () => Promise<never>) {
+	return { week: vi.fn(answer) } satisfies UpcomingBridge;
+}
+
+describe("desktop upcoming adapter", () => {
+	it("REQ-004 findDesktopUpcoming is null without the namespace or the call", () => {
+		const upcoming = fakeUpcoming(() => new Promise<never>(() => {}));
+		const connect = fakeBridge(() => new Promise<never>(() => {}));
+		const hosts: { wawDesktop?: unknown }[] = [
+			{},
+			{ wawDesktop: null },
+			{ wawDesktop: {} },
+			{ wawDesktop: { connect } },
+			{ wawDesktop: { upcoming: null } },
+			{ wawDesktop: { upcoming: "x" } },
+			{ wawDesktop: { upcoming: {} } },
+			{ wawDesktop: { upcoming: { week: "x" } } },
+		];
+
+		for (const host of hosts) expect(findDesktopUpcoming(host)).toBeNull();
+		expect(findDesktopUpcoming({ wawDesktop: { connect, upcoming } })).toBe(
+			upcoming,
+		);
+	});
+
+	it("REQ-004 the upcoming adapter passes a reply through and a refused week resolves to invalid-response", async () => {
+		const sentinel = { ok: true, value: null } as never;
+		const bridge = fakeUpcoming(async () => sentinel);
+
+		expect(await createDesktopUpcomingAdapter(bridge).week(upcomingQuery)).toBe(
+			sentinel,
+		);
+		expect(bridge.week.mock.calls).toStrictEqual([[upcomingQuery]]);
+
+		const refusing = fakeUpcoming(async () => {
+			throw new Error("secret detail");
+		});
+		const result =
+			await createDesktopUpcomingAdapter(refusing).week(upcomingQuery);
+
+		expect(result).toStrictEqual({ ok: false, error: "invalid-response" });
+		expect(JSON.stringify(result)).not.toContain("secret");
+	});
 });
 
 describe("desktop pairing adapter", () => {
