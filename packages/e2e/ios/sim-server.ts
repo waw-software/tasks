@@ -42,11 +42,13 @@ import {
 	requestsDoneLine,
 	seededLine,
 	seededProjectsLine,
+	seededUpcomingLine,
+	type SeedTask,
 	storedLine,
-	type TaskFixtureName,
 	type TaskRecord,
 	taskLine,
 	tasksLine,
+	upcomingFixture,
 } from "./sim-seed.ts";
 
 const beside = (name: string) => fileURLToPath(new URL(name, import.meta.url));
@@ -584,8 +586,8 @@ async function postProjects(harness: Harness, today: string): Promise<boolean> {
 /** Creates and completes the fixture's tasks through the routes; returns their ids, or null after printing why it stopped. */
 async function postTasks(
 	harness: Harness,
-	fixture: TaskFixtureName,
-	today: string,
+	fixture: FixtureName,
+	tasks: readonly SeedTask[],
 ): Promise<string[] | null> {
 	const refused = (route: string, status: number) => {
 		println(`error seed ${fixture}: POST ${route} -> ${status}`);
@@ -594,7 +596,7 @@ async function postTasks(
 	const ids: string[] = [];
 	const completed: string[] = [];
 	try {
-		for (const task of fixtureTasks(fixture, today)) {
+		for (const task of tasks) {
 			const { title, dueDate, priority } = task;
 			const response = await post(harness, "/tasks", {
 				title,
@@ -665,7 +667,14 @@ async function seed(harness: Harness, fixture: FixtureName): Promise<void> {
 		}
 		return;
 	}
-	const ids = await postTasks(harness, fixture, today);
+	if (fixture === "upcoming") {
+		const upcoming = upcomingFixture(today);
+		if ((await postTasks(harness, fixture, upcoming.tasks)) !== null) {
+			println(seededUpcomingLine(upcoming));
+		}
+		return;
+	}
+	const ids = await postTasks(harness, fixture, fixtureTasks(fixture, today));
 	if (ids === null) return;
 	if (fixture === "done-before-due") {
 		// No route sets a past completion, so the harness writes it itself.

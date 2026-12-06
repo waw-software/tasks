@@ -1,5 +1,6 @@
 import type { ProjectsBridge } from "@waw/api-contract/connect";
 import {
+	dueDayLabel,
 	type HighlightSegment,
 	highlightSegments,
 	type LabelCountView,
@@ -226,6 +227,7 @@ export type GallerySection =
 	| "quick-add"
 	| "quick-add-plain"
 	| "quick-add-project"
+	| "quick-add-day"
 	| "edit-project"
 	| "delete-project"
 	| "edit-label"
@@ -256,6 +258,7 @@ const titles: Record<GallerySection, string> = {
 	"quick-add": "New task",
 	"quick-add-plain": "New task",
 	"quick-add-project": "New task",
+	"quick-add-day": "New task",
 	"edit-project": "Edit project",
 	"delete-project": "Edit project",
 	"edit-label": "Browse",
@@ -301,6 +304,8 @@ const m6Shown = shownKinds((name) =>
 const plainShown = shownKinds((name) => ["connect", "today"].includes(name));
 
 type QuickAddFixture = {
+	/** The text in the sheet; the sample parse text when not given. */
+	text?: string;
 	segments: HighlightSegment[];
 	chips: QuickAddChip[];
 	showTime: boolean;
@@ -347,6 +352,14 @@ const projectQuickAddFixture: QuickAddFixture = {
 		homeChoice,
 	),
 	chips: quickAddChips(sampleParse, sampleToday, projectsShown, homeChoice),
+	showTime: true,
+};
+
+/** Quick add opened from Upcoming with Thursday 26 Nov pressed: its date chip shows before any date is typed. */
+const dayQuickAddFixture: QuickAddFixture = {
+	text: "Call Anna",
+	segments: highlightSegments("Call Anna", [], projectsShown),
+	chips: [{ kind: "date", text: dueDayLabel("2026-11-26", sampleToday) }],
 	showTime: true,
 };
 
@@ -618,6 +631,10 @@ export default function Gallery({
 		);
 	}
 
+	if (section === "quick-add-day") {
+		return <QuickAddGallery fixture={dayQuickAddFixture} />;
+	}
+
 	if (section === "edit-project" || section === "delete-project") {
 		return <EditProjectGallery deleting={section === "delete-project"} />;
 	}
@@ -747,16 +764,35 @@ function NavGallery({
 }) {
 	const [snapshot] = useState(() => readySnapshot(projectsData));
 	const [showCompleted, setShowCompleted] = useState(false);
+	if (section === "upcoming") {
+		// Not in the shell's ScrollView: the day list scrolls on its own.
+		return (
+			<NavFrame
+				tab="upcoming"
+				hasUpcoming
+				onTabChange={() => {}}
+				onAdd={() => {}}
+			>
+				<View style={styles.upcoming}>
+					<Text accessibilityRole="header" style={styles.upcomingHeading}>
+						WAW Tasks
+					</Text>
+					<UpcomingView
+						snapshot={upcomingSnapshot}
+						onToggle={() => {}}
+						onRetry={() => {}}
+						onPreviousWeek={() => {}}
+						onNextWeek={() => {}}
+						projectMarkers
+					/>
+				</View>
+			</NavFrame>
+		);
+	}
 	return (
 		<NavFrame
-			tab={
-				section === "today-tabs"
-					? "today"
-					: section === "upcoming"
-						? "upcoming"
-						: "browse"
-			}
-			hasUpcoming={section === "today-tabs" || section === "upcoming"}
+			tab={section === "today-tabs" ? "today" : "browse"}
+			hasUpcoming={section === "today-tabs"}
 			onTabChange={() => {}}
 			{...(section === "browse" ||
 			section === "project" ||
@@ -779,16 +815,6 @@ function NavGallery({
 						onShowCompleted={setShowCompleted}
 						onToggle={() => {}}
 						onRetry={() => {}}
-						projectMarkers
-					/>
-				) : null}
-				{section === "upcoming" ? (
-					<UpcomingView
-						snapshot={upcomingSnapshot}
-						onToggle={() => {}}
-						onRetry={() => {}}
-						onPreviousWeek={() => {}}
-						onNextWeek={() => {}}
 						projectMarkers
 					/>
 				) : null}
@@ -860,9 +886,10 @@ function QuickAddGallery({
 	fixture: QuickAddFixture;
 	hintText?: string;
 }) {
-	const [text, setText] = useState(sampleText);
+	const initial = fixture.text ?? sampleText;
+	const [text, setText] = useState(initial);
 	const [manual, setManual] = useState<ManualFields>({});
-	const unchanged = text === sampleText;
+	const unchanged = text === initial;
 	return (
 		<>
 			<TodayGallery data={mixedData} />
@@ -1218,6 +1245,19 @@ const styles = StyleSheet.create({
 	screen: {
 		flex: 1,
 		backgroundColor: theme.color.bg,
+	},
+	upcoming: {
+		flex: 1,
+		gap: theme.space.dialogPadding,
+		// As the shell: clears the status bar.
+		paddingTop: 72,
+		paddingHorizontal: theme.space.sheetPadding,
+		backgroundColor: theme.color.bg,
+	},
+	upcomingHeading: {
+		fontFamily: fontFamilies.headingSemibold,
+		fontSize: theme.type.screen,
+		color: theme.color.ink,
 	},
 	content: {
 		padding: 20,

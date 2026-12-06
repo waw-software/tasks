@@ -9,7 +9,7 @@ export type TaskFixtureName =
 	| "empty"
 	| "detail";
 
-export type FixtureName = TaskFixtureName | "projects";
+export type FixtureName = TaskFixtureName | "projects" | "upcoming";
 
 export interface SeedTask {
 	title: string;
@@ -266,6 +266,55 @@ export function seededProjectsLine(fixture: ProjectsFixture): string {
 	return `seeded projects projects=${fixture.projects.length} sections=${fixture.sections.length} inbox=${inbox} open=${open} done=${fixture.tasks.length - open}`;
 }
 
+export interface UpcomingFixture {
+	tasks: SeedTask[];
+}
+
+const WEEKLY_MONDAY = "FREQ=WEEKLY;BYDAY=MO";
+
+/** The first Monday strictly after the date. */
+function mondayAfter(date: string): string {
+	const weekday = toUtcDate(date).getUTCDay();
+	return addDays(date, (8 - weekday) % 7 || 7);
+}
+
+/**
+ * The upcoming fixture: 2 tasks tomorrow, 1 on day 2, 1 on day 4 (day 1 is tomorrow) and a
+ * weekly task on the Monday after day 4, so day 3 has nothing planned. Nothing is due today.
+ */
+export function upcomingFixture(today: string): UpcomingFixture {
+	const task = (
+		title: string,
+		priority: SeedTask["priority"],
+		dueDate: string,
+		extras: Partial<SeedTask> = {},
+	): SeedTask => ({ title, priority, dueDate, completed: false, ...extras });
+	const day4 = addDays(today, 4);
+	return {
+		tasks: [
+			task("Send the invoice", 1, addDays(today, 1)),
+			task("Buy milk", 4, addDays(today, 1)),
+			task("Call the dentist", 3, addDays(today, 2)),
+			task("Renew the passport", 2, day4),
+			task("Water the plants", 4, mondayAfter(day4), {
+				recurrence: WEEKLY_MONDAY,
+			}),
+		],
+	};
+}
+
+export function seededUpcomingLine(fixture: UpcomingFixture): string {
+	const dates = [...new Set(fixture.tasks.map((task) => task.dueDate))].sort();
+	const count = (date: string | undefined) =>
+		fixture.tasks.filter(
+			(task) => task.recurrence === undefined && task.dueDate === date,
+		).length;
+	const weekly = fixture.tasks.filter(
+		(task) => task.recurrence !== undefined,
+	).length;
+	return `seeded upcoming tomorrow=${count(dates[0])} day2=${count(dates[1])} day4=${count(dates[2])} weekly=${weekly}`;
+}
+
 export function seededLine(
 	name: TaskFixtureName,
 	tasks: readonly SeedTask[],
@@ -440,7 +489,9 @@ const PLAIN_COMMANDS = [
 ] as const;
 
 function isFixtureName(name: string): name is FixtureName {
-	return Object.hasOwn(FIXTURES, name) || name === "projects";
+	return (
+		Object.hasOwn(FIXTURES, name) || name === "projects" || name === "upcoming"
+	);
 }
 
 /** Reads one control line. An error never quotes the line: it may hold anything. */

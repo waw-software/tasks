@@ -1026,19 +1026,20 @@ describe("useQuickAdd", () => {
 		async function mountWithDay(defaultDueDate: () => string | null) {
 			const fake = fakeTasks();
 			const onAdded = jest.fn();
+			const onUnauthorized = jest.fn(async () => undefined);
 			const dueDates = { defaultDueDate };
 			const hook = await renderHook(() =>
 				useQuickAdd({
 					tasks: fake.tasks,
 					hasCapability: (name) => M6.has(name),
 					today: () => TODAY,
-					onUnauthorized: jest.fn(async () => undefined),
+					onUnauthorized,
 					onAdded,
 					...{ dueDates },
 				}),
 			);
 			const current = (): QuickAdd => hook.result.current;
-			return { ...fake, ...hook, current, onAdded };
+			return { ...fake, ...hook, current, onAdded, onUnauthorized };
 		}
 
 		it("REQ-005 AC-23 the pressed day is the default with its chip", async () => {

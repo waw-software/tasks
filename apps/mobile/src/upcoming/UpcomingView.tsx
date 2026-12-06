@@ -22,6 +22,15 @@ export type UpcomingViewProps = {
 	onOpen?(id: string): void;
 	/** Given with the capability projects: a row shows its project. */
 	projectMarkers?: boolean;
+	/** Told the pressed day whenever it changes; for quick add's default day. */
+	onPressedChange?(date: string | null): void;
+	/** Filled while mounted with the call that presses the nth day of the strip; for the dev actions. */
+	actions?: { current: UpcomingViewActions | null };
+};
+
+/** What the dev actions do on the view; false = no such open day. */
+export type UpcomingViewActions = {
+	press(n: number): boolean;
 };
 
 const LOADING = "Loading…";
@@ -153,7 +162,8 @@ function Content({
 }
 
 export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
-	const { snapshot, onPreviousWeek, onNextWeek } = props;
+	const { snapshot, onPreviousWeek, onNextWeek, onPressedChange, actions } =
+		props;
 	const { page } = snapshot;
 	// The pressed day is the one tapped or scrolled to; another week starts at its first open day.
 	const [chosen, setChosen] = useState<string | null>(null);
@@ -187,6 +197,25 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 		target.current = open.findIndex((day) => day.date === date);
 		jump();
 	};
+	const latestPressed = useRef(onPressedChange);
+	latestPressed.current = onPressedChange;
+	useEffect(() => {
+		latestPressed.current?.(pressed);
+	}, [pressed]);
+	useEffect(() => {
+		if (actions === undefined) return;
+		actions.current = {
+			press(n) {
+				const day = page.days[n - 1];
+				if (day === undefined || day.state !== "open") return false;
+				pressDay(day.date);
+				return true;
+			},
+		};
+		return () => {
+			actions.current = null;
+		};
+	});
 	// A row that is not measured yet: scroll toward it, then jump once the rows around it have a layout.
 	const onScrollFailed = useCallback(
 		({ index, averageItemLength }: ScrollFailure) => {

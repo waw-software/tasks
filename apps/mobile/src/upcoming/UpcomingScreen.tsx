@@ -17,7 +17,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { AppState } from "react-native";
-import { UpcomingView } from "./UpcomingView";
+import { UpcomingView, type UpcomingViewActions } from "./UpcomingView";
 
 export type UpcomingScreenProps = {
 	upcoming: UpcomingBridge;
@@ -30,6 +30,22 @@ export type UpcomingScreenProps = {
 	projectMarkers?: boolean;
 	/** Bumped by a write elsewhere (a detail change): the week is read again. */
 	changes?: number;
+	/** Written with the pressed day while mounted, null after: quick add's default day. */
+	pressedDay?: { current: string | null };
+	/** Filled while mounted, null after unmount; for the dev actions. */
+	actions?: { current: UpcomingActions | null };
+};
+
+/** What the dev deep links do on the screen; false = nothing to act on. */
+export type UpcomingActions = {
+	thisWeek(): boolean;
+	nextWeek(): boolean;
+	/** Presses the nth day (1..7) of the strip. */
+	press(n: number): boolean;
+	/** Completes the first open task of the week. */
+	completeFirst(): boolean;
+	/** Opens the first task of the week; false without task detail or a task. */
+	openFirst(): boolean;
 };
 
 const clock: TodayClock = {
@@ -54,8 +70,11 @@ export function UpcomingScreen({
 	detail,
 	projectMarkers,
 	changes = 0,
+	pressedDay,
+	actions,
 }: UpcomingScreenProps): React.JSX.Element {
 	const [store, setStore] = useState<UpcomingStore | null>(null);
+	const viewActions = useRef<UpcomingViewActions | null>(null);
 	const initial = useMemo(firstPage, []);
 	const latest = useRef(onUnauthorized);
 	latest.current = onUnauthorized;
@@ -90,6 +109,59 @@ export function UpcomingScreen({
 		seenChanges.current = changes;
 		void store?.refresh();
 	}, [changes, store]);
+
+	useEffect(() => {
+		if (actions === undefined) return;
+		actions.current = {
+			thisWeek() {
+				if (store === null) return false;
+				store.thisWeek();
+				return true;
+			},
+			nextWeek() {
+				if (store === null || store.getSnapshot().page.next === null) {
+					return false;
+				}
+				store.nextWeek();
+				return true;
+			},
+			press: (n) => viewActions.current?.press(n) ?? false,
+			completeFirst() {
+				const now = store?.getSnapshot();
+				if (store === null || now?.status !== "ready") return false;
+				for (const entry of now.days) {
+					const row = entry.rows.find((r) => !r.checked);
+					if (row !== undefined) {
+						void store.toggle(row.task.id, true);
+						return true;
+					}
+				}
+				return false;
+			},
+			openFirst() {
+				const now = store?.getSnapshot();
+				if (detail === undefined || now?.status !== "ready") return false;
+				for (const entry of now.days) {
+					const row = entry.rows[0];
+					if (row !== undefined) {
+						detail.onOpen(row.task.id);
+						return true;
+					}
+				}
+				return false;
+			},
+		};
+		return () => {
+			actions.current = null;
+		};
+	}, [actions, store, detail]);
+
+	useEffect(
+		() => () => {
+			if (pressedDay) pressedDay.current = null;
+		},
+		[pressedDay],
+	);
 
 	const subscribe = useCallback(
 		(listener: () => void) => (store ? store.subscribe(listener) : () => {}),
@@ -130,6 +202,10 @@ export function UpcomingScreen({
 			onRetry={() => void store?.refresh()}
 			onPreviousWeek={() => store?.previousWeek()}
 			onNextWeek={() => store?.nextWeek()}
+			actions={viewActions}
+			onPressedChange={(date) => {
+				if (pressedDay) pressedDay.current = date;
+			}}
 			{...(detail ? { onOpen: detail.onOpen } : {})}
 			{...(projectMarkers !== undefined ? { projectMarkers } : {})}
 		/>

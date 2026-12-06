@@ -36,7 +36,10 @@ import {
 	type TaskDetailMove,
 } from "../task-detail/TaskDetailHost";
 import { type TodayActions, TodayScreen } from "../today/TodayScreen";
-import { UpcomingScreen } from "../upcoming/UpcomingScreen";
+import {
+	type UpcomingActions,
+	UpcomingScreen,
+} from "../upcoming/UpcomingScreen";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
@@ -62,6 +65,16 @@ export type ScreenName =
 	| "scan"
 	| "update"
 	| "shell";
+/** What the dev actions do with the Upcoming tab; each returns false without a target. */
+export type UpcomingControl = UpcomingActions & {
+	/** Opens the tab. */
+	open(): boolean;
+	/** The Plan the week of Today: opens the tab, only from Today. */
+	planWeek(): boolean;
+	/** Opens quick add on the tab and types the text; false off the tab. */
+	add(text: string): boolean;
+};
+
 export type FlowControl = {
 	screen: ScreenName;
 	submit(i: ConnectInput): void;
@@ -81,6 +94,18 @@ export type FlowControl = {
 	detail?: TaskDetailActions;
 	/** Present only while the shell has the capability projects; for the dev actions. */
 	nav?: NavActions;
+	/** Present only while the shell has the capability upcoming; for the dev actions. */
+	upcoming?: UpcomingControl;
+};
+
+/** The refs the Upcoming tab shares with the flow. */
+type UpcomingRefs = {
+	/** Filled while the tab is mounted. */
+	actions: MutableRefObject<UpcomingActions | null>;
+	/** The day pressed on the tab; null elsewhere. */
+	pressedDay: { current: string | null };
+	/** Filled while the nav is mounted with the call that opens the tab. */
+	open: { current: (() => void) | null };
 };
 
 type Screen =
@@ -206,12 +231,14 @@ function ShellWithNav({
 	quickAddActions,
 	detailActions,
 	navActions,
+	upcomingRefs,
 	openTaskId,
 	onOpenTask,
 	shell,
 }: {
 	tasks: TasksBridge;
 	projects: ProjectsBridge;
+	upcomingRefs: UpcomingRefs;
 	/** Present only with the capability upcoming. */
 	upcoming: UpcomingBridge | null;
 	serverUrl: string;
@@ -255,7 +282,7 @@ function ShellWithNav({
 				: null,
 		[detail, bump, reportFailure],
 	);
-	const openUpcoming = useRef<(() => void) | null>(null);
+	const openUpcoming = upcomingRefs.open;
 	const placeRef = useRef<string | null>(null);
 	const listRef = useRef(nav.snapshot.projects);
 	listRef.current = nav.snapshot.projects;
@@ -286,6 +313,7 @@ function ShellWithNav({
 		onUnauthorized,
 		onAdded: () => todayActions.current?.refresh(),
 		...(navDetail ? { detail: navDetail } : {}),
+		dueDates: { defaultDueDate: () => upcomingRefs.pressedDay.current },
 		projects: {
 			choices: () =>
 				listRef.current
@@ -349,6 +377,8 @@ function ShellWithNav({
 										onUnauthorized={onUnauthorized}
 										changes={changes}
 										projectMarkers
+										pressedDay={upcomingRefs.pressedDay}
+										actions={upcomingRefs.actions}
 										{...(detail
 											? {
 													detail: {
@@ -415,6 +445,11 @@ export function ConnectFlow({
 	const quickAddActions = useRef<QuickAddActions | null>(null);
 	const detailActions = useRef<TaskDetailActions | null>(null);
 	const navActions = useRef<NavActions | null>(null);
+	const upcomingRefs = useRef<UpcomingRefs>({
+		actions: { current: null },
+		pressedDay: { current: null },
+		open: { current: null },
+	}).current;
 	// Held here, not in the shell: the control the dev actions read follows it.
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	// A ref: a second code or press can come before the next render.
@@ -653,7 +688,11 @@ export function ConnectFlow({
 							reopenFirstCompleted: () =>
 								todayActions.current?.reopenFirstCompleted(),
 							refresh: () => todayActions.current?.refresh(),
-							openFirst: () => todayActions.current?.openFirst() ?? false,
+							// On the Upcoming tab the first task is the first of its week.
+							openFirst: () =>
+								upcomingRefs.actions.current?.openFirst() ??
+								todayActions.current?.openFirst() ??
+								false,
 						},
 						quickAdd: {
 							open: () => quickAddActions.current?.open(),
@@ -703,6 +742,41 @@ export function ConnectFlow({
 							renameLabel: (f, t) =>
 								navActions.current?.renameLabel(f, t) ?? false,
 							deleteLabel: (n) => navActions.current?.deleteLabel(n) ?? false,
+						},
+					}
+				: {}),
+			...(showsToday(screen) &&
+			screen.name === "shell" &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("projects") &&
+			capabilitiesFromHealth(screen.view.health).hasCapability("upcoming")
+				? {
+						upcoming: {
+							open: () => {
+								const open = upcomingRefs.open.current;
+								open?.();
+								return open !== null;
+							},
+							planWeek: () => {
+								const open = upcomingRefs.open.current;
+								if (open === null || upcomingRefs.actions.current !== null) {
+									return false;
+								}
+								open();
+								return true;
+							},
+							add: (text) => {
+								if (upcomingRefs.actions.current === null) return false;
+								quickAddActions.current?.open();
+								quickAddActions.current?.setText(text);
+								return true;
+							},
+							thisWeek: () => upcomingRefs.actions.current?.thisWeek() ?? false,
+							nextWeek: () => upcomingRefs.actions.current?.nextWeek() ?? false,
+							press: (n) => upcomingRefs.actions.current?.press(n) ?? false,
+							completeFirst: () =>
+								upcomingRefs.actions.current?.completeFirst() ?? false,
+							openFirst: () =>
+								upcomingRefs.actions.current?.openFirst() ?? false,
 						},
 					}
 				: {}),
@@ -822,6 +896,7 @@ export function ConnectFlow({
 							quickAddActions={quickAddActions}
 							detailActions={detailActions}
 							navActions={navActions}
+							upcomingRefs={upcomingRefs}
 							openTaskId={openTaskId}
 							onOpenTask={setOpenTaskId}
 							shell={shellProps}

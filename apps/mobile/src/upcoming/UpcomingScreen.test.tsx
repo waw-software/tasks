@@ -12,7 +12,7 @@ import type {
 } from "@waw/api-contract/connect";
 import type { TaskView, UpcomingView } from "@waw/api-contract/today";
 import { AccessibilityInfo, SectionList, StyleSheet } from "react-native";
-import { UpcomingScreen } from "./UpcomingScreen";
+import { type UpcomingActions, UpcomingScreen } from "./UpcomingScreen";
 import {
 	BILL_ID,
 	nextUpcomingWeek,
@@ -628,4 +628,67 @@ test("REQ-004 AC-18 tapping a day beyond the rendered rows still scrolls to it",
 	expect(scrollToLocation).toHaveBeenLastCalledWith(
 		expect.objectContaining({ sectionIndex: 3, itemIndex: 0 }),
 	);
+});
+
+async function mountWithRefs(given: ReturnType<typeof fakes>) {
+	const pressedDay: { current: string | null } = { current: null };
+	const actions: { current: UpcomingActions | null } = { current: null };
+	const onOpen = jest.fn();
+	const view = await render(
+		<UpcomingScreen
+			upcoming={given.upcoming}
+			tasks={given.tasks}
+			onUnauthorized={async () => {}}
+			detail={{ completionDate: () => "2026-11-22", onOpen }}
+			pressedDay={pressedDay}
+			actions={actions}
+		/>,
+	);
+	await act(async () => {});
+	return { pressedDay, actions, onOpen, view };
+}
+
+test("REQ-005 AC-23 the screen reports the pressed day and clears it when it closes", async () => {
+	const { pressedDay, actions, view } = await mountWithRefs(fakes());
+
+	expect(pressedDay.current).toBe("2026-11-23");
+	await act(async () => {
+		expect(actions.current?.press(4)).toBe(true);
+	});
+	expect(pressedDay.current).toBe("2026-11-26");
+	await act(async () => {
+		expect(actions.current?.press(8)).toBe(false);
+	});
+	expect(pressedDay.current).toBe("2026-11-26");
+
+	await view.unmount();
+
+	expect(pressedDay.current).toBeNull();
+	expect(actions.current).toBeNull();
+});
+
+test("REQ-010 AC-34 the dev actions complete and open the first task and page the week", async () => {
+	const given = fakes();
+	const { actions, onOpen } = await mountWithRefs(given);
+
+	await act(async () => {
+		expect(actions.current?.openFirst()).toBe(true);
+	});
+	expect(onOpen).toHaveBeenCalledWith(REPORT_ID);
+	await act(async () => {
+		expect(actions.current?.completeFirst()).toBe(true);
+	});
+	expect(given.setCompleted).toHaveBeenCalledWith(
+		REPORT_ID,
+		true,
+		expect.any(String),
+	);
+	await act(async () => {
+		expect(actions.current?.nextWeek()).toBe(true);
+	});
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-30", days: 7 });
+	await act(async () => {
+		expect(actions.current?.thisWeek()).toBe(true);
+	});
+	expect(given.week).toHaveBeenLastCalledWith({ from: "2026-11-23", days: 7 });
 });

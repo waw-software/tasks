@@ -462,6 +462,56 @@ describe("devRoute", () => {
 		}
 	});
 
+	it("REQ-010 AC-34 each upcoming action calls the Upcoming control and is done", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			const expected: [string, string, unknown[]][] = [
+				["upcoming-open", "open", []],
+				["upcoming-next-week", "nextWeek", []],
+				["upcoming-this-week", "thisWeek", []],
+				...[1, 2, 3, 4, 5, 6, 7].map((n): [string, string, unknown[]] => [
+					`upcoming-press-${n}`,
+					"press",
+					[n],
+				]),
+				["upcoming-complete-first", "completeFirst", []],
+				["upcoming-add", "add", ["Call Anna"]],
+				["today-plan-week", "planWeek", []],
+			];
+			for (const [action, method, args] of expected) {
+				const upcoming = {
+					open: jest.fn(() => true),
+					nextWeek: jest.fn(() => true),
+					thisWeek: jest.fn(() => true),
+					press: jest.fn(() => true),
+					completeFirst: jest.fn(() => true),
+					add: jest.fn(() => true),
+					planWeek: jest.fn(() => true),
+				} as Record<string, jest.Mock>;
+				const { control } = fakeControl("shell");
+				Object.assign(control, { upcoming });
+
+				expect(runDevAction(action as unknown as DevAction, control)).toBe(
+					"done",
+				);
+				expect(upcoming[method]).toHaveBeenCalledWith(...args);
+
+				for (const miss of Object.values(upcoming)) miss.mockReturnValue(false);
+				expect(runDevAction(action as unknown as DevAction, control)).toBe(
+					"no-target",
+				);
+			}
+			expect(
+				runDevAction(
+					"upcoming-open" as unknown as DevAction,
+					fakeControl("connect").control,
+				),
+			).toBe("not-here");
+		} finally {
+			info.mockRestore();
+		}
+	});
+
 	it("REQ-007 AC-28 enables actions for the flag 1", () => {
 		setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
 
