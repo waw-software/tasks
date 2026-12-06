@@ -26,20 +26,31 @@ type Setup = {
 	>;
 	onEdit: jest.Mock;
 	onChanged: jest.Mock;
+	onUnauthorized: jest.Mock;
 	actions: { current: FilterScreenActions | null };
 };
 
+/** One reply, or a list answered in order (the last one repeats). */
 async function setup(
-	reply: ConnectResult<FilterTasksView> = { ok: true, value: thisWeekTasks },
+	reply: ConnectResult<FilterTasksView> | ConnectResult<FilterTasksView>[] = {
+		ok: true,
+		value: thisWeekTasks,
+	},
+	completedReply: ConnectResult<TaskView> | null = null,
 ): Promise<Setup> {
+	const replies = Array.isArray(reply) ? [...reply] : [reply];
 	const tasks = jest.fn<
 		Promise<ConnectResult<FilterTasksView>>,
 		[string, string]
-	>(async () => reply);
+	>(async () => {
+		const next = replies.length > 1 ? replies.shift() : replies[0];
+		return next as ConnectResult<FilterTasksView>;
+	});
 	const setCompleted = jest.fn<
 		Promise<ConnectResult<TaskView>>,
 		[string, boolean, string?]
 	>(async (id, completed) => {
+		if (completedReply !== null) return completedReply;
 		const task = thisWeekTasks.open.tasks.find((t) => t.id === id);
 		if (task === undefined) return { ok: false, error: "unreachable" };
 		return {
@@ -53,6 +64,7 @@ async function setup(
 	const { bridge } = fakeFiltersBridge({ tasks } as Partial<FiltersBridge>);
 	const onEdit = jest.fn();
 	const onChanged = jest.fn();
+	const onUnauthorized = jest.fn(async () => {});
 	const actions: { current: FilterScreenActions | null } = { current: null };
 	await render(
 		<FilterScreen
@@ -63,12 +75,12 @@ async function setup(
 			onBack={jest.fn()}
 			onEdit={onEdit}
 			onChanged={onChanged}
-			onUnauthorized={jest.fn(async () => {})}
+			onUnauthorized={onUnauthorized}
 			actions={actions}
 		/>,
 	);
 	await act(async () => {});
-	return { tasks, setCompleted, onEdit, onChanged, actions };
+	return { tasks, setCompleted, onEdit, onChanged, onUnauthorized, actions };
 }
 
 test("REQ-004 title, 5 tasks, open rows and 3 completed · Show collapsed", async () => {
@@ -154,4 +166,59 @@ test("the pencil calls onEdit with the filter, and actions.edit presses it", asy
 	expect(pressed).toBe(true);
 	expect(s.onEdit).toHaveBeenCalledTimes(2);
 	expect(s.onEdit).toHaveBeenLastCalledWith(thisWeekAtWork);
+});
+
+test("a load error shows The server did not answer. Try again. and Retry reads again", async () => {
+	const s = await setup([
+		{ ok: false, error: "unreachable" },
+		{ ok: true, value: thisWeekTasks },
+	]);
+
+	expect(
+		screen.getByText("The server did not answer. Try again."),
+	).toBeOnTheScreen();
+	expect(s.tasks).toHaveBeenCalledTimes(1);
+
+	await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+	await act(async () => {});
+
+	expect(s.tasks).toHaveBeenCalledTimes(2);
+	expect(
+		screen.getByRole("header", { name: "This week at work" }),
+	).toBeOnTheScreen();
+	expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+	expect(
+		screen.queryByText("The server did not answer. Try again."),
+	).toBeNull();
+});
+
+test("a failed toggle restores the row and shows Something went wrong. Try again. with Retry", async () => {
+	await setup(
+		{ ok: true, value: thisWeekTasks },
+		{ ok: false, error: "unreachable" },
+	);
+
+	await fireEvent.press(
+		screen.getByRole("checkbox", { name: "Send the weekly report" }),
+	);
+	await act(async () => {});
+
+	expect(
+		screen.getByRole("checkbox", { name: "Send the weekly report" }).props
+			.accessibilityState,
+	).toMatchObject({ checked: false });
+	expect(screen.getByText("Send the weekly report")).not.toHaveStyle({
+		textDecorationLine: "line-through",
+	});
+	expect(
+		screen.getByText("Something went wrong. Try again."),
+	).toBeOnTheScreen();
+	expect(screen.getByRole("button", { name: "Retry" })).toBeOnTheScreen();
+});
+
+test("unauthorized calls onUnauthorized", async () => {
+	const s = await setup({ ok: false, error: "unauthorized" });
+
+	expect(s.onUnauthorized).toHaveBeenCalledTimes(1);
+	expect(s.onEdit).not.toHaveBeenCalled();
 });
