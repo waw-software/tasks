@@ -38,9 +38,9 @@ const listRows = [
 const countRows = [{ date: "2026-11-30", count: 1 }];
 
 /**
- * A database that counts device lookups and task selects. One Upcoming query runs two task
- * selects (the ranked list and the counts) in one transaction, then the labels and the
- * subtask counts of the listed rows.
+ * A database that counts device lookups and task selects. One Upcoming query runs two counted
+ * task selects (the ranked list and the counts) in one transaction, then the labels and the
+ * subtask counts of the listed rows; the subtask-count select is not counted.
  */
 function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 	const counts = { lookups: 0, taskSelects: 0 };
@@ -81,11 +81,11 @@ function fakeDb(options: { unknownTokens?: boolean; fail?: boolean } = {}) {
 					return { innerJoin: () => ({ where: () => answer([]) }) };
 				}
 				if (getTableName(source) === getTableName(tasks)) {
-					counts.taskSelects += 1;
+					const isCount = fields !== undefined && "date" in fields;
+					if (isCount) counts.taskSelects += 1;
 					return {
 						where: () => ({
-							groupBy: () =>
-								answer(fields && "date" in fields ? countRows : []),
+							groupBy: () => answer(isCount ? countRows : []),
 						}),
 					};
 				}
@@ -283,6 +283,7 @@ describe("GET /upcoming", () => {
 			expect(res.json().error).toBe("Bad Request");
 			expect(res.json().code).toBe("FST_ERR_VALIDATION");
 			expect(res.json()).not.toEqual(invalidQuery);
+			expect(res.headers["cache-control"]).toBe("no-store");
 			expect(counts.taskSelects).toBe(0);
 		},
 	);
@@ -320,6 +321,7 @@ describe("GET /upcoming", () => {
 		});
 
 		expect(res.statusCode).toBe(500);
+		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(log).toContain("/upcoming");
 		expect(log).not.toContain("2026-11-30");
 		expect(log).not.toContain("2026-12-01");
