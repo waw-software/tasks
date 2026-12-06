@@ -344,6 +344,10 @@ test("REQ-010 AC-36 unknownKeys make every field read-only with the newer-app no
 	await show(editMode(newerFilter));
 
 	expect(nameField().disabled).toBe(true);
+	expect(
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Text has" })
+			.disabled,
+	).toBe(true);
 	const selects = screen.getAllByRole<HTMLSelectElement>("combobox");
 	expect(selects.length).toBeGreaterThan(0);
 	for (const field of selects) expect(field.disabled).toBe(true);

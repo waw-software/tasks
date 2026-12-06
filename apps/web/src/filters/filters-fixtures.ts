@@ -142,4 +142,7 @@ export const deletedLabelFilter: FilterView = filterWith({
 	label: { state: "deleted", id: DELETED_LABEL_ID },
 });
 
-export const newerFilter: FilterView = filterWith({ unknownKeys: ["color"] });
+export const newerFilter: FilterView = filterWith({
+	unknownKeys: ["color"],
+	conditions: { ...weekFilter.conditions, text: "report" },
+});

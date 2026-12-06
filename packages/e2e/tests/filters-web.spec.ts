@@ -704,13 +704,13 @@ test("REQ-004 filter view and Edit filter", async ({ page }) => {
 		await page.getByLabel("Text has", { exact: true }).fill("rent");
 		await page.getByRole("button", { name: "Save", exact: true }).click();
 		await expect(filterHeading(page, "Rent again")).toBeVisible();
-		await expect(page.getByText("2 tasks", { exact: true })).toBeVisible();
-		await expect(checkbox(page, "Pay rent")).toBeVisible();
+		await expect(page.getByText("1 task", { exact: true })).toBeVisible();
+		await expect(checkbox(page, "Renew the rental insurance")).toBeVisible();
 		await expect(
-			page.getByRole("button", { name: "1 completed · Show", exact: true }),
+			page.getByRole("button", { name: "2 completed · Show", exact: true }),
 		).toBeVisible();
 		await page.setViewportSize(DESKTOP);
-		await expect(sidebarLink(page, "Rent again, 2 tasks")).toBeVisible();
+		await expect(sidebarLink(page, "Rent again, 1 task")).toBeVisible();
 	});
 });
 

@@ -786,9 +786,8 @@ async function startSaveAsFilter(tab: "sidebar" | "tabs") {
 		);
 	});
 	typeInto(screen.getByRole("searchbox", { name: "Search tasks" }), "rent");
-	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
-	});
+	// The debounced search has answered once its result rows show.
+	await screen.findByText("Renew the rental insurance");
 	await act(async () => {
 		fireEvent.click(screen.getByRole("button", { name: "Save as filter" }));
 	});
