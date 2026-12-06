@@ -234,7 +234,10 @@ function filtersDb(seed: Row[] = [], options: Options = {}) {
 		});
 	/** The values of one select item over a filters row and the refs of its conditions. */
 	const itemValue = (item: string, row: Row): unknown => {
-		const match = /"(\w+)"\."(\w+)"(?: as "\w+")?$/.exec(item);
+		// A single-table select prints its columns without the table: `"conditions"`.
+		const match =
+			/"(\w+)"\."(\w+)"(?: as "\w+")?$/.exec(item) ??
+			/^()"(\w+)"(?: as "\w+")?$/.exec(item);
 		if (!match) return null;
 		const [, table = "", column = ""] = match;
 		const conditions = (row.conditions ?? {}) as Record<string, unknown>;
@@ -279,6 +282,16 @@ function filtersDb(seed: Row[] = [], options: Options = {}) {
 		if (/^(update|delete)\b/.test(text)) {
 			return [];
 		}
+		// The counts statement has one `count(*) filter (` column per filter. Its first `from`
+		// may sit in a condition (a label subquery), so it is told apart before the table is.
+		if (text.includes("count(*) filter (")) {
+			const columns = text.match(/count\(\*\) filter \(/g) ?? [];
+			return [
+				Object.fromEntries(
+					columns.map((_, i) => [`c${i}`, options.openCounts?.[i] ?? 0]),
+				),
+			];
+		}
 		const table = /^select .*?\sfrom "(\w+)"/s.exec(text)?.[1];
 		if (table === "filters") {
 			if (/^select count\(\*\)/.test(text) && !text.includes(" join ")) {
@@ -293,14 +306,6 @@ function filtersDb(seed: Row[] = [], options: Options = {}) {
 			return found.map((row) =>
 				Object.fromEntries(items.map((item, i) => [i, itemValue(item, row)])),
 			);
-		}
-		if (table === "tasks" && text.includes("count(*) filter")) {
-			const columns = text.match(/count\(\*\) filter/g) ?? [];
-			return [
-				Object.fromEntries(
-					columns.map((_, i) => [`c${i}`, options.openCounts?.[i] ?? 0]),
-				),
-			];
 		}
 		return [];
 	};
