@@ -163,11 +163,15 @@ export function createUpcomingStore(
 	let writes: Write[] = []; // in the order of the calls
 	const kept = new Map<string, Kept>();
 	let afterWrites: Deferred | null = null; // refresh() while writes are open
+	const inFlight = new Set<string>(); // the ids whose call has not answered yet, on any week
 
 	/** The days shown: the last read with the kept rows and every write that has not failed. */
 	function build(): { days: UpcomingDayRows[]; openCount: number } | null {
 		if (data === null) return null;
 		const view = data;
+		const listedIds = new Set(
+			view.days.flatMap((entry) => entry.tasks.map((task) => task.id)),
+		);
 		const lists = new Map<string, UpcomingRow[]>();
 		let openCount = 0;
 		const days = page.days.map((day): UpcomingDayRows => {
@@ -179,8 +183,10 @@ export function createUpcomingStore(
 				checked: false,
 				pending: false,
 			}));
-			const keptHere = [...kept.values()]
-				.filter((row) => row.date === day.date)
+			// A reply that still lists the task shows it once: its write marks it checked.
+			const keptHere = [...kept]
+				.filter(([id, row]) => row.date === day.date && !listedIds.has(id))
+				.map(([, row]) => row)
 				.sort((a, b) => a.index - b.index);
 			for (const row of keptHere) {
 				rows.splice(Math.min(row.index, rows.length), 0, {
@@ -222,6 +228,17 @@ export function createUpcomingStore(
 				(other) => compareUpcoming(moved.task, other.task) < 0,
 			);
 			target.splice(next === -1 ? target.length : next, 0, moved);
+		}
+		// A call of another week that has not answered keeps its row pending.
+		for (const rows of lists.values()) {
+			for (const row of rows) {
+				if (
+					inFlight.has(row.task.id) &&
+					!writes.some((write) => write.id === row.task.id)
+				) {
+					row.pending = true;
+				}
+			}
 		}
 		return { days, openCount: Math.max(0, openCount) };
 	}
@@ -293,6 +310,7 @@ export function createUpcomingStore(
 		failedDay = null;
 		stopTimer();
 		releaseWrites();
+		inFlight.clear();
 		kept.clear();
 		publish();
 		try {
@@ -347,7 +365,13 @@ export function createUpcomingStore(
 			query === null
 				? { ok: true, value: { from: next.monday, days: [] } }
 				: await settle(() => port.week(query));
-		if (disposed || startedIn !== epoch || seq !== readSeq) return;
+		if (disposed || startedIn !== epoch) return;
+		// A read that a newer call superseded still tells that the session is over.
+		if (!result.ok && result.error === "unauthorized") {
+			drop();
+			return;
+		}
+		if (seq !== readSeq) return;
 		if (result.ok) {
 			// An uncompleted row is listed again, or gone: it is no longer kept.
 			for (const write of writes) {
@@ -370,8 +394,6 @@ export function createUpcomingStore(
 			// Armed first: a listener may dispose the store, which cancels the timer.
 			if (query !== null) armTimer(today);
 			publish();
-		} else if (result.error === "unauthorized") {
-			drop();
 		} else {
 			if (data === null) {
 				error = result.error;
@@ -392,11 +414,17 @@ export function createUpcomingStore(
 		const startedPage = pageId;
 		const result = await settle(call);
 		if (startedIn !== epoch) return;
+		inFlight.delete(entry.id);
 		if (!result.ok && result.error === "unauthorized") {
 			drop();
 			return;
 		}
-		if (startedPage !== pageId) return;
+		if (startedPage !== pageId) {
+			// A write of another week: the shown week may not know it yet.
+			publish();
+			void refresh();
+			return;
+		}
 		if (result.ok) {
 			entry.state = "confirmed";
 			failure = null;
@@ -423,13 +451,14 @@ export function createUpcomingStore(
 	function begin(entry: Write): void {
 		notice = null;
 		writes.push(entry);
+		inFlight.add(entry.id);
 		readSeq += 1; // a read in flight does not know this write
 		afterWrites ??= deferred();
 		publish();
 	}
 
 	function toggle(id: string, completed: boolean): Promise<void> {
-		if (disposed) return Promise.resolve();
+		if (disposed || inFlight.has(id)) return Promise.resolve();
 		const found = locate(id);
 		if (
 			found === null ||
@@ -470,7 +499,9 @@ export function createUpcomingStore(
 	}
 
 	function move(id: string, toDate: string): Promise<void> {
-		if (disposed || port.reschedule === undefined) return Promise.resolve();
+		if (disposed || inFlight.has(id) || port.reschedule === undefined) {
+			return Promise.resolve();
+		}
 		const reschedule = port.reschedule.bind(port);
 		const found = locate(id);
 		if (found === null || found.row.pending || found.row.checked) {
@@ -568,6 +599,7 @@ export function createUpcomingStore(
 			stopTimer();
 			listeners.clear();
 			releaseWrites();
+			inFlight.clear();
 		},
 	};
 }
