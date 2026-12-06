@@ -16,9 +16,11 @@ import {
 	requestsDoneLine,
 	seededLine,
 	seededProjectsLine,
+	seededUpcomingLine,
 	storedLine,
 	taskLine,
 	tasksLine,
+	upcomingFixture,
 } from "../ios/sim-seed.ts";
 
 // Made-up values in the shape of real credentials.
@@ -674,6 +676,47 @@ describe("sim-seed", () => {
 			project: null,
 			section: null,
 		});
+	});
+
+	it("REQ-004 the upcoming fixture puts 2 tasks tomorrow, 1 on day 2, 1 on day 4 and a weekly task on the Monday after", () => {
+		const shape = (today: string) =>
+			upcomingFixture(today).tasks.map((task) => ({
+				dueDate: task.dueDate,
+				recurrence: task.recurrence ?? null,
+				completed: task.completed,
+			}));
+		const WEEKLY = "FREQ=WEEKLY;BYDAY=MO";
+
+		// A Friday: the Monday after day 4 (Tue 2026-12-08) is 2026-12-14.
+		expect(shape("2026-12-04")).toEqual([
+			{ dueDate: "2026-12-05", recurrence: null, completed: false },
+			{ dueDate: "2026-12-05", recurrence: null, completed: false },
+			{ dueDate: "2026-12-06", recurrence: null, completed: false },
+			{ dueDate: "2026-12-08", recurrence: null, completed: false },
+			{ dueDate: "2026-12-14", recurrence: WEEKLY, completed: false },
+		]);
+		// A Monday, where day 4 is a Friday.
+		expect(shape("2026-12-07")).toEqual([
+			{ dueDate: "2026-12-08", recurrence: null, completed: false },
+			{ dueDate: "2026-12-08", recurrence: null, completed: false },
+			{ dueDate: "2026-12-09", recurrence: null, completed: false },
+			{ dueDate: "2026-12-11", recurrence: null, completed: false },
+			{ dueDate: "2026-12-14", recurrence: WEEKLY, completed: false },
+		]);
+		expect(seededUpcomingLine(upcomingFixture("2026-12-04"))).toBe(
+			"seeded upcoming tomorrow=2 day2=1 day4=1 weekly=1",
+		);
+		expect(seededUpcomingLine(upcomingFixture("2026-12-07"))).toBe(
+			"seeded upcoming tomorrow=2 day2=1 day4=1 weekly=1",
+		);
+	});
+
+	it.each([
+		["seed upcoming", { kind: "seed", fixture: "upcoming" }],
+		["  seed upcoming ", { kind: "seed", fixture: "upcoming" }],
+		["seed upcoming now", { kind: "error", line: "error unknown command" }],
+	])("REQ-004 parseCommand reads seed upcoming: %j", (text, command) => {
+		expect(parseCommand(text)).toEqual(command);
 	});
 
 	it.each([

@@ -1020,6 +1020,83 @@ describe("useQuickAdd", () => {
 		});
 	});
 
+	describe("the pressed day of Upcoming is the default day", () => {
+		const PRESSED = "2026-11-26";
+
+		async function mountWithDay(defaultDueDate: () => string | null) {
+			const fake = fakeTasks();
+			const onAdded = jest.fn();
+			const dueDates = { defaultDueDate };
+			const hook = await renderHook(() =>
+				useQuickAdd({
+					tasks: fake.tasks,
+					hasCapability: (name) => M6.has(name),
+					today: () => TODAY,
+					onUnauthorized: jest.fn(async () => undefined),
+					onAdded,
+					...{ dueDates },
+				}),
+			);
+			const current = (): QuickAdd => hook.result.current;
+			return { ...fake, ...hook, current, onAdded };
+		}
+
+		it("REQ-005 AC-23 the pressed day is the default with its chip", async () => {
+			const m = await mountWithDay(() => PRESSED);
+			await openAndApply(
+				m,
+				"Call Anna",
+				view({ text: "Call Anna", title: "Call Anna" }),
+			);
+
+			expect(m.current().sheet.chips).toStrictEqual([
+				{ kind: "date", text: "Thu 26 Nov" },
+			]);
+
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+				title: "Call Anna",
+				dueDate: PRESSED,
+			});
+		});
+
+		it("REQ-005 AC-21 a typed date wins", async () => {
+			const m = await mountWithDay(() => PRESSED);
+			await openAndApply(
+				m,
+				"Call Anna",
+				view({ text: "Call Anna", title: "Call Anna" }),
+			);
+
+			expect(m.current().sheet.chips).toStrictEqual([
+				{ kind: "date", text: "Thu 26 Nov" },
+			]);
+
+			await type(m, "Call Anna tomorrow");
+			await answerParse(m, 1, {
+				ok: true,
+				value: view({
+					text: "Call Anna tomorrow",
+					title: "Call Anna",
+					dueDate: "2026-11-23",
+					tokens: [{ kind: "date", start: 10, end: 18 }],
+				}),
+			});
+
+			expect(m.current().sheet.chips).toStrictEqual([
+				{ kind: "date", text: "Tomorrow" },
+			]);
+
+			await submit(m);
+
+			expect(m.create.mock.calls[0]?.[0]).toStrictEqual({
+				title: "Call Anna",
+				dueDate: "2026-11-23",
+			});
+		});
+	});
+
 	describe("with projects", () => {
 		const HOME = "00000000-0000-4000-8000-000000000201";
 		const WORK = "00000000-0000-4000-8000-000000000202";

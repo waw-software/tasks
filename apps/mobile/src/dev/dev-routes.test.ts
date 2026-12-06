@@ -96,6 +96,16 @@ const PROJECT_ACTIONS = [
 	"quick-add-project",
 ] as unknown as DevAction[];
 
+const UPCOMING_ACTIONS = [
+	"upcoming-open",
+	"upcoming-next-week",
+	"upcoming-this-week",
+	...[1, 2, 3, 4, 5, 6, 7].map((n) => `upcoming-press-${n}`),
+	"upcoming-complete-first",
+	"upcoming-add",
+	"today-plan-week",
+] as unknown as DevAction[];
+
 const NAV_METHODS = [
 	"openBrowse",
 	"openInbox",
@@ -411,6 +421,41 @@ describe("devRoute", () => {
 				runDevAction(action, other.control);
 				expect(other.calls).toEqual([]);
 			}
+		}
+	});
+
+	it("REQ-003 each upcoming action is known only from 127.0.0.1:8081 with the flag", () => {
+		expect(UPCOMING_ACTIONS).toHaveLength(13);
+		for (const action of UPCOMING_ACTIONS) {
+			const url = `${BASE}/dev/do/${action}`;
+			for (const flag of [undefined, "0"]) {
+				setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", flag);
+				expect(devRoute(url)).toBeNull();
+			}
+			setEnv("EXPO_PUBLIC_WAW_DEV_ACTIONS", "1");
+
+			expect(devRoute(url)).toEqual({ kind: "action", action });
+			expect(devRoute(`exp://127.0.0.1:8082/--/dev/do/${action}`)).toBeNull();
+			expect(devRoute(`${url}?x=1`)).toBeNull();
+		}
+		for (const unknown of ["upcoming-press-0", "upcoming-press-8"]) {
+			expect(devRoute(`${BASE}/dev/do/${unknown}`)).toBeNull();
+		}
+	});
+
+	it("REQ-010 AC-34 each upcoming action is no-target without the Upcoming tab", () => {
+		const info = jest.spyOn(console, "info").mockImplementation(() => {});
+		try {
+			for (const action of UPCOMING_ACTIONS) {
+				const { control, calls } = fakeControl("shell");
+				Reflect.deleteProperty(control, "upcoming");
+				Reflect.deleteProperty(control, "nav");
+
+				expect(runDevAction(action, control)).toBe("no-target");
+				expect(calls).toEqual([]);
+			}
+		} finally {
+			info.mockRestore();
 		}
 	});
 
