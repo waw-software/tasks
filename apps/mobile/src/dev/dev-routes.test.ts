@@ -42,6 +42,8 @@ afterAll(() => {
 // Synthetic: shaped like a device token, accepted by no server.
 const TOKEN = `waw_dev_${"t".repeat(43)}`;
 const LOCAL = "http://127.0.0.1:3100";
+/** The jest timeout of the first DevScreen render, which loads its modules cold. */
+const COLD_FIRST_RENDER_MS = 30_000;
 const BASE = "exp://127.0.0.1:8081/--";
 
 const ACTIONS: DevAction[] = [
@@ -883,6 +885,9 @@ describe("dev fixtures", () => {
 				expect(await screen.findByText(text)).toBeOnTheScreen();
 			}
 		},
+		// The first render of the file loads the connect screens, the QR scanner and the fonts cold:
+		// about 2 s here, on the base as well, and several times that on a loaded CI runner.
+		COLD_FIRST_RENDER_MS,
 	);
 
 	it.each([
