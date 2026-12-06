@@ -1,12 +1,12 @@
-// Stub for the tests of P4 (a plain reader); replaced by the implementation.
-
+// The Upcoming screen's state for every app: no framework, no TypeBox and no platform types.
 import type { ConnectError, ConnectResult } from "./connect.js";
 import type { TaskView } from "./today-client.js";
-import { localToday } from "./today-model.js";
+import { localToday, msUntilNextLocalMidnight } from "./today-model.js";
 import type { TodayClock } from "./today-store.js";
 import type { UpcomingView } from "./upcoming-client.js";
 import {
 	firstMonday,
+	mondayOf,
 	type WeekDay,
 	type WeekPage,
 	weekPage,
@@ -62,65 +62,468 @@ export type UpcomingSnapshot =
 
 export type UpcomingStore = {
 	subscribe(listener: () => void): () => void;
+	/** The same object until the next change. */
 	getSnapshot(): UpcomingSnapshot;
+	/** Never rejects. While writes are pending, it waits for the one read after them. */
 	refresh(): Promise<void>;
+	/** Ignored for a Monday before the first page or a date that is not a Monday. */
 	showWeek(monday: string): void;
 	thisWeek(): void;
 	previousWeek(): void;
 	nextWeek(): void;
+	/** Strikes the row at once; resolves when its call has settled. Never rejects. */
 	toggle(id: string, completed: boolean): Promise<void>;
+	/** Puts the card in the day at once; resolves when its call has settled. Never rejects. */
 	move(id: string, toDate: string): Promise<void>;
+	/** For focus or foreground: reads when the local date changed since the last read; never after unauthorized. */
 	onResume(): void;
 	dispose(): void;
 };
 
+/** A rejection or a throw of the port is "unreachable"; the error is dropped. */
+async function settle<T>(
+	call: () => Promise<ConnectResult<T>>,
+): Promise<ConnectResult<T>> {
+	try {
+		return await call();
+	} catch {
+		return { ok: false, error: "unreachable" };
+	}
+}
+
+type Deferred = { promise: Promise<void>; resolve: () => void };
+
+function deferred(): Deferred {
+	let resolve: () => void = () => {};
+	const promise = new Promise<void>((onResolve) => {
+		resolve = onResolve;
+	});
+	return { promise, resolve };
+}
+
+function compareText(a: string, b: string): number {
+	if (a < b) return -1;
+	return a > b ? 1 : 0;
+}
+
+/** The order of a day: time (none last), priority, creation time, id. */
+function compareUpcoming(a: TaskView, b: TaskView): number {
+	if (a.dueTime !== b.dueTime) {
+		if (a.dueTime === null) return 1;
+		if (b.dueTime === null) return -1;
+		return compareText(a.dueTime, b.dueTime);
+	}
+	if (a.priority !== b.priority) return a.priority - b.priority;
+	return compareText(a.createdAt, b.createdAt) || compareText(a.id, b.id);
+}
+
+type WriteBase = {
+	id: string;
+	task: TaskView; // as shown when the write started
+	date: string; // the day the row was shown in
+	index: number; // its place in that day
+	state: "sending" | "confirmed";
+	done: Deferred;
+};
+
+/** One toggle or move, applied to the data shown until a read covers it or it fails. */
+type Write =
+	| (WriteBase & { kind: "toggle"; completed: boolean })
+	| (WriteBase & { kind: "move"; to: string });
+
+/** A completed row that stays on screen, struck through, until the week changes. */
+type Kept = { task: TaskView; date: string; index: number };
+
+function samePage(a: WeekPage, b: WeekPage): boolean {
+	return a.monday === b.monday && a.query?.from === b.query?.from;
+}
+
 export function createUpcomingStore(
 	port: UpcomingPort,
 	clock: TodayClock,
-	_options?: UpcomingStoreOptions,
+	options: UpcomingStoreOptions = {},
 ): UpcomingStore {
-	const today = localToday(clock.now(), clock.timeZone());
-	const page = weekPage(firstMonday(today), today);
-	let snapshot: UpcomingSnapshot = { status: "loading", page };
+	const initialToday = localToday(clock.now(), clock.timeZone());
+	let monday = firstMonday(initialToday);
+	let page = weekPage(monday, initialToday);
+	let data: UpcomingView | null = null; // the last successful read of the shown week
+	let dataToday: string | null = null; // the local date of that read
+	let error: ConnectError | null = null; // only without data
+	let failedDay: string | null = null; // the local date the latest failed first read asked for
+	let failure: UpcomingFailure = null;
+	let notice: string | null = null;
+	let readSeq = 0; // a read that is not the latest is dropped
+	let epoch = 0; // results from before "unauthorized" or dispose are dropped
+	let pageId = 0; // results of writes of another week are dropped
+	let cancelTimer: (() => void) | null = null;
+	let disposed = false;
 	const listeners = new Set<() => void>();
-	function publish(next: UpcomingSnapshot): void {
-		snapshot = next;
+	let snapshot: UpcomingSnapshot = { status: "loading", page };
+
+	let writes: Write[] = []; // in the order of the calls
+	const kept = new Map<string, Kept>();
+	let afterWrites: Deferred | null = null; // refresh() while writes are open
+
+	/** The days shown: the last read with the kept rows and every write that has not failed. */
+	function build(): { days: UpcomingDayRows[]; openCount: number } | null {
+		if (data === null) return null;
+		const view = data;
+		const lists = new Map<string, UpcomingRow[]>();
+		let openCount = 0;
+		const days = page.days.map((day): UpcomingDayRows => {
+			if (day.state !== "open") return { day, rows: [], count: 0, more: 0 };
+			const listed = view.days.find((entry) => entry.date === day.date);
+			const tasks = listed?.tasks ?? [];
+			const rows = tasks.map((task) => ({
+				task,
+				checked: false,
+				pending: false,
+			}));
+			const keptHere = [...kept.values()]
+				.filter((row) => row.date === day.date)
+				.sort((a, b) => a.index - b.index);
+			for (const row of keptHere) {
+				rows.splice(Math.min(row.index, rows.length), 0, {
+					task: row.task,
+					checked: true,
+					pending: false,
+				});
+			}
+			lists.set(day.date, rows);
+			const count = listed?.count ?? 0;
+			openCount += count;
+			return { day, rows, count, more: Math.max(0, count - tasks.length) };
+		});
+		for (const write of writes) {
+			const pending = write.state === "sending";
+			if (write.kind === "toggle") {
+				openCount += write.completed ? -1 : 1;
+				for (const rows of lists.values()) {
+					const row = rows.find((entry) => entry.task.id === write.id);
+					if (row !== undefined) {
+						row.checked = write.completed;
+						row.pending = pending;
+					}
+				}
+				continue;
+			}
+			const source = [...lists.values()].find((rows) =>
+				rows.some((entry) => entry.task.id === write.id),
+			);
+			const target = lists.get(write.to);
+			if (source === undefined || target === undefined) continue;
+			const [moved] = source.splice(
+				source.findIndex((entry) => entry.task.id === write.id),
+				1,
+			);
+			if (moved === undefined) continue;
+			moved.pending = pending;
+			const next = target.findIndex(
+				(other) => compareUpcoming(moved.task, other.task) < 0,
+			);
+			target.splice(next === -1 ? target.length : next, 0, moved);
+		}
+		return { days, openCount: Math.max(0, openCount) };
+	}
+
+	function currentSnapshot(): UpcomingSnapshot {
+		const built = build();
+		if (built !== null) {
+			return {
+				status: "ready",
+				page,
+				days: built.days,
+				openCount: built.openCount,
+				failure,
+				notice,
+			};
+		}
+		return error === null
+			? { status: "loading", page }
+			: { status: "error", page, error };
+	}
+
+	function publish(): void {
+		snapshot = currentSnapshot();
+		if (disposed) return;
 		for (const listener of [...listeners]) listener();
 	}
-	async function refresh(): Promise<void> {
-		if (page.query === null) return;
-		let result: ConnectResult<UpcomingView>;
-		try {
-			result = await port.week(page.query);
-		} catch {
-			result = { ok: false, error: "unreachable" };
+
+	/** The row with this id as shown, and where. */
+	function locate(
+		id: string,
+	): { date: string; index: number; row: UpcomingRow } | null {
+		const built = build();
+		if (built === null) return null;
+		for (const day of built.days) {
+			const index = day.rows.findIndex((row) => row.task.id === id);
+			const row = day.rows[index];
+			if (row !== undefined) return { date: day.day.date, index, row };
 		}
-		if (!result.ok) {
-			publish({ status: "error", page, error: result.error });
+		return null;
+	}
+
+	/** Drops every write and settles every promise that waits for one. */
+	function releaseWrites(): void {
+		for (const write of writes) write.done.resolve();
+		writes = [];
+		afterWrites?.resolve();
+		afterWrites = null;
+	}
+
+	function stopTimer(): void {
+		cancelTimer?.();
+		cancelTimer = null;
+	}
+
+	/** Reads again at the next local midnight, or at once for data of another day. */
+	function armTimer(date: string): void {
+		stopTimer();
+		const now = clock.now();
+		const tz = clock.timeZone();
+		const ms =
+			date === localToday(now, tz) ? msUntilNextLocalMidnight(now, tz) : 0;
+		cancelTimer = clock.setTimer(ms, () => void refresh());
+	}
+
+	function drop(): void {
+		epoch += 1;
+		data = null;
+		error = "unauthorized";
+		failedDay = null;
+		stopTimer();
+		releaseWrites();
+		kept.clear();
+		publish();
+		try {
+			options.onUnauthorized?.();
+		} catch {
+			// A callback that throws must not break the store.
+		}
+	}
+
+	/** Shows another week as loading: its rows, writes, failure and notice are gone. */
+	function resetPage(next: string, today: string): void {
+		monday = next;
+		pageId += 1;
+		data = null;
+		error = null;
+		failedDay = null;
+		failure = null;
+		notice = null;
+		kept.clear();
+		releaseWrites();
+		page = weekPage(next, today);
+		publish();
+	}
+
+	function refresh(): Promise<void> {
+		if (afterWrites !== null && writes.some((w) => w.state === "sending")) {
+			return afterWrites.promise;
+		}
+		return read();
+	}
+
+	async function read({
+		afterWrites: afterTheWrites = false,
+	} = {}): Promise<void> {
+		if (disposed) return;
+		readSeq += 1;
+		const seq = readSeq;
+		const startedIn = epoch;
+		const today = localToday(clock.now(), clock.timeZone());
+		if (monday < firstMonday(today)) resetPage(firstMonday(today), today);
+		const next = weekPage(monday, today);
+		if (data === null) {
+			error = null;
+			page = next;
+			// Already loading this week: a new snapshot would be no change.
+			if (snapshot.status !== "loading" || !samePage(snapshot.page, next)) {
+				publish();
+			}
+		}
+		const query = next.query;
+		const result: ConnectResult<UpcomingView> =
+			query === null
+				? { ok: true, value: { from: next.monday, days: [] } }
+				: await settle(() => port.week(query));
+		if (disposed || startedIn !== epoch || seq !== readSeq) return;
+		if (result.ok) {
+			// An uncompleted row is listed again, or gone: it is no longer kept.
+			for (const write of writes) {
+				if (write.kind === "toggle" && !write.completed) kept.delete(write.id);
+			}
+			for (const day of result.value.days) {
+				for (const task of day.tasks) kept.delete(task.id);
+			}
+			writes = [];
+			data = result.value;
+			dataToday = today;
+			page = next;
+			error = null;
+			failedDay = null;
+			// The read that follows the writes must not hide a failure or a notice of one of them.
+			if (!afterTheWrites) {
+				failure = null;
+				notice = null;
+			}
+			// Armed first: a listener may dispose the store, which cancels the timer.
+			if (query !== null) armTimer(today);
+			publish();
+		} else if (result.error === "unauthorized") {
+			drop();
+		} else {
+			if (data === null) {
+				error = result.error;
+				failedDay = today;
+			} else {
+				failure ??= "toggle";
+			}
+			publish();
+		}
+	}
+
+	async function send<T>(
+		entry: Write,
+		call: () => Promise<ConnectResult<T>>,
+		onOk: (value: T) => void,
+	): Promise<void> {
+		const startedIn = epoch;
+		const startedPage = pageId;
+		const result = await settle(call);
+		if (startedIn !== epoch) return;
+		if (!result.ok && result.error === "unauthorized") {
+			drop();
 			return;
 		}
-		const reply = result.value;
-		publish({
-			status: "ready",
-			page,
-			days: page.days.map((day) => {
-				const listed = reply.days.find((entry) => entry.date === day.date);
-				return {
-					day,
-					rows: (listed?.tasks ?? []).map((task) => ({
-						task,
-						checked: false,
-						pending: false,
-					})),
-					count: listed?.count ?? 0,
-					more: 0,
-				};
-			}),
-			openCount: 0,
-			failure: null,
-			notice: null,
-		});
+		if (startedPage !== pageId) return;
+		if (result.ok) {
+			entry.state = "confirmed";
+			failure = null;
+			onOk(result.value);
+		} else {
+			writes = writes.filter((write) => write !== entry);
+			// A task that is gone is no failure: the read after the writes removes it.
+			if (!(entry.kind === "move" && result.error === "not-found")) {
+				failure = entry.kind;
+			}
+		}
+		publish();
+		entry.done.resolve();
+		// A listener may have disposed the store.
+		if (startedIn !== epoch) return;
+		// The write may have reached the server with only its reply lost: read after a failure too.
+		if (afterWrites !== null && !writes.some((w) => w.state === "sending")) {
+			const round = afterWrites;
+			afterWrites = null;
+			void read({ afterWrites: true }).then(round.resolve);
+		}
 	}
+
+	function begin(entry: Write): void {
+		notice = null;
+		writes.push(entry);
+		readSeq += 1; // a read in flight does not know this write
+		afterWrites ??= deferred();
+		publish();
+	}
+
+	function toggle(id: string, completed: boolean): Promise<void> {
+		if (disposed) return Promise.resolve();
+		const found = locate(id);
+		if (
+			found === null ||
+			found.row.pending ||
+			found.row.checked === completed
+		) {
+			return Promise.resolve();
+		}
+		const today = localToday(clock.now(), clock.timeZone());
+		const entry: Write = {
+			kind: "toggle",
+			id,
+			completed,
+			task: found.row.task,
+			date: found.date,
+			index: found.index,
+			state: "sending",
+			done: deferred(),
+		};
+		const startedIn = epoch;
+		begin(entry);
+		if (startedIn === epoch) {
+			void send(
+				entry,
+				() => port.setCompleted(id, completed, today),
+				() => {
+					if (completed) {
+						kept.set(id, {
+							task: entry.task,
+							date: entry.date,
+							index: entry.index,
+						});
+					}
+				},
+			);
+		}
+		return entry.done.promise;
+	}
+
+	function move(id: string, toDate: string): Promise<void> {
+		if (disposed || port.reschedule === undefined) return Promise.resolve();
+		const reschedule = port.reschedule.bind(port);
+		const found = locate(id);
+		if (found === null || found.row.pending || found.row.checked) {
+			return Promise.resolve();
+		}
+		const target = page.days.find(
+			(day) => day.state === "open" && day.date === toDate,
+		);
+		if (target === undefined || toDate === found.date) return Promise.resolve();
+		const today = localToday(clock.now(), clock.timeZone());
+		const entry: Write = {
+			kind: "move",
+			id,
+			to: toDate,
+			task: found.row.task,
+			date: found.date,
+			index: found.index,
+			state: "sending",
+			done: deferred(),
+		};
+		const startedIn = epoch;
+		begin(entry);
+		if (startedIn === epoch) {
+			void send(
+				entry,
+				() => reschedule(id, toDate, today),
+				(value) => {
+					const due = value.dueDate;
+					if (
+						due === null ||
+						due === toDate ||
+						page.days.some((day) => day.date === due)
+					) {
+						return;
+					}
+					const label = weekPage(mondayOf(due), today).days.find(
+						(day) => day.date === due,
+					)?.listLabel;
+					if (label !== undefined) notice = `Moved to ${label}`;
+				},
+			);
+		}
+		return entry.done.promise;
+	}
+
+	function showWeek(next: string): void {
+		if (disposed) return;
+		const today = localToday(clock.now(), clock.timeZone());
+		if (next < firstMonday(today) || mondayOf(next) !== next) return;
+		resetPage(next, today);
+		void read();
+	}
+
 	return {
 		subscribe(listener) {
 			listeners.add(listener);
@@ -130,13 +533,41 @@ export function createUpcomingStore(
 		},
 		getSnapshot: () => snapshot,
 		refresh,
-		showWeek: () => {},
-		thisWeek: () => {},
-		previousWeek: () => {},
-		nextWeek: () => {},
-		toggle: () => Promise.resolve(),
-		move: () => Promise.resolve(),
-		onResume: () => {},
-		dispose: () => {},
+		showWeek,
+		thisWeek() {
+			showWeek(firstMonday(localToday(clock.now(), clock.timeZone())));
+		},
+		previousWeek() {
+			if (page.previous !== null) showWeek(page.previous);
+		},
+		nextWeek() {
+			if (page.next !== null) showWeek(page.next);
+		},
+		toggle,
+		move,
+		onResume() {
+			if (disposed) return;
+			const today = localToday(clock.now(), clock.timeZone());
+			if (data !== null) {
+				if (today !== dataToday) void refresh();
+				return;
+			}
+			// After a failed first read: once a new local day has begun since the day it asked for.
+			if (
+				error !== null &&
+				error !== "unauthorized" &&
+				failedDay !== null &&
+				today !== failedDay
+			) {
+				void refresh();
+			}
+		},
+		dispose() {
+			disposed = true;
+			epoch += 1;
+			stopTimer();
+			listeners.clear();
+			releaseWrites();
+		},
 	};
 }
