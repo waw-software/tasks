@@ -11,6 +11,7 @@ import {
 import type {
 	ConnectionView,
 	ConnectResult,
+	FiltersBridge,
 	PairingBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
@@ -27,6 +28,11 @@ import type {
 import { flushSync } from "react-dom";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ConnectFlow } from "../connect/ConnectFlow.tsx";
+import {
+	FILTER_IDS,
+	galleryFilters,
+	searchReply,
+} from "../search/search-fixtures.ts";
 import {
 	archivedTasksFixture,
 	galleryLabels,
@@ -416,6 +422,219 @@ test("REQ-004 an unauthorized week read calls the shell's onUnauthorized", async
 
 	await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
 	expect(upcoming.week).toHaveBeenCalled();
+});
+
+function fakeFilters(list?: FiltersBridge["list"]) {
+	return {
+		search: vi.fn<FiltersBridge["search"]>(async (query) =>
+			ok(searchReply(query)),
+		),
+		list: vi.fn<FiltersBridge["list"]>(
+			list ?? (async () => ok(galleryFilters)),
+		),
+		tasks: vi.fn<FiltersBridge["tasks"]>(never),
+		create: vi.fn<FiltersBridge["create"]>(never),
+		update: vi.fn<FiltersBridge["update"]>(never),
+	};
+}
+
+test("REQ-004 AC-20 ≥700 px the sidebar lists Inbox, Today, Upcoming, Search and the Filters group with counts", async () => {
+	stubViewport(1440);
+	const filters = fakeFilters();
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			upcoming: fakeUpcoming(),
+			filters,
+		}),
+	);
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	const search = sidebar.getByRole("link", { name: "Search" });
+	expect(sidebar.getAllByRole("link").slice(0, 4)).toEqual([
+		sidebar.getByRole("link", { name: "Inbox, 3 tasks" }),
+		sidebar.getByRole("link", { name: "Today, 5 tasks" }),
+		sidebar.getByRole("link", { name: "Upcoming" }),
+		search,
+	]);
+	expect(search.textContent).toBe("Search");
+	expect(search.getAttribute("href")).toBe("#/search");
+	expect(search.getAttribute("aria-label")).toBeNull();
+	expect(sidebar.getByRole("heading", { name: "Filters" })).toBeTruthy();
+	const first = await sidebar.findByRole("link", {
+		name: "Priority 1, 3 tasks",
+	});
+	expect(first.getAttribute("href")).toBe(`#/filter/${FILTER_IDS.p1}`);
+	expect(
+		sidebar
+			.getByRole("link", { name: "This week at work, 5 tasks" })
+			.getAttribute("href"),
+	).toBe(`#/filter/${FILTER_IDS.week}`);
+	expect(filters.search).not.toHaveBeenCalled();
+
+	await act(async () => {
+		fireEvent.click(search);
+	});
+
+	expect(window.location.hash).toBe("#/search");
+	expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBeTruthy();
+	expect(
+		sidebar.getByRole("link", { name: "Search" }).getAttribute("aria-current"),
+	).toBe("page");
+});
+
+test("REQ-004 AC-20 with filters and none saved the group reads No filters yet", async () => {
+	stubViewport(1440);
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			filters: fakeFilters(async () => ok([])),
+		}),
+	);
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(await sidebar.findByText("No filters yet")).toBeTruthy();
+	expect(sidebar.getByRole("heading", { name: "Filters" })).toBeTruthy();
+});
+
+test("REQ-004 AC-20 <700 px the tab bar has Today, Upcoming, Search, Browse", async () => {
+	stubViewport(390);
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			upcoming: fakeUpcoming(),
+			filters: fakeFilters(),
+		}),
+	);
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Upcoming", "Search", "Browse"]);
+
+	await act(async () => {
+		fireEvent.click(within(main).getByRole("button", { name: "Search" }));
+	});
+
+	expect(window.location.hash).toBe("#/search");
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Search" }),
+	).toBeTruthy();
+	expect(
+		within(screen.getByRole("navigation", { name: "Main" }))
+			.getByRole("button", { name: "Search" })
+			.getAttribute("aria-current"),
+	).toBe("page");
+	// Search keeps the floating Add task button, as every narrow screen but Browse.
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(1);
+});
+
+test("REQ-010 AC-34 without filters: no Search row or tab, no Filters group, #/search shows Today and no /search or /filters request", async () => {
+	const filters = fakeFilters();
+	const extra: Partial<AppShellProps> = {
+		upcoming: fakeUpcoming(),
+		filters,
+		hasCapability: (name) => name !== "filters",
+	};
+	stubViewport(1440);
+	window.location.hash = "#/search";
+	// Control: with the capability the same route is Search.
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			upcoming: fakeUpcoming(),
+			filters,
+		}),
+	);
+	expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBeTruthy();
+	cleanup();
+	filters.search.mockClear();
+	filters.list.mockClear();
+
+	await show(props(scriptedList(ok(galleryProjectList)), extra));
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(sidebar.getByRole("link", { name: "Upcoming" })).toBeTruthy();
+	expect(sidebar.queryByRole("link", { name: "Search" })).toBeNull();
+	expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Today" }),
+	).toBeTruthy();
+	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+	cleanup();
+
+	stubViewport(390);
+	await show(props(scriptedList(ok(galleryProjectList)), extra));
+
+	const main = screen.getByRole("navigation", { name: "Main" });
+	expect(
+		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
+	).toEqual(["Today", "Upcoming", "Browse"]);
+	expect(
+		await screen.findByRole("heading", { level: 2, name: "Today" }),
+	).toBeTruthy();
+	expect(filters.search).not.toHaveBeenCalled();
+	expect(filters.list).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-20 a completion on Today refreshes the filter counts", async () => {
+	stubViewport(1440);
+	const list = vi
+		.fn<FiltersBridge["list"]>()
+		.mockResolvedValueOnce(ok(galleryFilters))
+		.mockResolvedValue(
+			ok(
+				galleryFilters.map((filter, index) =>
+					index === 0 ? { ...filter, count: 2 } : filter,
+				),
+			),
+		);
+	await show(
+		props(scriptedList(ok(galleryProjectList)), {
+			filters: fakeFilters(list),
+		}),
+	);
+	expect(
+		await screen.findByRole("link", { name: "Priority 1, 3 tasks" }),
+	).toBeTruthy();
+	expect(list).toHaveBeenCalledTimes(1);
+
+	await act(async () => {
+		fireEvent.click(await screen.findByRole("checkbox", { name: "Pay rent" }));
+	});
+
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	expect(
+		await screen.findByRole("link", { name: "Priority 1, 2 tasks" }),
+	).toBeTruthy();
+});
+
+test("REQ-004 AC-19 the search text survives leaving and returning to #/search", async () => {
+	stubViewport(1440);
+	await show(
+		props(scriptedList(ok(galleryProjectList)), { filters: fakeFilters() }),
+	);
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Search" }));
+	});
+	const box = screen.getByRole<HTMLInputElement>("searchbox", {
+		name: "Search tasks",
+	});
+	fireEvent.change(box, { target: { value: "rent" } });
+	expect(box.value).toBe("rent");
+
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Today, 5 tasks" }));
+	});
+	expect(window.location.hash).toBe("#/today");
+	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Search" }));
+	});
+	expect(window.location.hash).toBe("#/search");
+	expect(
+		screen.getByRole<HTMLInputElement>("searchbox", { name: "Search tasks" })
+			.value,
+	).toBe("rent");
 });
 
 test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => {

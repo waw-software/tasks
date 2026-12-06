@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { NavSnapshot } from "@waw/api-contract/today";
 import { afterEach, expect, test, vi } from "vitest";
+import { FILTER_IDS, galleryFilters } from "../search/search-fixtures.ts";
 import { galleryLabels } from "../task-detail/task-detail-fixtures.ts";
 import { galleryProjectList, PROJECT_IDS } from "../today/today-fixtures.ts";
 import { BrowseView } from "./BrowseView.tsx";
@@ -69,6 +70,42 @@ test("REQ-004 AC-20 Browse lists Inbox 3, projects pinned first with a sub-proje
 	}
 	expect(screen.queryByText(/Filters/i)).toBeNull();
 	expect(screen.getByRole("button", { name: STATUS })).toBeTruthy();
+});
+
+test("REQ-004 AC-20 FILTERS lists each filter with its count", () => {
+	render_({ filters: galleryFilters });
+
+	expect(
+		screen.getByRole("heading", { level: 3, name: "Filters" }),
+	).toBeTruthy();
+	const first = screen.getByRole("link", { name: "Priority 1, 3 tasks" });
+	expect(first.getAttribute("href")).toBe(`#/filter/${FILTER_IDS.p1}`);
+	expect(first.textContent).toBe("Priority 13");
+	expect(
+		screen
+			.getByRole("link", { name: "This week at work, 5 tasks" })
+			.getAttribute("href"),
+	).toBe(`#/filter/${FILTER_IDS.week}`);
+	expect(screen.queryByText("No filters yet")).toBeNull();
+});
+
+test("REQ-004 AC-20 FILTERS reads No filters yet for [], only the heading for null, and is absent when undefined", () => {
+	const { props, rerender } = render_({ filters: [] });
+	expect(
+		screen.getByRole("heading", { level: 3, name: "Filters" }),
+	).toBeTruthy();
+	expect(screen.getByText("No filters yet")).toBeTruthy();
+
+	rerender(<BrowseView {...props} filters={null} />);
+	expect(
+		screen.getByRole("heading", { level: 3, name: "Filters" }),
+	).toBeTruthy();
+	expect(screen.queryByText("No filters yet")).toBeNull();
+	expect(screen.queryByRole("link", { name: /Priority 1/ })).toBeNull();
+
+	rerender(<BrowseView {...props} filters={undefined} />);
+	expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+	expect(screen.queryByText("No filters yet")).toBeNull();
 });
 
 test("REQ-004 AC-20 the status pill opens the server menu", () => {

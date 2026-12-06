@@ -961,7 +961,7 @@ test("REQ-004 AC-20 at 390 the tab bar has Today, Upcoming, Browse", async ({
 		await expect(todayHeading(page)).toBeVisible();
 
 		const tabs = tabBar(page).getByRole("button");
-		await expect(tabs).toHaveText(["Today", "Upcoming", "Browse"]);
+		await expect(tabs).toHaveText(["Today", "Upcoming", "Search", "Browse"]);
 		await tabs.nth(1).click();
 		await expect(upcomingHeading(page)).toBeVisible();
 		await expect(tabs.nth(1)).toHaveAttribute("aria-current", "page");

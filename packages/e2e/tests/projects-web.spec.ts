@@ -586,7 +586,7 @@ test("REQ-004 AC-20 below 700 px the tab bar has exactly Today, Upcoming and Bro
 		const tabs = page
 			.getByRole("navigation", { name: "Main", exact: true })
 			.getByRole("button");
-		await expect(tabs).toHaveText(["Today", "Upcoming", "Browse"]);
+		await expect(tabs).toHaveText(["Today", "Upcoming", "Search", "Browse"]);
 		await expect(sidebar(page)).toHaveCount(0);
 
 		await tabs.filter({ hasText: "Browse" }).click();
