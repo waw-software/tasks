@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { ConnectedShell, type ConnectedShellProps } from "./ConnectedShell";
 
-type Drawn = { type?: string; children?: Drawn[] | string[] | null };
+type Drawn = {
+	type?: string;
+	props?: Record<string, unknown>;
+	children?: Drawn[] | string[] | null;
+};
 
 /** How many scroll views are drawn. */
 function scrollViews(node: unknown = screen.toJSON()): number {
@@ -33,6 +37,18 @@ function props(
 }
 
 describe("ConnectedShell", () => {
+	it("REQ-004 a tap with the keyboard open reaches the row under it", async () => {
+		await render(
+			<ConnectedShell {...props()}>
+				<Text>Child</Text>
+			</ConnectedShell>,
+		);
+
+		const scroll = screen.toJSON() as Drawn | null;
+		expect(scroll?.type).toBe("RCTScrollView");
+		expect(scroll?.props?.keyboardShouldPersistTaps).toBe("handled");
+	});
+
 	it("REQ-004 AC-18 the shell does not scroll when scrolls is false", async () => {
 		const view = await render(
 			<ConnectedShell {...props({ onOpenGallery: jest.fn() })}>

@@ -43,6 +43,23 @@ async function setup(fake = fakeSearchPort()): Promise<Setup> {
 	return { fake, fire, onOpenTask, onSaveAsFilter };
 }
 
+type Drawn = {
+	type?: string;
+	props?: Record<string, unknown>;
+	children?: Drawn[] | string[] | null;
+};
+
+/** The scroll views drawn, as the render tree shows them. */
+function scrollViews(node: unknown = screen.toJSON()): Drawn[] {
+	if (node === null || typeof node === "string") return [];
+	if (Array.isArray(node)) return node.flatMap((child) => scrollViews(child));
+	const drawn = node as Drawn;
+	return [
+		...(drawn.type === "RCTScrollView" ? [drawn] : []),
+		...scrollViews(drawn.children ?? []),
+	];
+}
+
 async function search(s: Setup, text: string): Promise<void> {
 	await fireEvent.changeText(screen.getByLabelText("Search tasks"), text);
 	await act(async () => {
@@ -62,6 +79,15 @@ test("REQ-004 the idle line", async () => {
 	expect(s.fake.queries).toEqual([]);
 	expect(screen.queryByText(SAVE_HINT_TEXT)).toBeNull();
 	expect(screen.queryByRole("button", { name: "Save as filter" })).toBeNull();
+});
+
+test("REQ-004 a chip tap with the keyboard open reaches the chip", async () => {
+	await setup();
+
+	const chips = scrollViews().filter((scroll) => scroll.props?.horizontal);
+
+	expect(chips).toHaveLength(1);
+	expect(chips[0]?.props?.keyboardShouldPersistTaps).toBe("handled");
 });
 
 test("REQ-004 AC-19 open and completed groups with Done on 1 Oct · Home", async () => {
