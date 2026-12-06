@@ -157,7 +157,7 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 				{r.failure === "toggle" && (
 					<Banner tone="warning" title={FAILED} action={retry} />
 				)}
-				{r.openCount === 0 && completed.length === 0 ? (
+				{r.open.length === 0 && completed.length === 0 ? (
 					<Text style={styles.muted}>{SEARCH_EMPTY_TEXT}</Text>
 				) : (
 					<>
