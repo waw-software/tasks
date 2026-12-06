@@ -28,6 +28,8 @@ import {
 	type Failure,
 	type FixtureName,
 	failureLine,
+	filtersFixture,
+	filtersLine,
 	fixtureTasks,
 	isDisposableDatabaseUrl,
 	isParseRequestLine,
@@ -38,12 +40,14 @@ import {
 	parseCountLine,
 	projectsFixture,
 	REQUESTS_OFF,
+	RESET_SQL,
 	requestLine,
 	requestsDoneLine,
+	type SeedTask,
+	seededFiltersLine,
 	seededLine,
 	seededProjectsLine,
 	seededUpcomingLine,
-	type SeedTask,
 	storedLine,
 	type TaskRecord,
 	taskLine,
@@ -595,6 +599,68 @@ async function postProjects(harness: Harness, today: string): Promise<boolean> {
 	return true;
 }
 
+/** Creates the filters fixture through the routes; says whether it finished, after printing why not. */
+async function postFilters(harness: Harness, today: string): Promise<boolean> {
+	const fixture = filtersFixture(today);
+	const refused = (method: string, route: string, status: number) => {
+		println(`error seed filters: ${method} ${route} -> ${status}`);
+		return false;
+	};
+	const projectIds = new Map<string, string>();
+	const completed: string[] = [];
+	try {
+		for (const project of fixture.projects) {
+			const response = await post(harness, "/projects", {
+				name: project.name,
+				color: project.color,
+			});
+			if (!response.ok) return refused("POST", "/projects", response.status);
+			const { id } = (await response.json()) as { id: string };
+			projectIds.set(project.key, id);
+		}
+		for (const task of fixture.tasks) {
+			const projectId =
+				task.project === null ? undefined : projectIds.get(task.project);
+			const response = await post(harness, "/tasks", {
+				title: task.title,
+				priority: task.priority,
+				...(task.dueDate === null ? {} : { dueDate: task.dueDate }),
+				...(projectId === undefined ? {} : { projectId }),
+				...(task.labels === undefined ? {} : { labels: task.labels }),
+			});
+			if (!response.ok) return refused("POST", "/tasks", response.status);
+			const { id } = (await response.json()) as { id: string };
+			if (task.completed) completed.push(id);
+		}
+		for (const id of completed) {
+			const response = await post(harness, `/tasks/${id}/complete`);
+			if (!response.ok) {
+				return refused("POST", "/tasks/:id/complete", response.status);
+			}
+			await response.arrayBuffer();
+		}
+		for (const filter of fixture.filters) {
+			const { project, ...rest } = filter.conditions;
+			const response = await post(harness, "/filters", {
+				name: filter.name,
+				conditions: {
+					...rest,
+					...(project === undefined
+						? {}
+						: { project: projectIds.get(project) }),
+				},
+			});
+			if (!response.ok) return refused("POST", "/filters", response.status);
+			await response.arrayBuffer();
+		}
+	} catch {
+		// No answer at all: the process behind the port is gone or hangs.
+		println("error the server is down");
+		return false;
+	}
+	return true;
+}
+
 /** Creates and completes the fixture's tasks through the routes; returns their ids, or null after printing why it stopped. */
 async function postTasks(
 	harness: Harness,
@@ -676,6 +742,21 @@ async function seed(harness: Harness, fixture: FixtureName): Promise<void> {
 		}
 		if (await postProjects(harness, today)) {
 			println(seededProjectsLine(projectsFixture(today)));
+		}
+		return;
+	}
+	if (fixture === "filters") {
+		for (const table of ["projects", "filters"]) {
+			const { rows: found } = await harness.database.query<{ count: number }>(
+				`select count(*)::int as count from ${table}`,
+			);
+			if (found[0]?.count !== 0) {
+				println(`error ${table} is not empty; run reset first`);
+				return;
+			}
+		}
+		if (await postFilters(harness, today)) {
+			println(seededFiltersLine(filtersFixture(today)));
 		}
 		return;
 	}
@@ -792,10 +873,13 @@ async function runCommand(harness: Harness, command: Command): Promise<void> {
 		if (command.kind === "seed") {
 			await seed(harness, command.fixture);
 		} else if (command.kind === "reset") {
-			await harness.database.query(
-				"TRUNCATE task_labels, labels, tasks, sections, projects",
-			);
+			await harness.database.query(RESET_SQL);
 			println("reset tasks=0");
+		} else if (command.kind === "filters") {
+			const { rows } = await harness.database.query<{ name: string }>(
+				"select name from filters order by created_at, id",
+			);
+			println(filtersLine(rows.map((row) => row.name)));
 		} else if (command.kind === "task") {
 			println(taskLine(await findTask(harness.database, command.title)));
 		} else if (command.kind === "tasks") {
