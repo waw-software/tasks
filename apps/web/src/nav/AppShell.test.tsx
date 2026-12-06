@@ -684,6 +684,66 @@ test("REQ-004 #/filter/<uuid> shows Today in P6", async () => {
 	expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
 });
 
+test("REQ-004 AC-20 a shell that gains the filters capability loads the filters", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/today";
+	const filters = fakeFilters();
+	const without = props(scriptedList(ok(galleryProjectList)), {
+		filters,
+		hasCapability: (name) => name !== "filters",
+	});
+	let view: ReturnType<typeof render> | undefined;
+	await act(async () => {
+		view = render(<AppShell {...without} />);
+	});
+
+	expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+	expect(filters.list).not.toHaveBeenCalled();
+
+	await act(async () => {
+		view?.rerender(<AppShell {...without} hasCapability={() => true} />);
+	});
+
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	expect(
+		await sidebar.findByRole("link", { name: "Priority 1, 3 tasks" }),
+	).toBeTruthy();
+	expect(filters.list).toHaveBeenCalled();
+});
+
+test("REQ-004 returning to Search re-reads an active search", async () => {
+	stubViewport(1440);
+	window.location.hash = "#/today";
+	const filters = fakeFilters();
+	await show(props(scriptedList(ok(galleryProjectList)), { filters }));
+	const sidebar = within(screen.getByRole("navigation", { name: "Sidebar" }));
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Search" }));
+	});
+	fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), {
+		target: { value: "rent" },
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await waitFor(() => expect(filters.search).toHaveBeenCalledTimes(1));
+	const first = filters.search.mock.calls[0]?.[0];
+
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Today, 5 tasks" }));
+	});
+	await act(async () => {
+		fireEvent.click(sidebar.getByRole("link", { name: "Search" }));
+	});
+
+	await waitFor(() => expect(filters.search).toHaveBeenCalledTimes(2));
+	expect(filters.search.mock.calls[1]?.[0]).toEqual(first);
+	expect(
+		screen.getByRole<HTMLInputElement>("searchbox", { name: "Search tasks" })
+			.value,
+	).toBe("rent");
+});
+
 test("REQ-004 AC-20 the status menu has Pair a phone and Sign out", async () => {
 	stubViewport(1440);
 	const all = props(scriptedList(ok(galleryProjectList)));

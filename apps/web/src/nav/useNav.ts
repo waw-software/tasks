@@ -72,18 +72,14 @@ export function useNav(o: UseNavOptions): Nav {
 						? detail.bridge.labels()
 						: Promise.resolve({ ok: true as const, value: [] });
 				},
-				// Without a bridge the store makes no /filters request and
-				// snapshot.filters stays null.
-				...(o.filters
-					? {
-							filters: (date: string) => {
-								const bridge = latest.current.filters;
-								return bridge
-									? bridge.list(date)
-									: Promise.resolve({ ok: true as const, value: [] });
-							},
-						}
-					: {}),
+				// Without a bridge nothing is requested; a bridge that appears later is read by
+				// the refresh below.
+				filters: (date) => {
+					const bridge = latest.current.filters;
+					return bridge
+						? bridge.list(date)
+						: Promise.resolve({ ok: true as const, value: [] });
+				},
 			},
 			{
 				host: o.host,
@@ -98,6 +94,13 @@ export function useNav(o: UseNavOptions): Nav {
 	useEffect(() => {
 		void store.refresh();
 	}, [store]);
+
+	const hasFilters = o.filters != null;
+	const hadFilters = useRef(hasFilters);
+	useEffect(() => {
+		if (hasFilters && !hadFilters.current) void store.refresh();
+		hadFilters.current = hasFilters;
+	}, [hasFilters, store]);
 
 	const tasksInner = o.tasks;
 	const tasks = useMemo<TasksBridge>(() => {

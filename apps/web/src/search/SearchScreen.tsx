@@ -62,6 +62,15 @@ export function SearchScreen(p: SearchScreenProps): React.JSX.Element {
 	const [openId, setOpenId] = useState<string | null>(null);
 	const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
 
+	// The store outlives the screen: coming back re-reads an active search, so a task changed
+	// elsewhere meanwhile is not shown as it was. An idle draft sends nothing.
+	useEffect(() => {
+		const current = store.getSnapshot();
+		if (current.status !== "idle" && current.status !== "loading") {
+			void store.refresh();
+		}
+	}, [store]);
+
 	useEffect(() => {
 		const onResume = () => store.onResume();
 		const onVisible = () => {
