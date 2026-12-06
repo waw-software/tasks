@@ -30,6 +30,7 @@ export default defineConfig({
 		"quick-add-web.spec.ts",
 		"task-detail-web.spec.ts",
 		"projects-web.spec.ts",
+		"upcoming-web.spec.ts",
 	],
 	retries: 0,
 	workers: 1,

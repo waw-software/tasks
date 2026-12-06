@@ -5,12 +5,14 @@ export type CheckboxProps = {
 	checked: boolean;
 	label: string;
 	onCheckedChange: (checked: boolean) => void;
+	disabled?: boolean;
 };
 
 export function Checkbox({
 	checked,
 	label,
 	onCheckedChange,
+	disabled,
 }: CheckboxProps): React.JSX.Element {
 	const edge = checked ? theme.color.ink : theme.color.muted;
 	return (
@@ -35,7 +37,10 @@ export function Checkbox({
 				type="checkbox"
 				aria-label={label}
 				checked={checked}
-				onChange={(event) => onCheckedChange(event.target.checked)}
+				disabled={disabled === true}
+				onChange={(event) => {
+					if (disabled !== true) onCheckedChange(event.target.checked);
+				}}
 				style={{
 					position: "absolute",
 					top: 0,
@@ -44,7 +49,7 @@ export function Checkbox({
 					height: "100%",
 					margin: 0,
 					opacity: 0,
-					cursor: "pointer",
+					cursor: disabled === true ? "default" : "pointer",
 				}}
 			/>
 			<span

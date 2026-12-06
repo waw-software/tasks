@@ -100,6 +100,14 @@ export const sampleKnownLabels: LabelView[] = [
 	},
 ];
 
+/** Quick add opened from Thursday's column: the default day is the first chip. */
+export const dayFixture: QuickAddFixture = {
+	text: "Call Anna",
+	segments: highlightSegments("Call Anna", [], labelsShown),
+	chips: [{ kind: "date", text: "Thu 26 Nov" }],
+	showTime: true,
+};
+
 export const plainFixture: QuickAddFixture = {
 	text: sampleText,
 	segments: highlightSegments(sampleText, sampleParse.tokens, plainShown),

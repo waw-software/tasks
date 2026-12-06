@@ -555,6 +555,14 @@ test("gallery quick-add-labels at 390 is the sheet with heading New task", () =>
 	expect(screen.getByRole("button", { name: "Set labels" })).toBeDefined();
 });
 
+test("REQ-005 AC-23 gallery quick-add-day at 1440: the chip Thu 26 Nov in Understood as", () => {
+	openGalleryRoute("#/gallery/quick-add-day", 1440);
+
+	const dialog = screen.getByRole("dialog", { name: "New task" });
+	const chip = dialog.querySelector<HTMLElement>('li[data-kind="date"]');
+	expect(chip?.textContent).toBe("Thu 26 Nov");
+});
+
 test("the quick-add-labels route opens only in a gallery build", () => {
 	const fetchOff = openGalleryRoute("#/gallery/quick-add-labels", 1440, false);
 	expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();

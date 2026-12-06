@@ -8,6 +8,7 @@ import { theme } from "@waw/design-tokens";
 import { Checkbox } from "../ui/Checkbox.tsx";
 import { LabelChip } from "../ui/LabelChip.tsx";
 import { ProjectMarker } from "../ui/ProjectMarker.tsx";
+import type { DragHandlers } from "./useDragToDay.ts";
 
 export type DayColumnProps = {
 	day: UpcomingDayRows;
@@ -15,6 +16,8 @@ export type DayColumnProps = {
 	onOpen(id: string): void;
 	onAddToDay?: (date: string) => void;
 	openId?: string | null;
+	/** With it, a card drags to another open day. */
+	drag?: DragHandlers;
 };
 
 /** The time and the repeat rule of a task on a future day: "10:00 · Every week on Monday". */
@@ -47,11 +50,15 @@ function Card({
 	onToggle,
 	onOpen,
 	selected,
+	onPointerDown,
+	lifted,
 }: {
 	row: UpcomingRow;
 	onToggle(id: string, completed: boolean): void;
 	onOpen(id: string): void;
 	selected: boolean;
+	onPointerDown?: (e: React.PointerEvent) => void;
+	lifted: boolean;
 }): React.JSX.Element {
 	const { task, checked } = row;
 	const schedule = upcomingScheduleText(task);
@@ -67,7 +74,13 @@ function Card({
 		<div
 			data-part="card"
 			aria-current={selected ? "true" : undefined}
+			aria-busy={row.pending ? "true" : undefined}
+			{...(onPointerDown && !row.pending ? { onPointerDown } : {})}
 			style={{
+				userSelect: lifted ? "none" : undefined,
+				boxShadow: lifted
+					? `0 0 0 2px ${theme.color["accent-text"]}`
+					: undefined,
 				display: "flex",
 				alignItems: "flex-start",
 				borderRadius: theme.radius.card,
@@ -79,6 +92,7 @@ function Card({
 			<Checkbox
 				checked={checked}
 				label={task.title}
+				disabled={row.pending}
 				onCheckedChange={(next) => onToggle(task.id, next)}
 			/>
 			<div
@@ -177,13 +191,18 @@ export function DayColumn({
 	onOpen,
 	onAddToDay,
 	openId,
+	drag,
 }: DayColumnProps): React.JSX.Element {
 	const open = day.state === "open";
+	const target = drag !== undefined && drag.over === day.date;
 	return (
 		<section
 			data-part="column"
 			data-date={day.date}
+			{...(open ? { "data-day": day.date } : {})}
+			{...(target ? { "data-drop-target": "true" } : {})}
 			style={{
+				outline: target ? `2px solid ${theme.color["accent-text"]}` : undefined,
 				display: "flex",
 				flexDirection: "column",
 				gap: theme.space.taskRowBlock,
@@ -226,6 +245,13 @@ export function DayColumn({
 							onToggle={onToggle}
 							onOpen={onOpen}
 							selected={row.task.id === openId}
+							lifted={drag?.dragging === row.task.id}
+							{...(drag
+								? {
+										onPointerDown: (e: React.PointerEvent) =>
+											drag.onPointerDown(e, row.task.id, day.date),
+									}
+								: {})}
 						/>
 					))}
 					<More count={more} />

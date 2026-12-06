@@ -9,6 +9,7 @@ import { Banner } from "../ui/Banner.tsx";
 import { Button } from "../ui/Button.tsx";
 import { TaskRow } from "../ui/TaskRow.tsx";
 import { DayColumn, More, muted, upcomingScheduleText } from "./DayColumn.tsx";
+import { type DragHandlers, useDragToDay } from "./useDragToDay.ts";
 import { Arrow, WeekStrip } from "./WeekStrip.tsx";
 
 export type UpcomingViewProps = {
@@ -18,14 +19,20 @@ export type UpcomingViewProps = {
 	onOpen(id: string): void;
 	onPage(to: "previous" | "this" | "next"): void;
 	onRetry(): void;
-	/** Filled by P7. */
 	onAddToDay?: (date: string) => void;
+	/** With it, and not narrow, a card drags to another open day. */
+	onMove?: (id: string, date: string) => void;
+	/** The narrow strip's pressed day, reported whenever it changes. */
+	onPressedDay?: (date: string) => void;
 	/** The task whose detail is open, marked on its card. */
 	openId?: string | null;
 };
 
 const UNREACHABLE = "The server did not answer. Try again.";
 const FAILED = "Something went wrong. Try again.";
+const MOVE_FAILED =
+	"Couldn't move the task. Check the connection and try again.";
+const DRAG_HINT = "Drag a task to another day to reschedule it.";
 
 const headingFont = `"${theme.font.heading}", system-ui, sans-serif`;
 
@@ -37,7 +44,11 @@ function Columns({
 	onOpen,
 	onAddToDay,
 	openId,
-}: UpcomingViewProps & { snapshot: Ready }): React.JSX.Element {
+	drag,
+}: UpcomingViewProps & {
+	snapshot: Ready;
+	drag?: DragHandlers;
+}): React.JSX.Element {
 	return (
 		<div
 			style={{
@@ -59,6 +70,7 @@ function Columns({
 						onOpen={onOpen}
 						{...(onAddToDay ? { onAddToDay } : {})}
 						{...(openId !== undefined ? { openId } : {})}
+						{...(drag ? { drag } : {})}
 					/>
 				</div>
 			))}
@@ -145,10 +157,24 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 	);
 	const pressed =
 		pick?.monday === page.monday ? pick.date : defaultPressedDay(page);
+	const reportPressed = props.onPressedDay;
+	useEffect(() => {
+		if (pressed !== null) reportPressed?.(pressed);
+	}, [reportPressed, pressed]);
 	const listRef = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 	const ready = snapshot.status === "ready";
 	const dates = ready ? snapshot.days.map(({ day }) => day.date).join() : "";
+	const dragOn = props.onMove !== undefined && !narrow;
+	const drag = useDragToDay({
+		enabled: dragOn,
+		canDrop: (date) =>
+			snapshot.status === "ready" &&
+			snapshot.days.some(
+				({ day }) => day.date === date && day.state === "open",
+			),
+		onDrop: (id, date) => props.onMove?.(id, date),
+	});
 
 	// The header at the top of the list presses its day in the strip.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `dates` stands for the headers.
@@ -211,14 +237,24 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 				{snapshot.failure !== null ? (
 					<Banner
 						tone="warning"
-						title={FAILED}
+						title={snapshot.failure === "move" ? MOVE_FAILED : FAILED}
 						action={{ label: "Retry", onPress: onRetry }}
 					/>
 				) : null}
+				<div aria-live="polite">
+					{snapshot.notice !== null ? (
+						<p style={muted}>{snapshot.notice}</p>
+					) : null}
+				</div>
+				{dragOn ? <p style={muted}>{DRAG_HINT}</p> : null}
 				{narrow ? (
 					<DayList {...props} snapshot={snapshot} listRef={listRef} />
 				) : (
-					<Columns {...props} snapshot={snapshot} />
+					<Columns
+						{...props}
+						snapshot={snapshot}
+						{...(dragOn ? { drag } : {})}
+					/>
 				)}
 			</>
 		);

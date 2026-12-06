@@ -171,6 +171,17 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 		[quickAddProjects],
 	);
 
+	// The day quick add gives a task without a date: set just before open(), which reads it at once.
+	const defaultDay = useRef<string | null>(null);
+	const pressedDay = useRef<string | null>(null);
+	const openOnDay = (date: string | null) => {
+		defaultDay.current = date;
+		p.quickAdd?.open();
+		defaultDay.current = null;
+	};
+	const openOnPressedDay = () =>
+		openOnDay(shown === "upcoming" ? pressedDay.current : null);
+
 	// Narrow Browse has no quick-add host: a request there goes to Today, which opens it.
 	const [openPending, setOpenPending] = useState(false);
 	const quickAddRequests = p.quickAdd?.requests;
@@ -250,6 +261,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 				{...(p.quickAdd.shortcutHint ? { shortcutHint: true } : {})}
 				{...(nav.detail ? { detail: nav.detail.bridge } : {})}
 				projects={quickAddProjects}
+				defaultDueDate={() => defaultDay.current}
 				onAdded={() => {
 					void nav.refresh();
 					onAdded();
@@ -267,6 +279,10 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					tasks={nav.tasks}
 					narrow={narrow}
 					onUnauthorized={p.onUnauthorized}
+					{...(p.quickAdd ? { onAddToDay: openOnDay } : {})}
+					onPressedDay={(date) => {
+						pressedDay.current = date;
+					}}
 					{...(nav.detail ? { detail: nav.detail } : {})}
 				/>
 			</>
@@ -491,7 +507,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 						)
 					}
 					{...(shown !== "browse" && p.quickAdd
-						? { onAdd: p.quickAdd.open }
+						? { onAdd: openOnPressedDay }
 						: {})}
 				/>
 			</main>
