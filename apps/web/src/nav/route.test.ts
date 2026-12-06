@@ -29,6 +29,23 @@ test("REQ-004 AC-20 parseRoute('#/upcoming') is upcoming and round-trips", () =>
 	expect(parseRoute("#/Upcoming")).toEqual({ name: "today" });
 });
 
+test("REQ-004 AC-20 #/search and #/filter/<uuid> parse and round-trip; #/filter/abc is today", () => {
+	expect(parseRoute("#/search")).toEqual({ name: "search" });
+	expect(parseRoute(`#/filter/${ID}`)).toEqual({ name: "filter", id: ID });
+	expect(routeHash({ name: "search" })).toBe("#/search");
+	expect(routeHash({ name: "filter", id: ID })).toBe(`#/filter/${ID}`);
+	expect(parseRoute(routeHash({ name: "search" }))).toEqual({
+		name: "search",
+	});
+	expect(parseRoute(routeHash({ name: "filter", id: ID }))).toEqual({
+		name: "filter",
+		id: ID,
+	});
+	expect(parseRoute("#/filter/abc")).toEqual({ name: "today" });
+	expect(parseRoute("#/filter/")).toEqual({ name: "today" });
+	expect(parseRoute("#/searchx")).toEqual({ name: "today" });
+});
+
 test("REQ-004 routeHash round-trips", () => {
 	const routes: Route[] = [
 		{ name: "today" },

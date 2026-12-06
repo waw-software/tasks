@@ -21,6 +21,7 @@ import type { NewTaskInput, TaskView } from "@waw/api-contract/today";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { samplePairingLink, samplePairingView } from "../pair/pair-fixtures.ts";
 import { PAIRING_ERROR_TEXT } from "../pair/usePairing.ts";
+import { galleryFilters } from "../search/search-fixtures.ts";
 import { payRentDetail } from "../task-detail/task-detail-fixtures.ts";
 import {
 	fixtureTask,
@@ -1977,4 +1978,101 @@ test("REQ-004 desktop: a complete projects preload gives the sidebar, an incompl
 	expect(heading()).toBe("WAW Tasks");
 	expect(button("Sign out")).not.toBeNull();
 	expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
+});
+
+test("REQ-004 AC-20 a connected web client with filters lists them in the sidebar through GET /filters with cookie auth", async () => {
+	const requests: { url: string; init: RequestInit }[] = [];
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		requests.push({ url, init });
+		const { pathname, searchParams } = new URL(url);
+		if (pathname === "/today") {
+			return new Response(
+				JSON.stringify({ ...mixedData, date: searchParams.get("date") }),
+				{ status: 200 },
+			);
+		}
+		if (pathname === "/projects") {
+			return new Response(JSON.stringify(galleryProjectList), { status: 200 });
+		}
+		if (pathname === "/filters") {
+			return new Response(
+				JSON.stringify({
+					filters: galleryFilters.map(
+						({ unknownKeys: _unknown, ...wire }) => wire,
+					),
+				}),
+				{ status: 200 },
+			);
+		}
+		return new Response("[]", { status: 200 });
+	});
+	const { adapter } = fakeAdapter({ load: [ok(connection())] });
+
+	await act(async () => {
+		render(<ConnectFlow origin={origin} adapter={adapter} />);
+	});
+
+	const sidebar = within(
+		await screen.findByRole("navigation", { name: "Sidebar" }),
+	);
+	expect(sidebar.getByRole("link", { name: "Search" })).toBeDefined();
+	expect(
+		await sidebar.findByRole("link", { name: "Priority 1, 3 tasks" }),
+	).toBeDefined();
+	const request = requests.find(({ url }) =>
+		url.startsWith(`${origin}/filters?date=`),
+	);
+	expect(request?.init.credentials).toBe("same-origin");
+	expect(new Headers(request?.init.headers).has("authorization")).toBe(false);
+});
+
+function fakeFiltersPreload(omit?: string) {
+	const never = () => new Promise<never>(() => {});
+	const preload: Record<string, unknown> = {
+		search: never,
+		list: async () => ok(galleryFilters),
+		tasks: never,
+		create: never,
+		update: never,
+	};
+	if (omit !== undefined) delete preload[omit];
+	return preload;
+}
+
+test("REQ-004 desktop: a complete filters preload gives the Search row, an incomplete or missing one none", async () => {
+	async function shellWith(preload: Record<string, unknown>) {
+		vi.stubGlobal("wawDesktop", preload);
+		await act(async () => {
+			render(
+				<ConnectFlow
+					adapter={fakeAdapter({ load: [ok(connection())] }).adapter}
+					probe={probe}
+					tasks={fakeTasks().tasks}
+				/>,
+			);
+		});
+		return within(await screen.findByRole("navigation", { name: "Sidebar" }));
+	}
+
+	const complete = await shellWith({
+		projects: fakeProjectsPreload(),
+		filters: fakeFiltersPreload(),
+	});
+	expect(complete.getByRole("link", { name: "Search" })).toBeDefined();
+	expect(
+		await complete.findByRole("link", { name: "Priority 1, 3 tasks" }),
+	).toBeDefined();
+	cleanup();
+
+	const incomplete = await shellWith({
+		projects: fakeProjectsPreload(),
+		filters: fakeFiltersPreload("update"),
+	});
+	expect(incomplete.queryByRole("link", { name: "Search" })).toBeNull();
+	expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+	cleanup();
+
+	const without = await shellWith({ projects: fakeProjectsPreload() });
+	expect(without.queryByRole("link", { name: "Search" })).toBeNull();
+	expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
 });

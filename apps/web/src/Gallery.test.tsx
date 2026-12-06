@@ -734,13 +734,13 @@ test("REQ-004 AC-20 #/gallery/main at 1440: sidebar, Today with project markers,
 	expect(fetchStub).not.toHaveBeenCalled();
 });
 
-test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today, Upcoming and Browse with Add task", () => {
+test("REQ-004 AC-20 #/gallery/today-tabs at 390: tab bar Today, Upcoming, Search and Browse with Add task", () => {
 	const fetchStub = openGalleryRoute("#/gallery/today-tabs", 390);
 
 	const main = screen.getByRole("navigation", { name: "Main" });
 	expect(
 		Array.from(main.querySelectorAll("button")).map((tab) => tab.textContent),
-	).toEqual(["Today", "Upcoming", "Browse"]);
+	).toEqual(["Today", "Upcoming", "Search", "Browse"]);
 	expect(screen.getByRole("button", { name: "Add task" })).toBeDefined();
 	expect(heading(1, "WAW Tasks")).toBeDefined();
 	expect(heading(2, "Today")).toBeDefined();
@@ -754,8 +754,109 @@ test("REQ-004 AC-20 #/gallery/browse at 390: Browse with home-server · connecte
 	expect(
 		await screen.findByRole("button", { name: "home-server · connected" }),
 	).toBeDefined();
+	expect(
+		await screen.findByRole("link", { name: "Priority 1, 3 tasks" }),
+	).toBeDefined();
+	expect(
+		screen.getByRole("link", { name: "This week at work, 5 tasks" }),
+	).toBeDefined();
 	expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
 	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-19 #/gallery/search at 390: Search, rent, Project: Home, 2 open tasks, Done on 1 Oct · Home, Save as filter", () => {
+	const fetchStub = openGalleryRoute("#/gallery/search", 390);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Search")).toBeDefined();
+	expect(
+		screen.getByRole<HTMLInputElement>("searchbox", { name: "Search tasks" })
+			.value,
+	).toBe("rent");
+	expect(screen.getByRole("button", { name: "Project: Home" })).toBeDefined();
+	expect(heading(2, "2 open tasks")).toBeDefined();
+	expect(screen.getByText(/Done on 1 Oct · Home/)).toBeDefined();
+	expect(screen.getByRole("button", { name: "Save as filter" })).toBeDefined();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 #/gallery/search-idle at 390: the idle line", () => {
+	const fetchStub = openGalleryRoute("#/gallery/search-idle", 390);
+
+	expect(heading(1, "WAW Tasks")).toBeDefined();
+	expect(heading(2, "Search")).toBeDefined();
+	expect(
+		screen.getByText("Type to search your tasks, or pick a condition."),
+	).toBeDefined();
+	expect(screen.queryByRole("checkbox")).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-19 #/gallery/search-picker at 390: the Project sheet with Any, Inbox, Home ticked", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/search-picker", 390);
+
+	const sheet = within(await screen.findByRole("dialog", { name: "Project" }));
+	expect(
+		sheet.getByRole("heading", { level: 1, name: "Project" }),
+	).toBeDefined();
+	expect(sheet.getByRole("radio", { name: "Any" })).toBeDefined();
+	expect(sheet.getByRole("radio", { name: "Inbox" })).toBeDefined();
+	expect(
+		sheet.getByRole<HTMLInputElement>("radio", { name: "Home" }).checked,
+	).toBe(true);
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("REQ-004 AC-19 #/gallery/search-picker at 1440: the Project picker is a non-modal dialog", async () => {
+	const fetchStub = openGalleryRoute("#/gallery/search-picker", 1440);
+
+	expect(heading(1, "Project")).toBeDefined();
+	const picker = within(await screen.findByRole("dialog", { name: "Project" }));
+	expect(picker.getByRole("radio", { name: "Any" })).toBeDefined();
+	expect(
+		picker.getByRole<HTMLInputElement>("radio", { name: "Home" }).checked,
+	).toBe(true);
+	const dialog = screen.getByRole("dialog", { name: "Project" });
+	expect(dialog.getAttribute("aria-modal")).not.toBe("true");
+	// The page behind it stays in the accessibility tree.
+	expect(heading(2, "Search")).toBeDefined();
+	expect(
+		screen
+			.getByRole("link", { name: "Search" })
+			.closest('[aria-hidden="true"]'),
+	).toBeNull();
+	expect(fetchStub).not.toHaveBeenCalled();
+});
+
+test("the search gallery routes open only in a gallery build", async () => {
+	const routes: [string, number, string][] = [
+		["#/gallery/search", 390, "2 open tasks"],
+		[
+			"#/gallery/search-idle",
+			390,
+			"Type to search your tasks, or pick a condition.",
+		],
+		["#/gallery/search-picker", 1440, "Project"],
+	];
+	for (const [hash, width, text] of routes) {
+		const fetchOff = openGalleryRoute(hash, width, false);
+		expect(screen.queryAllByText(text)).toHaveLength(0);
+		expect(screen.queryByRole("heading", { name: text })).toBeNull();
+		expect(
+			screen.queryByRole("searchbox", { name: "Search tasks" }),
+		).toBeNull();
+		expect(fetchOff).not.toHaveBeenCalled();
+		cleanup();
+
+		openGalleryRoute(hash, width);
+		await waitFor(() =>
+			expect(
+				screen.queryAllByText(text)[0] ??
+					screen.queryByRole("heading", { name: text }),
+			).not.toBeNull(),
+		);
+		cleanup();
+	}
 });
 
 test("REQ-004 AC-20 #/gallery/status-menu at 1440: the status popover is open with Pair a phone and Sign out", async () => {

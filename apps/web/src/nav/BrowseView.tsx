@@ -1,5 +1,6 @@
 import {
 	archivedRows,
+	type FilterSummaryView,
 	type NavSnapshot,
 	projectRows,
 	type SidebarProjectRow,
@@ -19,6 +20,7 @@ export type BrowseViewProps = {
 	statusMenu?: React.ReactNode;
 	onNewProject?: () => void;
 	onEditLabel?: (id: string) => void;
+	filters?: FilterSummaryView[] | null | undefined;
 };
 
 const toneColors = {
@@ -71,6 +73,25 @@ function taskCount(label: string, count: number): string {
 	return `${label}, ${count} ${count === 1 ? "task" : "tasks"}`;
 }
 
+function FunnelIcon(): React.JSX.Element {
+	return (
+		<svg
+			aria-hidden="true"
+			width={theme.size.projectMarker}
+			height={theme.size.projectMarker}
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="2"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			style={{ flexShrink: 0 }}
+		>
+			<path d="M3 4h18l-7 8.5V20l-4-2v-5.5z" />
+		</svg>
+	);
+}
+
 function ProjectList({
 	rows,
 }: {
@@ -117,6 +138,7 @@ export function BrowseView({
 	statusMenu,
 	onNewProject,
 	onEditLabel,
+	filters,
 }: BrowseViewProps): React.JSX.Element {
 	const [archivedOpen, setArchivedOpen] = useState(false);
 	const list = snapshot.projects;
@@ -275,6 +297,41 @@ export function BrowseView({
 					})}
 				</ul>
 			</section>
+
+			{filters === undefined ? null : (
+				<section aria-labelledby="browse-filters">
+					<h3 id="browse-filters" style={groupHeadingStyle}>
+						Filters
+					</h3>
+					{filters === null ? null : filters.length === 0 ? (
+						<p
+							style={{
+								...countStyle,
+								margin: 0,
+								padding: `0 ${theme.space.sidebarRowInline}px`,
+							}}
+						>
+							No filters yet
+						</p>
+					) : (
+						<ul style={listStyle}>
+							{filters.map((filter) => (
+								<li key={filter.id}>
+									<a
+										href={routeHash({ name: "filter", id: filter.id })}
+										aria-label={taskCount(filter.name, filter.count)}
+										style={rowStyle}
+									>
+										<FunnelIcon />
+										<span style={{ flex: 1, minWidth: 0 }}>{filter.name}</span>
+										<span style={countStyle}>{filter.count}</span>
+									</a>
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			)}
 		</div>
 	);
 }

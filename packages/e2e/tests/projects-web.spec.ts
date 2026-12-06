@@ -543,6 +543,7 @@ test('REQ-004 AC-20 the sidebar lists Add task, Inbox, Today, Upcoming, pinned f
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
 				"Upcoming",
+				"Search",
 				"Zeta, 0 tasks",
 				"Alpha, 0 tasks",
 				"Alpha sub, 0 tasks",
@@ -586,7 +587,7 @@ test("REQ-004 AC-20 below 700 px the tab bar has exactly Today, Upcoming and Bro
 		const tabs = page
 			.getByRole("navigation", { name: "Main", exact: true })
 			.getByRole("button");
-		await expect(tabs).toHaveText(["Today", "Upcoming", "Browse"]);
+		await expect(tabs).toHaveText(["Today", "Upcoming", "Search", "Browse"]);
 		await expect(sidebar(page)).toHaveCount(0);
 
 		await tabs.filter({ hasText: "Browse" }).click();
@@ -897,6 +898,7 @@ test('REQ-002 a new project Home is red; "home" is refused with "A project with 
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
 				"Upcoming",
+				"Search",
 				"HOME, 0 tasks",
 				"Work, 0 tasks",
 			]);
@@ -924,6 +926,7 @@ test('REQ-002 a new project Home is red; "home" is refused with "A project with 
 				"Inbox, 0 tasks",
 				"Today, 0 tasks",
 				"Upcoming",
+				"Search",
 				"Work, 0 tasks",
 				"HOME, 0 tasks",
 			]);

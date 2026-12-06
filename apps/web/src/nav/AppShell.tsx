@@ -1,4 +1,5 @@
 import type {
+	FiltersBridge,
 	PairingBridge,
 	ProjectsBridge,
 	TaskDetailBridge,
@@ -7,13 +8,19 @@ import type {
 } from "@waw/api-contract/connect";
 import {
 	archivedRows,
+	type ChipKind,
+	createSearchStore,
 	type LabelCountView,
 	type ProjectView as ProjectData,
 	type ProjectListView,
 	projectRows,
+	type SearchDraft,
+	type SearchSnapshot,
+	type SearchStore,
+	type TodayClock,
 } from "@waw/api-contract/today";
 import { theme } from "@waw/design-tokens";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditLabelPanel } from "../labels/EditLabelPanel.tsx";
 import { EditProjectPanel } from "../projects/EditProjectPanel.tsx";
 import { InboxView } from "../projects/InboxView.tsx";
@@ -22,6 +29,7 @@ import type {
 	QuickAddProjects,
 	QuickAddRequests,
 } from "../quick-add/useQuickAdd.ts";
+import { SearchScreen } from "../search/SearchScreen.tsx";
 import {
 	DETAIL_BESIDE_FROM,
 	DetailOverlay,
@@ -58,6 +66,8 @@ export type AppShellProps = {
 	pairing: PairingBridge | null;
 	/** Without it, or without the `upcoming` capability, the shell is the one of M8. */
 	upcoming?: UpcomingBridge | null;
+	/** Without it, or without the `filters` capability, there is no Search and no Filters group. */
+	filters?: FiltersBridge | null;
 	onUnauthorized(): Promise<void>;
 	onSignOut(): void;
 	signOutPending: boolean;
@@ -73,6 +83,37 @@ export type AppShellProps = {
 	/** Gallery only; the Inbox opens Move on this task. */
 	initialMoveTaskId?: string;
 	initialStatusMenuOpen?: boolean;
+	/** Gallery only; seeds the search draft and may open a chip picker. */
+	initialSearch?: {
+		draft: SearchDraft;
+		picker?: ChipKind;
+		/** With it the gallery shows this state at the first render, without a request. */
+		snapshot?: SearchSnapshot;
+	};
+};
+
+/** A store that only shows one snapshot: the gallery's. */
+function fixedSearchStore(snapshot: SearchSnapshot): SearchStore {
+	return {
+		subscribe: () => () => {},
+		getSnapshot: () => snapshot,
+		setText: () => {},
+		setCondition: () => {},
+		setDraft: () => {},
+		refresh: async () => {},
+		toggle: async () => {},
+		onResume: () => {},
+		dispose: () => {},
+	};
+}
+
+const browserClock: TodayClock = {
+	now: () => new Date(),
+	timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+	setTimer: (ms, run) => {
+		const timer = setTimeout(run, ms);
+		return () => clearTimeout(timer);
+	},
 };
 
 const hiddenHeading: React.CSSProperties = {
@@ -101,10 +142,13 @@ function linkRows(rows: ReturnType<typeof projectRows>): SidebarProjectLink[] {
 export function AppShell(p: AppShellProps): React.JSX.Element {
 	const narrow = useViewportBelow(theme.size.sidebarFrom);
 	const { route, navigate } = useRoute(p.route);
+	const filtersBridge =
+		p.filters != null && p.hasCapability("filters") ? p.filters : null;
 	const nav = useNav({
 		projects: p.projects,
 		tasks: p.tasks,
 		detail: p.detail,
+		filters: filtersBridge,
 		host: p.host,
 		today: p.today,
 		onUnauthorized: () => void p.onUnauthorized(),
@@ -135,6 +179,88 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 	if (route.name === "browse") shown = narrow ? "browse" : "today";
 	else if (route.name === "upcoming" && upcomingBridge === null)
 		shown = "today";
+	else if (route.name === "search" && filtersBridge === null) shown = "today";
+	else if (route.name === "filter") shown = "today";
+
+	// The search store lives here, so the text and the chips survive a change of route. It is made
+	// at the first render (no request until a draft is set) and disposed by the effect's cleanup;
+	// StrictMode runs the effect twice and dispose() is permanent, so a disposed store is replaced.
+	// A Retry after a 401 makes a new one with the draft it had.
+	const latestTasks = useRef(nav.tasks);
+	latestTasks.current = nav.tasks;
+	const latestUnauthorized = useRef(p.onUnauthorized);
+	latestUnauthorized.current = p.onUnauthorized;
+	const latestFilters = useRef(filtersBridge);
+	latestFilters.current = filtersBridge;
+	const makeSearchStore = useCallback(
+		(): SearchStore =>
+			createSearchStore(
+				{
+					search: async (query) =>
+						latestFilters.current
+							? latestFilters.current.search(query)
+							: { ok: false, error: "unreachable" },
+					setCompleted: (id, completed, date) =>
+						latestTasks.current.setCompleted(id, completed, date),
+				},
+				browserClock,
+				{ onUnauthorized: () => void latestUnauthorized.current() },
+			),
+		[],
+	);
+	const seedDraft = useRef(p.initialSearch?.draft);
+	const [searchStore, setSearchStore] = useState<SearchStore | null>(() =>
+		p.initialSearch?.snapshot
+			? fixedSearchStore(p.initialSearch.snapshot)
+			: filtersBridge
+				? makeSearchStore()
+				: null,
+	);
+	const disposedStores = useRef(new WeakSet<SearchStore>());
+	const seeded = useRef(false);
+	const hasFilters = filtersBridge !== null;
+	const fixedSearch = p.initialSearch?.snapshot !== undefined;
+	useEffect(() => {
+		if (fixedSearch) return;
+		if (!hasFilters) {
+			if (searchStore !== null) setSearchStore(null);
+			return;
+		}
+		if (searchStore === null || disposedStores.current.has(searchStore)) {
+			setSearchStore(makeSearchStore());
+			return;
+		}
+		if (!seeded.current) {
+			seeded.current = true;
+			if (seedDraft.current) searchStore.setDraft(seedDraft.current);
+		}
+		return () => {
+			disposedStores.current.add(searchStore);
+			searchStore.dispose();
+		};
+	}, [searchStore, hasFilters, fixedSearch, makeSearchStore]);
+	// A sidebar link is followed at once: the hash event of the browser comes a task later.
+	const [, setNavigated] = useState(0);
+	const onSidebarNavigate = (id: string) => {
+		const named: Record<string, Route> = {
+			inbox: { name: "inbox" },
+			today: { name: "today" },
+			upcoming: { name: "upcoming" },
+			search: { name: "search" },
+		};
+		const target: Route =
+			named[id] ??
+			((snapshot.filters ?? []).some((filter) => filter.id === id)
+				? { name: "filter", id }
+				: { name: "project", id });
+		navigate(target);
+		setNavigated((count) => count + 1);
+	};
+	const resetSearch = (draft: SearchDraft) => {
+		const next = makeSearchStore();
+		next.setDraft(draft);
+		setSearchStore(next);
+	};
 
 	// Quick add targets the live, non-archived projects of the list and the project of the open route;
 	// both are read when saving, through refs.
@@ -285,6 +411,30 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 					}}
 					{...(nav.detail ? { detail: nav.detail } : {})}
 				/>
+			</>
+		) : shown === "search" && filtersBridge !== null ? (
+			<>
+				{host(() => void searchStore?.refresh())}
+				{narrow ? null : <h2 style={hiddenHeading}>Search</h2>}
+				{searchStore ? (
+					<SearchScreen
+						store={searchStore}
+						narrow={narrow}
+						list={list ?? p.panelSeed?.list ?? null}
+						labels={
+							snapshot.labels.length > 0
+								? snapshot.labels
+								: (p.panelSeed?.labels ?? [])
+						}
+						today={p.today}
+						onUnauthorized={p.onUnauthorized}
+						onReset={resetSearch}
+						{...(p.initialSearch?.picker
+							? { initialPicker: p.initialSearch.picker }
+							: {})}
+						{...(nav.detail ? { detail: nav.detail } : {})}
+					/>
+				) : null}
 			</>
 		) : shown === "inbox" ? (
 			<>
@@ -479,23 +629,27 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 							statusMenu={menu}
 							onNewProject={onNewProject}
 							{...(onEditLabel ? { onEditLabel } : {})}
+							{...(filtersBridge ? { filters: snapshot.filters ?? null } : {})}
 						/>
 					) : (
 						content
 					)}
 				</div>
 				<TabBar
-					tabs={
-						upcomingBridge
-							? ["today", "upcoming", "browse"]
-							: ["today", "browse"]
-					}
+					tabs={[
+						"today",
+						...(upcomingBridge ? (["upcoming"] as const) : []),
+						...(filtersBridge ? (["search"] as const) : []),
+						"browse",
+					]}
 					activeTab={
 						shown === "today"
 							? "today"
 							: shown === "upcoming"
 								? "upcoming"
-								: "browse"
+								: shown === "search"
+									? "search"
+									: "browse"
 					}
 					onTabChange={(tab) =>
 						navigate(
@@ -503,7 +657,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 								? { name: "browse" }
 								: tab === "upcoming"
 									? { name: "upcoming" }
-									: { name: "today" },
+									: tab === "search"
+										? { name: "search" }
+										: { name: "today" },
 						)
 					}
 					{...(shown !== "browse" && p.quickAdd
@@ -536,6 +692,7 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 			>
 				<Sidebar
 					wordmarkHeading
+					onNavigate={onSidebarNavigate}
 					views={[
 						{
 							id: "inbox",
@@ -558,7 +715,29 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 									},
 								]
 							: []),
+						...(filtersBridge
+							? [
+									{
+										id: "search",
+										label: "Search",
+										href: routeHash({ name: "search" }),
+									},
+								]
+							: []),
 					]}
+					{...(filtersBridge
+						? {
+								filters: (snapshot.filters ?? []).map((filter) => ({
+									id: filter.id,
+									label: filter.name,
+									href: routeHash({ name: "filter", id: filter.id }),
+									count: filter.count,
+								})),
+								...(snapshot.filters
+									? { filtersEmptyText: "No filters yet" }
+									: {}),
+							}
+						: {})}
 					projects={list ? linkRows(projectRows(list)) : []}
 					archived={list ? linkRows(archivedRows(list)) : []}
 					labels={snapshot.labels.map((label) => ({
@@ -573,7 +752,9 @@ export function AppShell(p: AppShellProps): React.JSX.Element {
 								? route.id
 								: shown === "upcoming"
 									? "upcoming"
-									: "today"
+									: shown === "search"
+										? "search"
+										: "today"
 					}
 					serverStatus={{
 						label: statusText(snapshot.status),

@@ -223,6 +223,27 @@ test("REQ-004 AC-20 without filters there is no Filters group", () => {
 	).toEqual(["Views", "Projects", "Labels"]);
 });
 
+test("REQ-004 AC-20 an empty Filters group reads its empty text", () => {
+	const { rerender } = render(<Sidebar {...props} filters={[]} />);
+	expect(screen.queryByText("No filters yet")).toBeNull();
+
+	rerender(
+		<Sidebar {...props} filters={[]} filtersEmptyText="No filters yet" />,
+	);
+
+	expect(screen.getByText("No filters yet")).toBeTruthy();
+	expect(screen.queryByRole("link", { name: /Priority 1/ })).toBeNull();
+
+	rerender(
+		<Sidebar
+			{...props}
+			filters={props.filters}
+			filtersEmptyText="No filters yet"
+		/>,
+	);
+	expect(screen.queryByText("No filters yet")).toBeNull();
+});
+
 test("REQ-004 AC-20 a status with onPress is a disclosure button", () => {
 	const onPress = vi.fn();
 	const status = { label: "home-server · connected", tone: "synced" } as const;
