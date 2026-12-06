@@ -16,6 +16,7 @@ import {
 	reconcileLimitedAck,
 	type TaskDetailBridge,
 	type TasksBridge,
+	type UpcomingBridge,
 } from "./connect.js";
 import { createRecordKeeper } from "./connection-records.js";
 import type {
@@ -59,6 +60,7 @@ import {
 	setTaskCompleted,
 	type TasksAuth,
 } from "./today-client.js";
+import { fetchUpcoming } from "./upcoming-client.js";
 
 export { createRecordKeeper, type RecordKeeper } from "./connection-records.js";
 export * from "./connection-types.js";
@@ -304,6 +306,14 @@ export function createClientConnection<S extends ConnectSignal>(opts: {
 	}
 
 	return {
+		upcoming: Object.freeze<UpcomingBridge>({
+			week: (query) =>
+				bound(
+					(request, signal, serverUrl, auth) =>
+						fetchUpcoming(request, signal, serverUrl, auth, query),
+					{ refuseToken: true },
+				),
+		}),
 		tasks: Object.freeze<TasksBridge>({
 			today: (query) =>
 				bound(
