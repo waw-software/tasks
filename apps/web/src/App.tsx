@@ -5,6 +5,7 @@ import type {
 	ProjectsBridge,
 	TaskDetailBridge,
 	TasksBridge,
+	UpcomingBridge,
 } from "@waw/api-contract/connect";
 import {
 	breadcrumbText,
@@ -90,7 +91,7 @@ import { Dialog } from "./ui/Dialog.tsx";
 import { Sheet } from "./ui/Sheet.tsx";
 import { useViewportBelow } from "./ui/useViewportBelow.ts";
 import { UpcomingView } from "./upcoming/UpcomingView.tsx";
-import { readyUpcoming } from "./upcoming/upcoming-fixtures.ts";
+import { readyUpcoming, weekReply } from "./upcoming/upcoming-fixtures.ts";
 
 const setupSample: SetupClaimResponse = {
 	serverUrl: "https://tasks.example.com",
@@ -240,6 +241,9 @@ function NavGallery({
 		subscribe: () => () => {},
 	}));
 	const [pairing] = useState<PairingBridge>(() => ({ issue: () => never() }));
+	const [upcoming] = useState<UpcomingBridge>(() => ({
+		week: async (query) => ({ ok: true, value: weekReply(query) }),
+	}));
 	return (
 		<AppShell
 			host="home-server"
@@ -250,6 +254,7 @@ function NavGallery({
 			projects={projects}
 			quickAdd={{ requests, open: () => {} }}
 			pairing={pairing}
+			upcoming={upcoming}
 			onUnauthorized={async () => {}}
 			onSignOut={() => {}}
 			signOutPending={false}

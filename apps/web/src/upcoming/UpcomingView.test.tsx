@@ -263,6 +263,112 @@ type FakeObserver = {
 	observed: Set<Element>;
 };
 
+/** jsdom has no layout: each day header reports the top this function gives for its date. */
+function stubHeaderTops(top: (date: string) => number) {
+	for (const header of document.querySelectorAll<HTMLElement>(
+		"h3[data-date]",
+	)) {
+		const date = header.getAttribute("data-date") as string;
+		header.getBoundingClientRect = () => new DOMRect(0, top(date), 300, 20);
+	}
+}
+
+function fakeObservers(): FakeObserver[] {
+	const observers: FakeObserver[] = [];
+	vi.stubGlobal(
+		"IntersectionObserver",
+		class {
+			readonly state: FakeObserver;
+			constructor(callback: IntersectionObserverCallback) {
+				this.state = { callback, observed: new Set() };
+				observers.push(this.state);
+			}
+			observe(element: Element) {
+				this.state.observed.add(element);
+			}
+			unobserve(element: Element) {
+				this.state.observed.delete(element);
+			}
+			disconnect() {
+				this.state.observed.clear();
+			}
+		},
+	);
+	return observers;
+}
+
+function intersect(observers: FakeObserver[], target: Element) {
+	act(() => {
+		for (const observer of observers) {
+			observer.callback(
+				[
+					{
+						target,
+						isIntersecting: true,
+						intersectionRatio: 1,
+						boundingClientRect: new DOMRect(0, 0, 300, 20),
+					} as unknown as IntersectionObserverEntry,
+				],
+				observer as unknown as IntersectionObserver,
+			);
+		}
+	});
+}
+
+test("REQ-004 AC-18 narrow: a later header entering the band does not press its day while an earlier header is still at the top", () => {
+	const observers = fakeObservers();
+	renderView(ready(), { narrow: true });
+	const pressed = () =>
+		screen
+			.getAllByRole("button", { pressed: true })
+			.map((button) => button.getAttribute("aria-label"));
+	const header = (name: string) => screen.getByRole("heading", { name });
+
+	// Monday's header is above the band's top edge, Tuesday's has just entered the band below it.
+	stubHeaderTops((date) =>
+		date === "2026-11-23" ? -20 : date === "2026-11-24" ? 30 : 400,
+	);
+	intersect(observers, header("Tue 24 Nov"));
+	expect(pressed()).toEqual(["Monday 23 November"]);
+
+	// Tuesday's header reaches the top edge: now it is the day shown.
+	stubHeaderTops((date) =>
+		date === "2026-11-23" ? -60 : date === "2026-11-24" ? 0 : 400,
+	);
+	intersect(observers, header("Tue 24 Nov"));
+	expect(pressed()).toEqual(["Tuesday 24 November"]);
+
+	// Every header is below the edge: the first one is shown.
+	stubHeaderTops((date) => 100 + Number(date.slice(-2)));
+	intersect(observers, header("Tue 24 Nov"));
+	expect(pressed()).toEqual(["Monday 23 November"]);
+});
+
+test("REQ-004 AC-18 the last week before 9999-12-31 shows seven columns, Saturday and Sunday dimmed without actions", () => {
+	const onAddToDay = vi.fn();
+	renderView(ready({ today: "2026-11-22", monday: "9999-12-27", tasks: {} }), {
+		onAddToDay,
+	});
+
+	const columns = document.querySelectorAll<HTMLElement>(
+		'[data-part="column"]',
+	);
+	expect(columns).toHaveLength(7);
+	expect(
+		Array.from(columns).map(
+			(column) => within(column).getByRole("heading").textContent,
+		),
+	).toEqual(["Mon 27", "Tue 28", "Wed 29", "Thu 30", "Fri 31", "Sat", "Sun"]);
+	for (const column of [columns[5], columns[6]] as HTMLElement[]) {
+		const dimmed = within(column);
+		expect(dimmed.queryByRole("checkbox")).toBeNull();
+		expect(dimmed.queryByText("Nothing planned")).toBeNull();
+		expect(dimmed.queryByRole("button", { name: "Add task" })).toBeNull();
+	}
+	expect(screen.getAllByText("Nothing planned")).toHaveLength(5);
+	expect(screen.getAllByRole("button", { name: "Add task" })).toHaveLength(5);
+});
+
 test("REQ-004 AC-18 narrow: tapping a day scrolls the list to it and scrolling presses the day shown", () => {
 	// T13: tapping scrolls the day's header into view (Element.scrollIntoView); the web view learns
 	// which header is at the top from an IntersectionObserver, which jsdom lacks and this test fakes.
@@ -311,6 +417,10 @@ test("REQ-004 AC-18 narrow: tapping a day scrolls the list to it and scrolling p
 		const watched = observers.flatMap((observer) => [...observer.observed]);
 		expect(watched).toContain(header("Fri 27 Nov"));
 		const friday = header("Fri 27 Nov");
+		// Fri 27 is at the top edge of the band; the days before it have scrolled past.
+		stubHeaderTops((date) =>
+			date < "2026-11-27" ? -100 : date === "2026-11-27" ? 0 : 100,
+		);
 		act(() => {
 			for (const observer of observers) {
 				observer.callback(

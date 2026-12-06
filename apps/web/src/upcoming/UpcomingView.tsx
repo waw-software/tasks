@@ -38,7 +38,6 @@ function Columns({
 	onAddToDay,
 	openId,
 }: UpcomingViewProps & { snapshot: Ready }): React.JSX.Element {
-	const days = snapshot.days.filter(({ day }) => day.date !== "");
 	return (
 		<div
 			style={{
@@ -48,8 +47,12 @@ function Columns({
 				alignItems: "flex-start",
 			}}
 		>
-			{days.map((entry) => (
-				<div key={entry.day.date} style={{ flex: "1 1 140px", minWidth: 0 }}>
+			{snapshot.days.map((entry, index) => (
+				<div
+					// Days past 9999-12-31 have no date: they are told apart by their place.
+					key={entry.day.date === "" ? `out-of-range-${index}` : entry.day.date}
+					style={{ flex: "1 1 140px", minWidth: 0 }}
+				>
 					<DayColumn
 						day={entry}
 						onToggle={onToggle}
@@ -143,6 +146,7 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 	const pressed =
 		pick?.monday === page.monday ? pick.date : defaultPressedDay(page);
 	const listRef = useRef<HTMLDivElement>(null);
+	const stripRef = useRef<HTMLDivElement>(null);
 	const ready = snapshot.status === "ready";
 	const dates = ready ? snapshot.days.map(({ day }) => day.date).join() : "";
 
@@ -159,13 +163,17 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 		}
 		const monday = page.monday;
 		const observer = new IntersectionObserver(
-			(entries) => {
-				const top = entries
-					.filter((entry) => entry.isIntersecting)
-					.sort(
-						(a, b) => a.boundingClientRect.top - b.boundingClientRect.top,
-					)[0];
-				const date = top?.target.getAttribute("data-date");
+			() => {
+				// The day shown is the last header at or above the band's top edge (the
+				// strip's bottom), else the first: decided from every header, not from the
+				// entries that changed.
+				const edge = stripRef.current?.getBoundingClientRect().bottom ?? 0;
+				const headers = [...list.querySelectorAll("h3[data-date]")];
+				const shown =
+					headers.findLast(
+						(header) => header.getBoundingClientRect().top <= edge,
+					) ?? headers[0];
+				const date = shown?.getAttribute("data-date");
 				if (date) setPick({ monday, date });
 			},
 			{ rootMargin: "-80px 0px -75% 0px" },
@@ -252,6 +260,7 @@ export function UpcomingView(props: UpcomingViewProps): React.JSX.Element {
 						<span style={muted}>{page.monthLabel}</span>
 					</div>
 					<div
+						ref={stripRef}
 						style={{
 							position: "sticky",
 							top: 0,

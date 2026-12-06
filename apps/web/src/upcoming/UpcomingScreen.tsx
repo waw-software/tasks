@@ -56,8 +56,14 @@ export function UpcomingScreen({
 	const [store, setStore] = useState<UpcomingStore | null>(null);
 	const [initial] = useState(loadingSnapshot);
 	const [openId, setOpenId] = useState<string | null>(null);
+	// The unauthorized snapshot whose recheck ended with this screen still here.
+	const [stale, setStale] = useState<UpcomingSnapshot | null>(null);
 	const latest = useRef(onUnauthorized);
 	latest.current = onUnauthorized;
+	const reported = useRef<{
+		snapshot: UpcomingSnapshot;
+		recheck: Promise<void>;
+	} | null>(null);
 
 	// Created here: StrictMode runs the effect twice, and dispose() is permanent.
 	useEffect(() => {
@@ -68,7 +74,6 @@ export function UpcomingScreen({
 					tasks.setCompleted(id, completed, date),
 			},
 			clock,
-			{ onUnauthorized: () => void latest.current() },
 		);
 		setStore(created);
 		void created.refresh();
@@ -94,9 +99,32 @@ export function UpcomingScreen({
 		() => store?.getSnapshot() ?? initial,
 	);
 
+	// One recheck per unauthorized snapshot: every new 401 is a new object, so a Retry that
+	// fails again reports again. When the recheck ends with this screen still here, the
+	// view shows the error with Retry instead of Loading.
+	useEffect(() => {
+		if (snapshot.status !== "error" || snapshot.error !== "unauthorized") {
+			return;
+		}
+		if (reported.current?.snapshot !== snapshot) {
+			reported.current = { snapshot, recheck: latest.current() };
+		}
+		let live = true;
+		void reported.current.recheck.then(() => {
+			if (live) setStale(snapshot);
+		});
+		return () => {
+			live = false;
+		};
+	}, [snapshot]);
+
 	const view = (
 		<UpcomingView
-			snapshot={snapshot}
+			snapshot={
+				stale === snapshot && snapshot.status === "error"
+					? { ...snapshot, error: "invalid-response" }
+					: snapshot
+			}
 			narrow={narrow}
 			openId={openId}
 			onToggle={(id, completed) => void store?.toggle(id, completed)}
