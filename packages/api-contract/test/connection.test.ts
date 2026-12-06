@@ -477,6 +477,38 @@ describe("task calls with the active credential", () => {
 		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
 	});
 
+	it("REQ-004 filters.search sends the request with the active credential", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+		server.replies.set("POST /search", () =>
+			reply(200, {
+				open: { tasks: [OPEN_TASK], count: 1 },
+				completed: { tasks: [], count: 0 },
+			}),
+		);
+
+		const result = await connection.filters.search({
+			conditions: { text: "water" },
+			date: "2026-11-29",
+		});
+
+		expect(result).toEqual({
+			ok: true,
+			value: {
+				open: { tasks: [{ ...OPEN_TASK, ...M7_DEFAULTS }], count: 1 },
+				completed: { tasks: [], count: 0 },
+			},
+		});
+		expect(server.requests.at(-1)).toEqual({
+			line: "POST /search",
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+		expect(server.calls.at(-1)?.body).toBe(
+			'{"conditions":{"text":"water"},"date":"2026-11-29"}',
+		);
+		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+	});
+
 	it("setCompleted sends POST …/complete with the Bearer and returns the task", async () => {
 		const { connection, server } = setup(SAVED);
 		await connection.load();
@@ -1081,6 +1113,19 @@ describe("projects calls with the active credential", () => {
 				],
 			}),
 			call: (connection) => connection.upcoming.week(UPCOMING_QUERY),
+		},
+		{
+			name: "a search task title",
+			line: "POST /search",
+			body: (text) => ({
+				open: { tasks: [{ ...OPEN_TASK, title: `Water ${text}` }], count: 1 },
+				completed: { tasks: [], count: 0 },
+			}),
+			call: (connection) =>
+				connection.filters.search({
+					conditions: { text: "water" },
+					date: "2026-11-29",
+				}),
 		},
 	];
 
