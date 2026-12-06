@@ -30,6 +30,11 @@ import {
 	TaskDetailSchema,
 	TaskSchema,
 	TodayTaskSchema,
+	UPCOMING_DAY_LIMIT,
+	UPCOMING_DAYS_MAX,
+	UpcomingDaySchema,
+	UpcomingQuerySchema,
+	UpcomingResponseSchema,
 	UpdateLabelBodySchema,
 	UpdateProjectBodySchema,
 	UpdateSectionBodySchema,
@@ -716,5 +721,52 @@ describe("task schemas", () => {
 		expect(Value.Check(UpdateTaskBodySchema, { labels: ["@money"] })).toBe(
 			false,
 		);
+	});
+
+	it("REQ-010 AC-36 UpcomingResponseSchema accepts a reply with an added key on the day and on the task", () => {
+		const { description: _d, ...todayTask } = task;
+		const reply = {
+			from: "2026-11-23",
+			added: true,
+			days: [
+				{
+					date: "2026-11-23",
+					count: 1,
+					extra: 1,
+					tasks: [{ ...todayTask, addedLater: "x" }],
+				},
+			],
+		};
+
+		expect(Value.Check(UpcomingResponseSchema, reply)).toBe(true);
+	});
+
+	it("UpcomingQuerySchema refuses days 0, 8 and 1.5 and a from of 2026-1-1", () => {
+		expect(UPCOMING_DAYS_MAX).toBe(7);
+		expect(
+			Value.Check(UpcomingQuerySchema, { from: "2026-11-23", days: 7 }),
+		).toBe(true);
+		expect(
+			Value.Check(UpcomingQuerySchema, { from: "2026-11-23", days: 1 }),
+		).toBe(true);
+		for (const query of [
+			{ from: "2026-11-23", days: 0 },
+			{ from: "2026-11-23", days: 8 },
+			{ from: "2026-11-23", days: 1.5 },
+			{ from: "2026-1-1", days: 7 },
+		]) {
+			expect(
+				Value.Check(UpcomingQuerySchema, query),
+				JSON.stringify(query),
+			).toBe(false);
+		}
+	});
+
+	it("UpcomingDaySchema's tasks are TodayTaskSchema", () => {
+		expect(UpcomingDaySchema.properties.tasks.items).toStrictEqual(
+			TodayTaskSchema,
+		);
+		expect(UpcomingDaySchema.properties.tasks.maxItems).toBe(200);
+		expect(UPCOMING_DAY_LIMIT).toBe(200);
 	});
 });

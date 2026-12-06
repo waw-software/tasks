@@ -63,6 +63,25 @@ const M7_DEFAULTS = {
 	sectionId: null,
 };
 const TODAY_LINE = "GET /today?date=2026-11-29&tz=UTC";
+const UPCOMING_QUERY = { from: "2026-11-30", days: 7 };
+const UPCOMING_LINE = "GET /upcoming?from=2026-11-30&days=7";
+const UPCOMING = {
+	from: "2026-11-30",
+	days: [
+		{
+			date: "2026-11-30",
+			tasks: [{ ...OPEN_TASK, dueDate: "2026-11-30" }],
+			count: 1,
+		},
+		...["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map((date) => ({
+			date,
+			tasks: [],
+			count: 0,
+		})),
+		{ date: "2026-12-05", tasks: [], count: 0 },
+		{ date: "2026-12-06", tasks: [], count: 0 },
+	],
+};
 const COMPLETE_LINE = `POST /tasks/${ID}/complete`;
 const UNCOMPLETE_LINE = `POST /tasks/${ID}/uncomplete`;
 const UNREACHABLE = { ok: false, error: "unreachable" };
@@ -198,6 +217,7 @@ function scriptedServer() {
 		["POST /tokens", () => reply(201, { id: ID, token: DEVICE_TOKEN })],
 		[`DELETE /tokens/${ID}`, () => reply(204)],
 		[TODAY_LINE, () => reply(200, TODAY)],
+		[UPCOMING_LINE, () => reply(200, UPCOMING)],
 		[COMPLETE_LINE, () => reply(200, DONE_TASK)],
 		[UNCOMPLETE_LINE, () => reply(200, OPEN_TASK)],
 		[
@@ -419,6 +439,32 @@ describe("task calls with the active credential", () => {
 		expect(result).toEqual({ ok: true, value: TODAY });
 		expect(server.requests.at(-1)).toEqual({
 			line: TODAY_LINE,
+			authorization: `Bearer ${DEVICE_TOKEN}`,
+		});
+		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
+	});
+
+	it("REQ-004 upcoming.week sends the request with the active credential", async () => {
+		const { connection, server } = setup(SAVED);
+		await connection.load();
+
+		const result = await connection.upcoming.week(UPCOMING_QUERY);
+
+		expect(result).toEqual({
+			ok: true,
+			value: {
+				from: "2026-11-30",
+				days: UPCOMING.days.map((day) => ({
+					...day,
+					tasks: day.tasks.map((item) => ({
+						...item,
+						...M7_DEFAULTS,
+					})),
+				})),
+			},
+		});
+		expect(server.requests.at(-1)).toEqual({
+			line: "GET /upcoming?from=2026-11-30&days=7",
 			authorization: `Bearer ${DEVICE_TOKEN}`,
 		});
 		expect(JSON.stringify(result)).not.toContain(DEVICE_TOKEN);
