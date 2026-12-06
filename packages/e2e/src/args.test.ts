@@ -300,6 +300,7 @@ describe("manifest", () => {
 			"project-edit.electron",
 			"quick-add-project.electron",
 			"upcoming.electron",
+			"search.electron",
 		]);
 		const mockups = paired.map((s) => s.mockup as string);
 		expect(mockups.length).toBeGreaterThan(0);
@@ -487,6 +488,105 @@ describe("manifest", () => {
 		}
 	});
 
+	it("REQ-004 every M10 id is in the manifest with its mockup path or null, and every M10 gallery hash needs a gallery build", () => {
+		const shots = "docs/design/screens/";
+		const w390 = { width: 390, height: 844 };
+		const w1440 = { width: 1440, height: 900 };
+		const web = (
+			id: string,
+			route: string,
+			viewport: { width: number; height: number },
+			readyHeading: string,
+			mockup: string | null,
+		): Screen => ({
+			id,
+			surface: "web",
+			route: `/#/gallery/${route}`,
+			viewport,
+			readyHeading,
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const ios = (id: string, mockup: string | null): Screen => ({
+			id,
+			surface: "ios",
+			mockup: mockup === null ? null : shots + mockup,
+		});
+		const expected: readonly Screen[] = [
+			web("search.web-390", "search", w390, "WAW Tasks", "mobile/Search.png"),
+			web("search-idle.web-390", "search-idle", w390, "WAW Tasks", null),
+			web("search-picker.web-390", "search-picker", w390, "Project", null),
+			web("search-picker.web-1440", "search-picker", w1440, "Project", null),
+			web(
+				"search.web-1440",
+				"search-save",
+				w1440,
+				"WAW Tasks",
+				"desktop/Search.png",
+			),
+			{
+				id: "search.electron",
+				surface: "electron",
+				hash: "#/gallery/search-save",
+				readyHeading: "WAW Tasks",
+				mockup: `${shots}desktop/Search.png`,
+			},
+			web(
+				"filter-edit.web-390",
+				"filter-edit",
+				w390,
+				"New filter",
+				"mobile/FilterEdit.png",
+			),
+			web("filter-view.web-1440", "filter-view", w1440, "WAW Tasks", null),
+			web("filter-view.web-390", "filter-view", w390, "WAW Tasks", null),
+			web(
+				"delete-filter.web-1440",
+				"delete-filter",
+				w1440,
+				"Delete filter “Priority 1”?",
+				null,
+			),
+			ios("search.ios", "mobile/Search.png"),
+			ios("search-picker.ios", null),
+			ios("filter-edit.ios", "mobile/FilterEdit.png"),
+			ios("filter-view.ios", null),
+			ios("delete-filter.ios", null),
+		];
+		expect(expected).toHaveLength(15);
+		for (const entry of expected) {
+			expect(
+				realScreens.find((s) => s.id === entry.id),
+				entry.id,
+			).toStrictEqual(entry);
+			expect(needsGalleryBuild([entry]), entry.id).toBe(
+				entry.surface !== "ios",
+			);
+		}
+		for (const hash of [
+			"#/gallery/search",
+			"#/gallery/search-idle",
+			"#/gallery/search-picker",
+			"#/gallery/search-save",
+			"#/gallery/filter-edit",
+			"#/gallery/filter-view",
+			"#/gallery/delete-filter",
+		]) {
+			expect(
+				needsGalleryBuild([
+					{
+						id: "x.web-390",
+						surface: "web",
+						route: `/${hash}`,
+						viewport: { width: 390, height: 844 },
+						readyHeading: "H",
+						mockup: null,
+					},
+				]),
+				hash,
+			).toBe(true);
+		}
+	});
+
 	it("C3 REQ-007 AC-28 REQ-010 AC-35 REQ-002 AC-08 REQ-003 AC-13 manifest has the shell and gallery screens with unique ids and the agreed viewports", () => {
 		expect(realScreens.map((s) => s.id)).toEqual([
 			"shell.web-390",
@@ -615,8 +715,23 @@ describe("manifest", () => {
 			"quick-add-day.web-1440",
 			"upcoming.ios",
 			"quick-add-day.ios",
+			"search.web-390",
+			"search-idle.web-390",
+			"search-picker.web-390",
+			"search-picker.web-1440",
+			"search.web-1440",
+			"search.electron",
+			"filter-edit.web-390",
+			"filter-view.web-1440",
+			"filter-view.web-390",
+			"delete-filter.web-1440",
+			"search.ios",
+			"search-picker.ios",
+			"filter-edit.ios",
+			"filter-view.ios",
+			"delete-filter.ios",
 		]);
-		expect(new Set(realScreens.map((s) => s.id)).size).toBe(126);
+		expect(new Set(realScreens.map((s) => s.id)).size).toBe(141);
 		const viewports = realScreens.flatMap((s) =>
 			s.surface === "web" ? [s.viewport] : [],
 		);
@@ -687,6 +802,15 @@ describe("manifest", () => {
 			{ width: 1440, height: 900 },
 			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 390, height: 844 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
+			{ width: 1440, height: 900 },
+			{ width: 390, height: 844 },
 			{ width: 1440, height: 900 },
 		]);
 		const pages = realScreens.flatMap((s) => {
@@ -821,6 +945,20 @@ describe("manifest", () => {
 			["upcoming.web-390", "/#/gallery/upcoming", "WAW Tasks"],
 			["upcoming-later.web-1440", "/#/gallery/upcoming-later", "WAW Tasks"],
 			["quick-add-day.web-1440", "/#/gallery/quick-add-day", "New task"],
+			["search.web-390", "/#/gallery/search", "WAW Tasks"],
+			["search-idle.web-390", "/#/gallery/search-idle", "WAW Tasks"],
+			["search-picker.web-390", "/#/gallery/search-picker", "Project"],
+			["search-picker.web-1440", "/#/gallery/search-picker", "Project"],
+			["search.web-1440", "/#/gallery/search-save", "WAW Tasks"],
+			["search.electron", "#/gallery/search-save", "WAW Tasks"],
+			["filter-edit.web-390", "/#/gallery/filter-edit", "New filter"],
+			["filter-view.web-1440", "/#/gallery/filter-view", "WAW Tasks"],
+			["filter-view.web-390", "/#/gallery/filter-view", "WAW Tasks"],
+			[
+				"delete-filter.web-1440",
+				"/#/gallery/delete-filter",
+				"Delete filter “Priority 1”?",
+			],
 		]);
 		expect(
 			realScreens.flatMap((s) => (s.mockup === null ? [] : [[s.id, s.mockup]])),
@@ -900,6 +1038,12 @@ describe("manifest", () => {
 			["upcoming.electron", "docs/design/screens/desktop/Upcoming.png"],
 			["upcoming.web-390", "docs/design/screens/mobile/Upcoming.png"],
 			["upcoming.ios", "docs/design/screens/mobile/Upcoming.png"],
+			["search.web-390", "docs/design/screens/mobile/Search.png"],
+			["search.web-1440", "docs/design/screens/desktop/Search.png"],
+			["search.electron", "docs/design/screens/desktop/Search.png"],
+			["filter-edit.web-390", "docs/design/screens/mobile/FilterEdit.png"],
+			["search.ios", "docs/design/screens/mobile/Search.png"],
+			["filter-edit.ios", "docs/design/screens/mobile/FilterEdit.png"],
 		]);
 	});
 });

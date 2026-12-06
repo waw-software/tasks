@@ -283,6 +283,50 @@ describe("request recorder", () => {
 		}
 	});
 
+	it("records POST /search and GET /filters with their paths and no body or headers", async () => {
+		const up = await upstream();
+		const recorder = await recording(up.url);
+
+		await send(recorder.url, "POST", "/search", {
+			headers: {
+				authorization: "Bearer TOKEN",
+				cookie: "waw_session=SESSION",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				conditions: { text: "secret-rent", project: ID },
+				date: "2026-12-07",
+				preview: true,
+			}),
+		});
+		await json(recorder.url, "GET", "/filters?date=2026-12-07");
+		await json(recorder.url, "GET", `/filters/${ID}/tasks?date=2026-12-07`);
+		await json(recorder.url, "GET", "/searching");
+		await json(recorder.url, "GET", "/search-x");
+		await json(recorder.url, "GET", "/filtersX");
+		await json(recorder.url, "GET", "/Search");
+
+		expect(recorder.requests()).toStrictEqual([
+			{
+				method: "POST",
+				path: "/search",
+				bodyKeys: ["conditions", "date", "preview"],
+				titleHasAt: null,
+			},
+			{ method: "GET", path: "/filters", bodyKeys: null, titleHasAt: null },
+			{
+				method: "GET",
+				path: `/filters/${ID}/tasks`,
+				bodyKeys: null,
+				titleHasAt: null,
+			},
+		]);
+		const dump = JSON.stringify(recorder.requests());
+		for (const secret of ["TOKEN", "SESSION", "secret-rent", "2026-12-07"]) {
+			expect(dump).not.toContain(secret);
+		}
+	});
+
 	it("REQ-010 AC-34 records no header, cookie or body value", async () => {
 		const up = await upstream();
 		const recorder = await recording(up.url);

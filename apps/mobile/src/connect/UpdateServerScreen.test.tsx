@@ -18,6 +18,7 @@ function props(
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		},
 		appApiVersion: 2,
@@ -157,6 +158,31 @@ describe("UpdateServerScreen", () => {
 		expect(screen.getByText("Waiting for the update")).toBeOnTheScreen();
 		expect(screen.getByText("Upcoming")).toBeOnTheScreen();
 		expect(screen.queryByText("Projects")).toBeNull();
+	});
+
+	it("REQ-010 AC-35 the update screen lists Search and filters for an M9 server", async () => {
+		await render(
+			<UpdateServerScreen
+				{...props({
+					health: {
+						apiVersion: 1,
+						capabilities: [
+							"connect",
+							"today",
+							"quick-add",
+							"task-detail",
+							"projects",
+							"upcoming",
+						],
+					},
+					appApiVersion: 1,
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Waiting for the update")).toBeOnTheScreen();
+		expect(screen.getByText("Search and filters")).toBeOnTheScreen();
+		expect(screen.queryByText("Upcoming")).toBeNull();
 	});
 
 	it("REQ-010 AC-35 omits the waiting list when no known capability is missing", async () => {

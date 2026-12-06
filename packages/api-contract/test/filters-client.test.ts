@@ -337,10 +337,188 @@ describe("filter decoder", () => {
 			project: null,
 			label: null,
 		});
-		expect(
-			decodeFilter({ ...filter, conditions: { priority: "p9" } }),
-		).toBeNull();
+		expect(decodeFilter({ ...filter, conditions: { priority: 9 } })).toBeNull();
 		expect(decodeFilter({ ...filter, conditions: [] })).toBeNull();
+	});
+
+	it("REQ-010 AC-36 a filter list with a known condition key of a value this client does not know decodes and puts the key in unknownKeys", () => {
+		const a = { ...filterReply({ id: id(1), name: "A" }), count: 2 };
+		const b = {
+			...filterReply({
+				id: id(2),
+				name: "B",
+				conditions: { text: "rent", due: "next-7-days" },
+				label: null,
+			}),
+			count: 0,
+		};
+		const c = { ...filterReply({ id: id(3), name: "C" }), count: 7 };
+
+		const decoded = decodeFilterList({ filters: [a, b, c] });
+
+		expect(decoded).toHaveLength(3);
+		expect(decoded?.[0]).toStrictEqual({
+			...DECODED_FILTER,
+			id: id(1),
+			name: "A",
+			count: 2,
+		});
+		expect(decoded?.[1]).toStrictEqual({
+			id: id(2),
+			name: "B",
+			conditions: { text: "rent" },
+			unknownKeys: ["due"],
+			createdAt: CREATED_AT,
+			project: null,
+			label: null,
+			count: 0,
+		});
+		expect(decoded?.[2]).toStrictEqual({
+			...DECODED_FILTER,
+			id: id(3),
+			name: "C",
+			count: 7,
+		});
+	});
+
+	it("REQ-010 AC-36 a filter tasks reply whose filter has a value this client does not know decodes", () => {
+		expect(
+			decodeFilterTasks({
+				filter: filterReply({
+					conditions: { priority: "p9" },
+					project: null,
+					label: null,
+				}),
+				open: validSearch().open,
+				completed: validSearch().completed,
+			}),
+		).toStrictEqual({
+			filter: {
+				...DECODED_FILTER,
+				conditions: {},
+				unknownKeys: ["priority"],
+				label: null,
+			},
+			open: DECODED_SEARCH.open,
+			completed: DECODED_SEARCH.completed,
+		});
+	});
+
+	it.each<[string, string]>([
+		["text", "   "],
+		["text", "a".repeat(201)],
+		["project", "someday"],
+		["label", "money"],
+		["priority", "p2"],
+		["due", "next-7-days"],
+	])(
+		"REQ-010 AC-36 an unknown string value of %s goes to unknownKeys",
+		(key, value) => {
+			expect(
+				decodeFilter(
+					filterReply({
+						conditions: { [key]: value },
+						project: null,
+						label: null,
+					}),
+				),
+			).toStrictEqual({
+				id: ID,
+				name: "Money",
+				conditions: {},
+				unknownKeys: [key],
+				createdAt: CREATED_AT,
+				project: null,
+				label: null,
+			});
+		},
+	);
+
+	it.each<[string, string, unknown]>([
+		["text 5", "text", 5],
+		["project null", "project", null],
+		["project an array", "project", ["inbox"]],
+		["label 7", "label", 7],
+		["priority 1", "priority", 1],
+		["due true", "due", true],
+	])(
+		"REQ-010 AC-36 a known condition key of the wrong JSON type is refused: %s",
+		(_name, key, value) => {
+			const bad = filterReply({
+				conditions: { [key]: value },
+				project: null,
+				label: null,
+			});
+
+			expect(decodeFilter(bad)).toBeNull();
+			expect(
+				decodeFilterList({
+					filters: [
+						{ ...filterReply(), count: 1 },
+						{ ...bad, count: 2 },
+					],
+				}),
+			).toBeNull();
+		},
+	);
+
+	it("REQ-010 AC-36 unknownKeys keep the reply's key order", () => {
+		const keysOf = (conditions: Record<string, unknown>) =>
+			decodeFilter(filterReply({ conditions, project: null, label: null }))
+				?.unknownKeys;
+
+		expect(keysOf({ colour: "red", due: "next-7-days" })).toStrictEqual([
+			"colour",
+			"due",
+		]);
+		expect(keysOf({ due: "next-7-days", colour: "red" })).toStrictEqual([
+			"due",
+			"colour",
+		]);
+	});
+
+	it("REQ-010 AC-36 an unknown project value keeps a well-formed ref and refuses a malformed one", () => {
+		const live = { state: "live", id: ID, name: "Home", color: "red" };
+		const withProject = (project: unknown) =>
+			decodeFilter(
+				filterReply({
+					conditions: { project: "someday" },
+					project,
+					label: null,
+				}),
+			);
+
+		expect(withProject(live)).toStrictEqual({
+			...DECODED_FILTER,
+			conditions: {},
+			unknownKeys: ["project"],
+			project: live,
+			label: null,
+		});
+		expect(withProject({ state: "live", id: "x" })).toBeNull();
+
+		const liveLabel = {
+			state: "live",
+			id: ID,
+			name: "money",
+			color: "violet",
+		};
+		const withLabel = (label: unknown) =>
+			decodeFilter(
+				filterReply({
+					conditions: { label: "money" },
+					project: null,
+					label,
+				}),
+			);
+
+		expect(withLabel(liveLabel)).toStrictEqual({
+			...DECODED_FILTER,
+			conditions: {},
+			unknownKeys: ["label"],
+			label: liveLabel,
+		});
+		expect(withLabel({ state: "live", id: "x" })).toBeNull();
 	});
 
 	it("decodes refs live, archived, deleted", () => {

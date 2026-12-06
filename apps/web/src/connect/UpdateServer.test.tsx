@@ -47,6 +47,7 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 		"Task detail",
 		"Projects",
 		"Upcoming",
+		"Search and filters",
 	]);
 	expect(container.querySelector("pre")?.textContent).toBe(
 		"docker compose pull\ndocker compose up -d",
@@ -63,6 +64,7 @@ test("REQ-010 AC-35 shows both API versions and the missing features", () => {
 					"task-detail",
 					"projects",
 					"upcoming",
+					"filters",
 				],
 			},
 		}),
@@ -80,7 +82,14 @@ test("REQ-010 AC-35 an M4 server lists Today view", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Today view", "Quick add", "Task detail", "Projects", "Upcoming"]);
+	).toEqual([
+		"Today view",
+		"Quick add",
+		"Task detail",
+		"Projects",
+		"Upcoming",
+		"Search and filters",
+	]);
 });
 
 test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update screen", () => {
@@ -93,7 +102,13 @@ test("REQ-010 AC-35 a server without quick-add lists 'Quick add' on the update s
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Quick add", "Task detail", "Projects", "Upcoming"]);
+	).toEqual([
+		"Quick add",
+		"Task detail",
+		"Projects",
+		"Upcoming",
+		"Search and filters",
+	]);
 });
 
 test("REQ-010 AC-35 a server without task-detail lists 'Task detail'", () => {
@@ -111,7 +126,7 @@ test("REQ-010 AC-35 a server without task-detail lists 'Task detail'", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Task detail", "Projects", "Upcoming"]);
+	).toEqual(["Task detail", "Projects", "Upcoming", "Search and filters"]);
 });
 
 test("REQ-010 AC-35 the update screen lists Projects for an M7 server", () => {
@@ -129,7 +144,7 @@ test("REQ-010 AC-35 the update screen lists Projects for an M7 server", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Projects", "Upcoming"]);
+	).toEqual(["Projects", "Upcoming", "Search and filters"]);
 });
 
 test("REQ-010 AC-35 the update screen lists Upcoming for an M8 server", () => {
@@ -153,7 +168,32 @@ test("REQ-010 AC-35 the update screen lists Upcoming for an M8 server", () => {
 	).toBeDefined();
 	expect(
 		screen.getAllByRole("listitem").map((item) => item.textContent),
-	).toEqual(["Upcoming"]);
+	).toEqual(["Upcoming", "Search and filters"]);
+});
+
+test("REQ-010 AC-35 the update screen lists Search and filters for an M9 server", () => {
+	render(
+		view({
+			health: {
+				apiVersion: 1,
+				capabilities: [
+					"connect",
+					"today",
+					"quick-add",
+					"task-detail",
+					"projects",
+					"upcoming",
+				],
+			},
+		}),
+	);
+
+	expect(
+		screen.getByRole("heading", { name: "Waiting for the update" }),
+	).toBeDefined();
+	expect(
+		screen.getAllByRole("listitem").map((item) => item.textContent),
+	).toStrictEqual(["Search and filters"]);
 });
 
 test("REQ-010 AC-35 offers Check again and Continue with limited features", () => {

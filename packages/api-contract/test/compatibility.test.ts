@@ -36,22 +36,23 @@ describe("client compatibility policy", () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		},
 		{
 			capabilities: ["connect", "today"],
 			needsUpdate: true,
-			missing: ["quick-add", "task-detail", "projects", "upcoming"],
+			missing: ["quick-add", "task-detail", "projects", "upcoming", "filters"],
 		},
 		{
 			capabilities: ["connect", "today", "quick-add"],
 			needsUpdate: true,
-			missing: ["task-detail", "projects", "upcoming"],
+			missing: ["task-detail", "projects", "upcoming", "filters"],
 		},
 		{
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 			needsUpdate: true,
-			missing: ["projects", "upcoming"],
+			missing: ["projects", "upcoming", "filters"],
 		},
 		{
 			capabilities: [
@@ -61,6 +62,7 @@ describe("client compatibility policy", () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 			needsUpdate: false,
 			missing: [],
@@ -68,7 +70,14 @@ describe("client compatibility policy", () => {
 		{
 			capabilities: ["connect"],
 			needsUpdate: true,
-			missing: ["today", "quick-add", "task-detail", "projects", "upcoming"],
+			missing: [
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+				"filters",
+			],
 		},
 		{
 			capabilities: ["future-x"],
@@ -80,6 +89,7 @@ describe("client compatibility policy", () => {
 				"task-detail",
 				"projects",
 				"upcoming",
+				"filters",
 			],
 		},
 	])(
@@ -103,6 +113,7 @@ describe("client compatibility policy", () => {
 						"task-detail",
 						"projects",
 						"upcoming",
+						"filters",
 					],
 				},
 				2,
@@ -119,6 +130,7 @@ describe("client compatibility policy", () => {
 						"task-detail",
 						"projects",
 						"upcoming",
+						"filters",
 					],
 				},
 				1,
@@ -236,6 +248,7 @@ describe("client compatibility policy", () => {
 			"task-detail",
 			"projects",
 			"upcoming",
+			"filters",
 		]);
 		expect(CAPABILITY_LABELS).toStrictEqual({
 			connect: "Connecting new devices",
@@ -244,12 +257,17 @@ describe("client compatibility policy", () => {
 			"task-detail": "Task detail",
 			projects: "Projects",
 			upcoming: "Upcoming",
+			filters: "Search and filters",
 		});
 		const m7 = {
 			apiVersion: 1,
 			capabilities: ["connect", "today", "quick-add", "task-detail"],
 		};
-		expect(missingCapabilities(m7)).toEqual(["projects", "upcoming"]);
+		expect(missingCapabilities(m7)).toEqual([
+			"projects",
+			"upcoming",
+			"filters",
+		]);
 		expect(needsServerUpdate(m7)).toBe(true);
 	});
 
@@ -269,7 +287,28 @@ describe("client compatibility policy", () => {
 		expect(
 			(CAPABILITY_LABELS as Readonly<Record<string, string>>).upcoming,
 		).toBe("Upcoming");
-		expect(missingCapabilities(m8)).toEqual(["upcoming"]);
+		expect(missingCapabilities(m8)).toEqual(["upcoming", "filters"]);
 		expect(needsServerUpdate(m8)).toBe(true);
+	});
+
+	it("REQ-010 AC-35 a server without filters is too old and names Search and filters", () => {
+		const m9 = {
+			apiVersion: 1,
+			capabilities: [
+				"connect",
+				"today",
+				"quick-add",
+				"task-detail",
+				"projects",
+				"upcoming",
+			],
+		};
+
+		expect(KNOWN_CAPABILITIES).toContain("filters");
+		expect(
+			(CAPABILITY_LABELS as Readonly<Record<string, string>>).filters,
+		).toBe("Search and filters");
+		expect(missingCapabilities(m9)).toStrictEqual(["filters"]);
+		expect(needsServerUpdate(m9)).toBe(true);
 	});
 });
