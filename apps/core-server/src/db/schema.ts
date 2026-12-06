@@ -7,6 +7,7 @@ import {
 	foreignKey,
 	index,
 	integer,
+	jsonb,
 	pgTable,
 	primaryKey,
 	smallint,
@@ -227,5 +228,31 @@ export const taskLabels = pgTable(
 	(table) => [
 		primaryKey({ columns: [table.taskId, table.labelId] }),
 		index("task_labels_label").on(table.labelId),
+	],
+);
+
+export const filters = pgTable(
+	"filters",
+	{
+		id: uuid("id").primaryKey(),
+		name: text("name").notNull(),
+		conditions: jsonb("conditions").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		check(
+			"filters_name_length",
+			sql`char_length(${table.name}) between 1 and 120`,
+		),
+		check(
+			"filters_conditions_object",
+			sql`jsonb_typeof(${table.conditions}) = 'object'`,
+		),
+		uniqueIndex("filters_name_key").on(sql`lower(${table.name})`),
 	],
 );
