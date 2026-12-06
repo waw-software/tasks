@@ -1063,6 +1063,137 @@ describe("upcoming store", () => {
 		await again;
 	});
 
+	it("REQ-004 an unauthorized reply to a superseded read still drops the data and calls onUnauthorized once", async () => {
+		const ctx = await loaded(BASE);
+		const first = ctx.store.refresh();
+		const second = ctx.store.refresh();
+		expect(week(ctx, 2).query).toEqual({ from: "2026-11-23", days: 7 });
+		week(ctx, 2).resolve(UNREACHABLE);
+		await flush();
+		expect(ready(ctx).failure).toBe("toggle");
+		expect(ids(ctx, "2026-11-23")).toEqual(["a", "b", "c"]);
+		week(ctx, 1).resolve(UNAUTHORIZED);
+		await flush();
+		const dropped = ctx.store.getSnapshot();
+		expect(dropped.status).toBe("error");
+		if (dropped.status === "error") {
+			expect(dropped.error).toBe("unauthorized");
+		}
+		expect(ctx.onUnauthorized).toHaveBeenCalledTimes(1);
+		expect(ctx.clock.timers[0]?.cancelled).toBe(true);
+		await Promise.all([first, second]);
+
+		const written = await loaded(BASE);
+		const read = written.store.refresh();
+		const toggled = written.store.toggle("a", true);
+		week(written, 1).resolve(UNAUTHORIZED);
+		await flush();
+		const error = written.store.getSnapshot();
+		expect(error.status).toBe("error");
+		if (error.status === "error") {
+			expect(error.error).toBe("unauthorized");
+		}
+		expect(written.onUnauthorized).toHaveBeenCalledTimes(1);
+		complete(written, 0).resolve({
+			ok: true,
+			value: task("a", "2026-11-23", {
+				completedAt: "2026-11-22T10:00:00.000Z",
+			}),
+		});
+		await flush();
+		expect(written.onUnauthorized).toHaveBeenCalledTimes(1);
+		expect(written.port.weeks).toHaveLength(2);
+		await Promise.all([read, toggled]);
+	});
+
+	it("REQ-003 a write still in flight after a week change blocks another write to that task and re-reads the shown week when it settles", async () => {
+		async function otherWeek(): Promise<Ctx> {
+			const ctx = await loaded(MOVES);
+			ctx.store.move("b", "2026-11-26");
+			ctx.store.nextWeek();
+			await answer(ctx, 1, reply(NEXT));
+			ctx.store.thisWeek();
+			await answer(ctx, 2, MOVES);
+			return ctx;
+		}
+
+		const ctx = await otherWeek();
+		expect(rows(ctx, "2026-11-24")).toEqual([
+			{ id: "b", checked: false, pending: true },
+			open("x"),
+		]);
+		const before = ctx.store.getSnapshot();
+		await ctx.store.move("b", "2026-11-27");
+		await ctx.store.toggle("b", true);
+		expect(ctx.port.moves).toHaveLength(1);
+		expect(ctx.port.completes).toHaveLength(0);
+		expect(ctx.store.getSnapshot()).toBe(before);
+
+		await acceptMove(ctx, 0, "2026-11-26");
+		expect(ctx.port.weeks).toHaveLength(4);
+		expect(week(ctx, 3).query).toEqual({ from: "2026-11-23", days: 7 });
+		expect(ready(ctx).failure).toBeNull();
+		expect(ready(ctx).notice).toBeNull();
+		await answer(
+			ctx,
+			3,
+			reply(WEEK, {
+				"2026-11-23": { tasks: [W] },
+				"2026-11-24": { tasks: [MX] },
+				"2026-11-26": {
+					tasks: [MC, { ...MB, dueDate: "2026-11-26" }, MD],
+				},
+			}),
+		);
+		expect(rows(ctx, "2026-11-26")).toEqual([open("c"), open("b"), open("d")]);
+		ctx.store.move("b", "2026-11-27");
+		expect(ctx.port.moves).toHaveLength(2);
+
+		const failed = await otherWeek();
+		moveCall(failed, 0).resolve(UNREACHABLE);
+		await flush();
+		expect(failed.port.weeks).toHaveLength(4);
+		expect(ready(failed).failure).toBeNull();
+		await answer(failed, 3, MOVES);
+		expect(rows(failed, "2026-11-24")[0]).toEqual({
+			id: "b",
+			checked: false,
+			pending: false,
+		});
+	});
+
+	it("REQ-004 a completed row shows once before the re-read and after a failed re-read", async () => {
+		const ctx = await loaded(BASE);
+		const kept = [
+			{ id: "a", checked: true, pending: false },
+			open("b"),
+			open("c"),
+		];
+		const done = ctx.store.toggle("a", true);
+		await acceptComplete(
+			ctx,
+			0,
+			task("a", "2026-11-23", { completedAt: "2026-11-22T10:00:00.000Z" }),
+		);
+		await done;
+		expect(rows(ctx, "2026-11-23")).toEqual(kept);
+		expect(ready(ctx).days[0]?.count).toBe(3);
+		expect(ready(ctx).openCount).toBe(5);
+
+		week(ctx, 1).resolve(UNREACHABLE);
+		await flush();
+		expect(rows(ctx, "2026-11-23")).toEqual(kept);
+		expect(ready(ctx).failure).toBe("toggle");
+		expect(ready(ctx).openCount).toBe(5);
+
+		const retry = ctx.store.refresh();
+		await answer(ctx, 2, BASE_NO_A);
+		await retry;
+		expect(rows(ctx, "2026-11-23")).toEqual(kept);
+		expect(ready(ctx).openCount).toBe(5);
+		expect(ready(ctx).failure).toBeNull();
+	});
+
 	it("REQ-004 local midnight re-reads, moves Tomorrow, and on Sunday night jumps to the new first page", async () => {
 		const ctx = await loaded(BASE, "2026-11-22T22:59:00.000Z");
 		expect(ctx.clock.timers[0]?.ms).toBe(60_000);
