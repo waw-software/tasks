@@ -51,6 +51,8 @@ type Base = {
 type Entry = {
 	completed: boolean;
 	state: "sending" | "confirmed";
+	/** The confirmation count when it was confirmed; a read sent after it is the truth. */
+	ackedAt?: number;
 	/** What a failed toggle goes back to; a later read makes it stale. */
 	previous?: Entry | undefined;
 };
@@ -78,6 +80,7 @@ export function createFilterViewStore(
 	let error: ConnectError | null = null;
 	let failure: null | "toggle" = null;
 	let readSeq = 0;
+	let acks = 0; // the toggles confirmed so far
 	let epoch = 0;
 	let terminal = false;
 	let disposed = false;
@@ -172,6 +175,7 @@ export function createFilterViewStore(
 		readSeq += 1;
 		const seq = readSeq;
 		const startedIn = epoch;
+		const acksAtStart = acks;
 		const date = localToday(clock.now(), clock.timeZone());
 		lastDate = date;
 		const result = await settle(() => port.tasks(id, date));
@@ -191,10 +195,14 @@ export function createFilterViewStore(
 				completed: view.completed.tasks,
 				completedCount: view.completed.count,
 			};
-			// The read is the truth for a confirmed toggle; a sending one stays.
+			// The read is the truth for a toggle confirmed before it was sent; a toggle
+			// confirmed after, or still sending, stays.
 			for (const [taskId, entry] of [...entries]) {
-				if (entry.state === "confirmed") entries.delete(taskId);
-				else entries.set(taskId, { ...entry, previous: undefined });
+				if (entry.state === "confirmed") {
+					if ((entry.ackedAt ?? 0) <= acksAtStart) entries.delete(taskId);
+				} else {
+					entries.set(taskId, { ...entry, previous: undefined });
+				}
 			}
 			gone = false;
 			error = null;
@@ -258,7 +266,8 @@ export function createFilterViewStore(
 		}
 		if (base === null) return;
 		if (result.ok) {
-			entries.set(taskId, { completed, state: "confirmed" });
+			acks += 1;
+			entries.set(taskId, { completed, state: "confirmed", ackedAt: acks });
 			failure = null;
 		} else {
 			const previous = entries.get(taskId)?.previous;

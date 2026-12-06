@@ -433,6 +433,45 @@ describe("the filter view store", () => {
 		expect(ready(ctx).completedCount).toBe(1);
 	});
 
+	it("REQ-004 a read sent before a toggle was confirmed keeps the toggle", async () => {
+		const ctx = setup();
+		read(ctx, 0).resolve(ok(reply([A], [])));
+		await flush();
+		const toggled = ctx.store.toggle("a", true);
+		await flush();
+		const stale = ctx.store.refresh();
+		await flush();
+		expect(ctx.reads).toHaveLength(2);
+		complete(ctx, 0).resolve({
+			ok: true,
+			value: task("a", { completedAt: "2026-12-06T10:00:00.000Z" }),
+		});
+		await toggled;
+		await flush();
+		read(ctx, 1).resolve(ok(reply([A], [])));
+		await stale;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+
+		const fresh = ctx.store.refresh();
+		await flush();
+		read(ctx, 2).resolve(
+			ok(reply([], [task("a", { completedAt: "2026-12-06T10:00:00.000Z" })])),
+		);
+		await fresh;
+		await flush();
+		expect(rows(ready(ctx).open)).toStrictEqual([]);
+		expect(rows(ready(ctx).completed)).toStrictEqual([
+			{ id: "a", checked: true, pending: false },
+		]);
+		expect(ready(ctx).openCount).toBe(0);
+		expect(ready(ctx).completedCount).toBe(1);
+	});
+
 	it("REQ-004 a failed undo keeps the confirmed completion", async () => {
 		const ctx = setup();
 		read(ctx, 0).resolve(ok(reply([A], [])));
