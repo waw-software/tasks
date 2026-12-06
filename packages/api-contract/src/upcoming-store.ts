@@ -374,8 +374,13 @@ export function createUpcomingStore(
 		if (seq !== readSeq) return;
 		if (result.ok) {
 			// An uncompleted row is listed again, or gone: it is no longer kept.
+			// Only when the last toggle of the task is the uncomplete.
+			const lastToggle = new Map<string, boolean>();
 			for (const write of writes) {
-				if (write.kind === "toggle" && !write.completed) kept.delete(write.id);
+				if (write.kind === "toggle") lastToggle.set(write.id, write.completed);
+			}
+			for (const [id, completed] of lastToggle) {
+				if (!completed) kept.delete(id);
 			}
 			for (const day of result.value.days) {
 				for (const task of day.tasks) kept.delete(task.id);
@@ -444,7 +449,11 @@ export function createUpcomingStore(
 		if (afterWrites !== null && !writes.some((w) => w.state === "sending")) {
 			const round = afterWrites;
 			afterWrites = null;
-			void read({ afterWrites: true }).then(round.resolve);
+			void read({ afterWrites: true }).then(() => {
+				// A newer write opened a new round: its read is the one that follows the writes.
+				if (afterWrites === null) round.resolve();
+				else void afterWrites.promise.then(round.resolve);
+			});
 		}
 	}
 
@@ -507,11 +516,13 @@ export function createUpcomingStore(
 		if (found === null || found.row.pending || found.row.checked) {
 			return Promise.resolve();
 		}
+		const today = localToday(clock.now(), clock.timeZone());
 		const target = page.days.find(
 			(day) => day.state === "open" && day.date === toDate,
 		);
-		if (target === undefined || toDate === found.date) return Promise.resolve();
-		const today = localToday(clock.now(), clock.timeZone());
+		if (target === undefined || toDate === found.date || toDate <= today) {
+			return Promise.resolve();
+		}
 		const entry: Write = {
 			kind: "move",
 			id,
