@@ -649,6 +649,7 @@ describe("filters request", () => {
 			`https://tasks.example.com/filters/${ID}/tasks?date=2026-11-29`,
 		);
 		expect(request.mock.calls[0]?.[1].method).toBe("GET");
+		expect(request.mock.calls[0]?.[1]).not.toHaveProperty("body");
 		expect(request.mock.calls[0]?.[1].headers).toStrictEqual({
 			accept: "application/json",
 			authorization: `Bearer ${TOKEN}`,
@@ -753,6 +754,34 @@ describe("filters request", () => {
 			ok: true,
 			value: { ...DECODED_FILTER, name: "Bills" },
 		});
+
+		const conditionsRequest = answering(
+			reply(200, filterReply({ conditions: { due: "today" }, label: null })),
+		);
+		const conditionsResult = await updateFilter(
+			conditionsRequest,
+			null,
+			ORIGIN,
+			BEARER,
+			ID,
+			{ conditions: { due: "today" } },
+		);
+		expect(conditionsRequest.mock.calls[0]?.[1].body).toBe(
+			'{"conditions":{"due":"today"}}',
+		);
+		expect(conditionsResult).toEqual({
+			ok: true,
+			value: { ...DECODED_FILTER, conditions: { due: "today" }, label: null },
+		});
+
+		const bothRequest = answering(reply(200, filterReply()));
+		await updateFilter(bothRequest, null, ORIGIN, BEARER, ID, {
+			name: "Bills",
+			conditions: { priority: "p1" },
+		});
+		expect(bothRequest.mock.calls[0]?.[1].body).toBe(
+			'{"name":"Bills","conditions":{"priority":"p1"}}',
+		);
 
 		const call = (response: ConnectReply) =>
 			updateFilter(answering(response), null, ORIGIN, BEARER, ID, {
